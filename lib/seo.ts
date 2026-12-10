@@ -51,12 +51,11 @@ export const SEO_PAGES = {
       "Learn about Pyth Board, an independent, unofficial Pyth Network dashboard, its public data sources, project disclosures, and data limitations.",
     index: true,
   },
-  // Collection is paused and this beta page is hidden from navigation.
   "/activity": {
-    title: "PYTH Trading Activity Beta | Pyth Board",
+    title: "PYTH Solana Trading Activity | Pyth Board",
     description:
-      "Review retained PYTH trading activity records and execution details. This beta tracker has limited coverage and collection is currently paused.",
-    index: false,
+      "Live Solana DEX trading activity for $PYTH across Orca, Raydium, and Meteora pools, with buy/sell flows, top traders, and venue breakdowns.",
+    index: true,
   },
 } as const;
 

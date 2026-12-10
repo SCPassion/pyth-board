@@ -1,10 +1,83 @@
-import { trackerTables } from "./trackerModel";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { holderBalance, holderComparison, holderLeaderboardEntry } from "./holderRankingModel";
 
+export const tradeKindValidator = v.union(
+  v.literal("BUY"),
+  v.literal("SELL"),
+  v.literal("ARB"),
+  v.literal("INTERMEDIATE"),
+);
+
 export default defineSchema({
-  ...trackerTables,
+  pythDexPools: defineTable({
+    poolAddress: v.string(),
+    dex: v.string(),
+    poolType: v.string(),
+    quoteMint: v.string(),
+    quoteSymbol: v.string(),
+    pythVaults: v.array(v.string()),
+    liquidityUsd: v.number(),
+    volume24hUsd: v.number(),
+    active: v.boolean(),
+    lastSignature: v.optional(v.string()),
+    lastSyncedAt: v.optional(v.number()),
+    discoveredAt: v.number(),
+  })
+    .index("by_poolAddress", ["poolAddress"])
+    .index("by_active", ["active"]),
+
+  pythDexTrades: defineTable({
+    signature: v.string(),
+    slot: v.number(),
+    blockTime: v.number(),
+    kind: tradeKindValidator,
+    pythAmountRaw: v.string(),
+    pythAmount: v.number(),
+    counterMint: v.string(),
+    counterSymbol: v.string(),
+    counterAmountRaw: v.string(),
+    counterAmount: v.number(),
+    counterDecimals: v.number(),
+    usdValue: v.union(v.number(), v.null()),
+    priceUsd: v.union(v.number(), v.null()),
+    trader: v.string(),
+    feePayer: v.string(),
+    dex: v.string(),
+    router: v.string(),
+    poolAddress: v.string(),
+  })
+    .index("by_signature", ["signature"])
+    .index("by_blockTime", ["blockTime"])
+    .index("by_kind_and_blockTime", ["kind", "blockTime"])
+    .index("by_trader_and_blockTime", ["trader", "blockTime"]),
+
+  pythDexBuckets: defineTable({
+    bucketStart: v.number(),
+    buyPyth: v.number(),
+    sellPyth: v.number(),
+    arbPyth: v.number(),
+    intermediatePyth: v.number(),
+    buyUsd: v.number(),
+    sellUsd: v.number(),
+    arbUsd: v.number(),
+    intermediateUsd: v.number(),
+    buyCount: v.number(),
+    sellCount: v.number(),
+    arbCount: v.number(),
+    intermediateCount: v.number(),
+  }).index("by_bucketStart", ["bucketStart"]),
+
+  pythDexSyncState: defineTable({
+    key: v.literal("main"),
+    lastPoolDiscoveryAt: v.optional(v.number()),
+    lastSyncAt: v.optional(v.number()),
+    lastSyncStatus: v.optional(v.union(v.literal("ok"), v.literal("error"))),
+    lastSyncError: v.optional(v.union(v.string(), v.null())),
+    trackedPoolCount: v.number(),
+    totalTradesStored: v.number(),
+  }).index("by_key", ["key"]),
+
   pythPriceFeedSnapshots: defineTable({
     date: v.string(), stable: v.number(), comingSoon: v.number(), inactive: v.number(), collectedAt: v.number(),
   }).index("by_date", ["date"]),

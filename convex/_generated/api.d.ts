@@ -10,9 +10,7 @@
 
 import type * as buybackMetrics from "../buybackMetrics.js";
 import type * as crons from "../crons.js";
-import type * as heliusClient from "../heliusClient.js";
 import type * as holderRankingModel from "../holderRankingModel.js";
-import type * as http from "../http.js";
 import type * as news from "../news.js";
 import type * as pythBuybackSnapshots from "../pythBuybackSnapshots.js";
 import type * as pythGovernanceStakerCollection from "../pythGovernanceStakerCollection.js";
@@ -23,11 +21,9 @@ import type * as pythHolders from "../pythHolders.js";
 import type * as pythPriceFeedCollection from "../pythPriceFeedCollection.js";
 import type * as pythPriceFeeds from "../pythPriceFeeds.js";
 import type * as pythPro from "../pythPro.js";
+import type * as pythTrading from "../pythTrading.js";
+import type * as pythTradingSync from "../pythTradingSync.js";
 import type * as reserveSnapshots from "../reserveSnapshots.js";
-import type * as trackerActions from "../trackerActions.js";
-import type * as trackerModel from "../trackerModel.js";
-import type * as trackerQueries from "../trackerQueries.js";
-import type * as trackerStore from "../trackerStore.js";
 
 import type {
   ApiFromModules,
@@ -38,9 +34,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   buybackMetrics: typeof buybackMetrics;
   crons: typeof crons;
-  heliusClient: typeof heliusClient;
   holderRankingModel: typeof holderRankingModel;
-  http: typeof http;
   news: typeof news;
   pythBuybackSnapshots: typeof pythBuybackSnapshots;
   pythGovernanceStakerCollection: typeof pythGovernanceStakerCollection;
@@ -51,11 +45,9 @@ declare const fullApi: ApiFromModules<{
   pythPriceFeedCollection: typeof pythPriceFeedCollection;
   pythPriceFeeds: typeof pythPriceFeeds;
   pythPro: typeof pythPro;
+  pythTrading: typeof pythTrading;
+  pythTradingSync: typeof pythTradingSync;
   reserveSnapshots: typeof reserveSnapshots;
-  trackerActions: typeof trackerActions;
-  trackerModel: typeof trackerModel;
-  trackerQueries: typeof trackerQueries;
-  trackerStore: typeof trackerStore;
 }>;
 
 /**

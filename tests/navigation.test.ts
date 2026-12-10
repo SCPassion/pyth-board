@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import { navItems } from "@/lib/navigation";
 
 describe("sidebar navigation", () => {
-  it("keeps Growth and hides Trading Activity while collection is paused", () => {
+  it("includes Growth and routes Trading Activity to /activity", () => {
     expect(navItems.find(item => item.label === "Growth")?.href).toBe("/growth");
-    expect(navItems.some(item => item.href === "/activity")).toBe(false);
+    expect(navItems.find(item => item.label === "Trading Activity")?.href).toBe("/activity");
   });
   it("routes the Protocol Revenue item to the Revenue page", () => {
     expect(

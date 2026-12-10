@@ -37,4 +37,18 @@ crons.daily("collect PYTH governance stakers", { hourUTC: 15, minuteUTC: 0 }, in
 
 crons.daily("collect public Pyth price-feed counts", { hourUTC: 4, minuteUTC: 15 }, internal.pythPriceFeedCollection.collect, {});
 
+crons.interval(
+  "discover pyth dex pools",
+  { hours: 6 },
+  internal.pythTradingSync.discoverPools,
+  {}
+);
+
+crons.interval(
+  "sync pyth dex trades",
+  { minutes: 1 },
+  internal.pythTradingSync.syncTrades,
+  {}
+);
+
 export default crons;
