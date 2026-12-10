@@ -17,13 +17,20 @@ import { classifyPythTransaction } from "../lib/trading/classifier";
 import { getCurrentMarketPrices } from "../lib/market-prices";
 import type { ClassifiedTrade, DiscoveredPool, ParsedSolanaTx } from "../lib/trading/types";
 
-const MAX_SIGNATURES_PER_SYNC = 80;
-const PER_POOL_SIGNATURE_BUDGET = 40;
+const MAX_SIGNATURES_PER_SYNC = 100;
+const PER_POOL_SIGNATURE_BUDGET = 60;
+const TIER1_POOL_COUNT = 3;
+const TIER2_POLL_INTERVAL_MS = 15 * 60_000;
+const SIGNATURE_DEDUPE_CHUNK_SIZE = 500;
 const INITIAL_POOL_SIGNATURE_LIMIT = 15;
 const INCREMENTAL_POOL_SIGNATURE_LIMIT = 100;
 const INCREMENTAL_MAX_PAGES = 3;
 const TRADE_WRITE_CHUNK_SIZE = 50;
 const SYNC_LOCK_TTL_MS = 90_000;
+
+function isTradingSyncDisabled(force?: boolean): boolean {
+  return process.env.PYTH_TRADING_SYNC_ENABLED === "false" && !force;
+}
 
 interface PendingPoolCursor {
   poolAddress: string;
@@ -61,6 +68,7 @@ async function runPoolDiscovery(ctx: ActionCtx): Promise<DiscoveredPool[]> {
 async function runTradeSync(
   ctx: ActionCtx,
   providedRunId?: string,
+  force = false,
 ): Promise<{
   poolsPolled: number;
   checkedSignatures: number;
@@ -103,13 +111,38 @@ async function runTradeSync(
       return { poolsPolled: 0, checkedSignatures: 0, newTrades: 0 };
     }
 
-    // Poll least-recently-synced pools first (tie-broken by 24h volume) so busy
-    // pools can never starve quieter pools.
-    pools.sort(
-      (a, b) =>
-        (a.lastSyncedAt ?? 0) - (b.lastSyncedAt ?? 0) ||
-        b.volume24hUsd - a.volume24hUsd,
+    // Build classification lookup maps from ALL active pools (including Tier-2
+    // pools skipped on this tick) so multi-pool routes stay accurately classified.
+    const knownPoolAddresses = new Set(pools.map((p) => p.poolAddress));
+    const knownPoolVaults = new Set(pools.flatMap((p) => p.pythVaults));
+    const poolDexByAddress = new Map(
+      pools.map((p) => [
+        p.poolAddress,
+        [p.dex, p.poolType].filter(Boolean).join(" "),
+      ]),
     );
+
+    // Assign tiers by 24h volume descending:
+    // - Tier 1 (top 3 pools): polled on every 3-minute tick
+    // - Tier 2 (pools #4+): polled every 15 minutes (or when never synced / forced)
+    // Then sort due pools least-recently-synced first to prevent starvation.
+    const poolsByVolume = [...pools].sort(
+      (a, b) => b.volume24hUsd - a.volume24hUsd,
+    );
+    const pollNow = Date.now();
+    const duePools = poolsByVolume
+      .filter((pool, idx) => {
+        if (force || idx < TIER1_POOL_COUNT) return true;
+        return (
+          !pool.lastSyncedAt ||
+          pollNow - pool.lastSyncedAt >= TIER2_POLL_INTERVAL_MS
+        );
+      })
+      .sort(
+        (a, b) =>
+          (a.lastSyncedAt ?? 0) - (b.lastSyncedAt ?? 0) ||
+          b.volume24hUsd - a.volume24hUsd,
+      );
 
     let fetchedPrices = { pythPrice: 0, solPrice: 0 };
     try {
@@ -136,35 +169,21 @@ async function runTradeSync(
     const freshSolPrice =
       fetchedPrices.solPrice > 0 ? fetchedPrices.solPrice : undefined;
 
-    const knownPoolAddresses = new Set(pools.map((p) => p.poolAddress));
-    const knownPoolVaults = new Set(pools.flatMap((p) => p.pythVaults));
-    const poolDexByAddress = new Map(
-      pools.map((p) => [
-        p.poolAddress,
-        [p.dex, p.poolType].filter(Boolean).join(" "),
-      ]),
-    );
-
-    // Gather unseen signatures per pool up to PER_POOL_SIGNATURE_BUDGET and
-    // MAX_SIGNATURES_PER_SYNC, isolating per-pool errors and deferring cursor
-    // advances until getTransaction succeeds for every queued signature.
-    const candidatePoolBySig = new Map<string, string>();
-    const pendingPoolCursors: PendingPoolCursor[] = [];
-    let polledCount = 0;
+    // Step 1: Poll signatures for all due pools first (isolating per-pool errors).
+    const polledResults: Array<{
+      pool: (typeof duePools)[number];
+      newestSignature: string | null;
+      signatures: string[];
+      reachedCap: boolean;
+    }> = [];
     const poolErrors: unknown[] = [];
 
-    for (let i = 0; i < pools.length; i++) {
-      const pool = pools[i];
-      if (candidatePoolBySig.size >= MAX_SIGNATURES_PER_SYNC) break;
+    for (let i = 0; i < duePools.length; i++) {
+      const pool = duePools[i];
       if (i > 0) await pause(150);
 
-      let sigResult: {
-        newestSignature: string | null;
-        signatures: string[];
-        reachedCap: boolean;
-      };
       try {
-        sigResult = await fetchSignaturesForPool(
+        const sigResult = await fetchSignaturesForPool(
           endpoint,
           pool.poolAddress,
           pool.lastSignature
@@ -178,18 +197,55 @@ async function runTradeSync(
                 maxPages: 1,
               },
         );
+        polledResults.push({
+          pool,
+          newestSignature: sigResult.newestSignature,
+          signatures: sigResult.signatures,
+          reachedCap: sigResult.reachedCap,
+        });
       } catch (error) {
         poolErrors.push(error);
         console.warn("Skipping flaky pool during signature poll:", {
           poolAddress: pool.poolAddress,
           error: error instanceof Error ? error.message : String(error),
         });
-        continue;
       }
+    }
 
-      polledCount += 1;
-      const { newestSignature, signatures, reachedCap } = sigResult;
+    const polledCount = polledResults.length;
+    if (polledCount === 0 && poolErrors.length > 0) {
+      throw poolErrors[0];
+    }
 
+    // Step 2: Deduplicate all returned signatures across all polled pools in a
+    // single Convex query call (chunked by 500 only if a burst exceeds 500).
+    const allUniqueSignatures = Array.from(
+      new Set(polledResults.flatMap((r) => r.signatures)),
+    );
+    const existingSet = new Set<string>();
+    for (
+      let offset = 0;
+      offset < allUniqueSignatures.length;
+      offset += SIGNATURE_DEDUPE_CHUNK_SIZE
+    ) {
+      const alreadyStored = await ctx.runQuery(
+        internal.pythTrading.filterExistingSignatures,
+        {
+          signatures: allUniqueSignatures.slice(
+            offset,
+            offset + SIGNATURE_DEDUPE_CHUNK_SIZE,
+          ),
+        },
+      );
+      for (const sig of alreadyStored) existingSet.add(sig);
+    }
+
+    // Step 3: Allocate per-pool budgets and defer cursor advances until
+    // getTransaction succeeds for every queued signature.
+    const candidatePoolBySig = new Map<string, string>();
+    const pendingPoolCursors: PendingPoolCursor[] = [];
+
+    for (const { pool, newestSignature, signatures, reachedCap } of polledResults) {
       if (!newestSignature) {
         pendingPoolCursors.push({
           poolAddress: pool.poolAddress,
@@ -205,20 +261,8 @@ async function runTradeSync(
       const alreadyQueued = signatures.filter((sig) =>
         candidatePoolBySig.has(sig),
       );
-      const notQueued = signatures.filter((sig) => !candidatePoolBySig.has(sig));
-      const existingSet = new Set<string>();
-      for (let offset = 0; offset < notQueued.length; offset += 200) {
-        const alreadyStored = await ctx.runQuery(
-          internal.pythTrading.filterExistingSignatures,
-          { signatures: notQueued.slice(offset, offset + 200) },
-        );
-        for (const sig of alreadyStored) existingSet.add(sig);
-      }
-      const unseen = notQueued.filter((sig) => !existingSet.has(sig));
-
-      const poolBudget = Math.min(
-        PER_POOL_SIGNATURE_BUDGET,
-        MAX_SIGNATURES_PER_SYNC - candidatePoolBySig.size,
+      const unseen = signatures.filter(
+        (sig) => !candidatePoolBySig.has(sig) && !existingSet.has(sig),
       );
 
       if (unseen.length === 0) {
@@ -230,6 +274,16 @@ async function runTradeSync(
           requiredChronological: [...alreadyQueued].reverse(),
           isCapJump: false,
         });
+        continue;
+      }
+
+      const poolBudget = Math.min(
+        PER_POOL_SIGNATURE_BUDGET,
+        MAX_SIGNATURES_PER_SYNC - candidatePoolBySig.size,
+      );
+      if (poolBudget <= 0) {
+        // Global per-sync budget exhausted; leave cursor & lastSyncedAt untouched
+        // so this pool stays prioritized on the next tick without skipping trades.
         continue;
       }
 
@@ -293,10 +347,6 @@ async function runTradeSync(
           isCapJump: true,
         });
       }
-    }
-
-    if (polledCount === 0 && poolErrors.length > 0) {
-      throw poolErrors[0];
     }
 
     const toFetch = [...candidatePoolBySig.keys()];
@@ -459,24 +509,33 @@ async function runTradeSync(
 }
 
 export const discoverPools = internalAction({
-  args: {},
+  args: { force: v.optional(v.boolean()) },
   returns: v.object({ discoveredCount: v.number() }),
-  handler: async (ctx) => {
+  handler: async (ctx, args) => {
+    if (isTradingSyncDisabled(args.force)) {
+      return { discoveredCount: 0 };
+    }
     const pools = await runPoolDiscovery(ctx);
     return { discoveredCount: pools.length };
   },
 });
 
 export const syncTrades = internalAction({
-  args: { runId: v.optional(v.string()) },
+  args: {
+    runId: v.optional(v.string()),
+    force: v.optional(v.boolean()),
+  },
   returns: v.object({
     poolsPolled: v.number(),
     checkedSignatures: v.number(),
     newTrades: v.number(),
   }),
   handler: async (ctx, args) => {
+    if (isTradingSyncDisabled(args.force)) {
+      return { poolsPolled: 0, checkedSignatures: 0, newTrades: 0 };
+    }
     try {
-      return await runTradeSync(ctx, args.runId);
+      return await runTradeSync(ctx, args.runId, Boolean(args.force));
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown sync error";
       console.error("PYTH trading sync failed:", message);
@@ -501,7 +560,7 @@ export const bootstrap = internalAction({
   }),
   handler: async (ctx) => {
     const pools = await runPoolDiscovery(ctx);
-    const syncResult = await runTradeSync(ctx);
+    const syncResult = await runTradeSync(ctx, undefined, true);
     return {
       poolsDiscovered: pools.length,
       checkedSignatures: syncResult.checkedSignatures,

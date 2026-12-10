@@ -14,11 +14,15 @@ import type { ClassifiedTrade } from "../lib/trading/types";
 
 const DAY_MS = 24 * HOUR_MS;
 const FIVE_MIN_MS = 5 * 60_000;
-const TRIGGER_SYNC_COOLDOWN_MS = 15_000;
+const TRIGGER_SYNC_COOLDOWN_MS = 60_000;
 const TRIGGER_SYNC_PRELOCK_MS = 30_000;
 const MAX_BREAKDOWN_TRADES = 2_000;
 const MAX_OVERVIEW_TRADES = 2_000;
 const MAX_OVERVIEW_BUCKETS = 9_000;
+const MAX_FILTER_SIGNATURES = 500;
+const FILTER_SIGNATURES_CHUNK_SIZE = 100;
+const DEFAULT_TRADE_RETENTION_DAYS = 14;
+const DEFAULT_PRUNE_BATCH_SIZE = 500;
 
 const windowValidator = v.union(
   v.literal("1h"),
@@ -258,6 +262,10 @@ function hourStart(timestampMs: number): number {
   return Math.floor(timestampMs / HOUR_MS) * HOUR_MS;
 }
 
+function dayStart(timestampMs: number): number {
+  return Math.floor(timestampMs / DAY_MS) * DAY_MS;
+}
+
 function resolveFrom(window: keyof typeof TRADE_WINDOWS, to: number): number {
   const duration = TRADE_WINDOWS[window];
   if (duration === null) return 0;
@@ -434,18 +442,25 @@ export const filterExistingSignatures = internalQuery({
   args: { signatures: v.array(v.string()) },
   returns: v.array(v.string()),
   handler: async (ctx, args) => {
-    const slice = args.signatures.slice(0, 200);
-    const matches = await Promise.all(
-      slice.map((signature) =>
-        ctx.db
-          .query("pythDexTrades")
-          .withIndex("by_signature", (q) => q.eq("signature", signature))
-          .first(),
-      ),
-    );
+    const slice = args.signatures.slice(0, MAX_FILTER_SIGNATURES);
     const existing: string[] = [];
-    for (let i = 0; i < slice.length; i++) {
-      if (matches[i]) existing.push(slice[i]);
+    for (
+      let offset = 0;
+      offset < slice.length;
+      offset += FILTER_SIGNATURES_CHUNK_SIZE
+    ) {
+      const chunk = slice.slice(offset, offset + FILTER_SIGNATURES_CHUNK_SIZE);
+      const matches = await Promise.all(
+        chunk.map((signature) =>
+          ctx.db
+            .query("pythDexTrades")
+            .withIndex("by_signature", (q) => q.eq("signature", signature))
+            .first(),
+        ),
+      );
+      for (let i = 0; i < chunk.length; i++) {
+        if (matches[i]) existing.push(chunk[i]);
+      }
     }
     return existing;
   },
@@ -481,6 +496,17 @@ export const recordSyncBatch = internalMutation({
       string,
       { bucketStart: number; name: string; totals: NamedBucketTotals }
     >();
+    const traderDeltas = new Map<
+      string,
+      {
+        dayStart: number;
+        trader: string;
+        buyPyth: number;
+        sellPyth: number;
+        usdVolume: number;
+        tradeCount: number;
+      }
+    >();
 
     for (const trade of args.trades) {
       const duplicate = await ctx.db
@@ -514,6 +540,24 @@ export const recordSyncBatch = internalMutation({
       };
       addTradeToNamedBucket(routerEntry.totals, trade);
       routerDeltas.set(routerKey, routerEntry);
+
+      if (trade.kind === "BUY" || trade.kind === "SELL") {
+        const traderDayStart = dayStart(trade.blockTime);
+        const traderKey = `${traderDayStart}\0${trade.trader}`;
+        const traderEntry = traderDeltas.get(traderKey) ?? {
+          dayStart: traderDayStart,
+          trader: trade.trader,
+          buyPyth: 0,
+          sellPyth: 0,
+          usdVolume: 0,
+          tradeCount: 0,
+        };
+        if (trade.kind === "BUY") traderEntry.buyPyth += trade.pythAmount;
+        else traderEntry.sellPyth += trade.pythAmount;
+        traderEntry.usdVolume += trade.usdValue ?? 0;
+        traderEntry.tradeCount += 1;
+        traderDeltas.set(traderKey, traderEntry);
+      }
     }
 
     for (const [bucketStart, delta] of bucketDeltas.entries()) {
@@ -548,6 +592,39 @@ export const recordSyncBatch = internalMutation({
 
     await upsertNamedBuckets(ctx, "pythDexVenueBuckets", venueDeltas);
     await upsertNamedBuckets(ctx, "pythDexRouterBuckets", routerDeltas);
+
+    for (const {
+      dayStart: dStart,
+      trader,
+      buyPyth,
+      sellPyth,
+      usdVolume,
+      tradeCount,
+    } of traderDeltas.values()) {
+      const existing = await ctx.db
+        .query("pythDexTraderBuckets")
+        .withIndex("by_dayStart_and_trader", (q) =>
+          q.eq("dayStart", dStart).eq("trader", trader),
+        )
+        .unique();
+      if (existing) {
+        await ctx.db.patch(existing._id, {
+          buyPyth: existing.buyPyth + buyPyth,
+          sellPyth: existing.sellPyth + sellPyth,
+          usdVolume: existing.usdVolume + usdVolume,
+          tradeCount: existing.tradeCount + tradeCount,
+        });
+      } else {
+        await ctx.db.insert("pythDexTraderBuckets", {
+          dayStart: dStart,
+          trader,
+          buyPyth,
+          sellPyth,
+          usdVolume,
+          tradeCount,
+        });
+      }
+    }
 
     for (const cursor of args.poolCursors) {
       const pool = await ctx.db
@@ -608,6 +685,50 @@ export const recordSyncBatch = internalMutation({
     });
 
     return { insertedCount };
+  },
+});
+
+export const pruneOldTrades = internalMutation({
+  args: {
+    retentionDays: v.optional(v.number()),
+    batchSize: v.optional(v.number()),
+    now: v.optional(v.number()),
+  },
+  returns: v.object({
+    deletedCount: v.number(),
+    hasMore: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    const retentionDays = Math.max(
+      1,
+      args.retentionDays ?? DEFAULT_TRADE_RETENTION_DAYS,
+    );
+    const batchSize = Math.min(
+      1_000,
+      Math.max(1, Math.floor(args.batchSize ?? DEFAULT_PRUNE_BATCH_SIZE)),
+    );
+    const now = args.now ?? Date.now();
+    const cutoff = now - retentionDays * DAY_MS;
+
+    const rows = await ctx.db
+      .query("pythDexTrades")
+      .withIndex("by_blockTime", (q) => q.lt("blockTime", cutoff))
+      .take(batchSize);
+
+    for (const row of rows) {
+      await ctx.db.delete(row._id);
+    }
+
+    const hasMore = rows.length === batchSize;
+    if (hasMore) {
+      await ctx.scheduler.runAfter(0, internal.pythTrading.pruneOldTrades, {
+        retentionDays,
+        batchSize,
+        now,
+      });
+    }
+
+    return { deletedCount: rows.length, hasMore };
   },
 });
 
@@ -877,112 +998,87 @@ export const breakdown = query({
     ),
     truncated: v.boolean(),
     venuesExact: v.boolean(),
+    tradersExact: v.boolean(),
   }),
   handler: async (ctx, args) => {
     if (!Number.isFinite(args.to) || args.to <= 0) {
       throw new Error("Invalid window end");
     }
     const from = resolveFrom(args.window, args.to);
-    const trades = await ctx.db
-      .query("pythDexTrades")
-      .withIndex("by_blockTime", (q) =>
-        q.gte("blockTime", from).lte("blockTime", args.to),
-      )
-      .order("desc")
-      .take(MAX_BREAKDOWN_TRADES);
 
-    const byTrader = new Map<
+    let byTrader = new Map<
       string,
       { buyPyth: number; sellPyth: number; usdVolume: number; tradeCount: number }
     >();
-    const scannedVenue = new Map<
+    let byVenue = new Map<
       string,
       { tradeCount: number; pythVolume: number; usdVolume: number }
     >();
-    const scannedRouter = new Map<
+    let byRouter = new Map<
       string,
       { tradeCount: number; pythVolume: number; usdVolume: number }
     >();
 
-    for (const trade of trades) {
-      const usd = trade.usdValue ?? 0;
-      const isDirectional = trade.kind === "BUY" || trade.kind === "SELL";
-
-      if (isDirectional) {
-        const traderStat = byTrader.get(trade.trader) ?? {
-          buyPyth: 0,
-          sellPyth: 0,
-          usdVolume: 0,
-          tradeCount: 0,
-        };
-        if (trade.kind === "BUY") traderStat.buyPyth += trade.pythAmount;
-        else traderStat.sellPyth += trade.pythAmount;
-        traderStat.usdVolume += usd;
-        traderStat.tradeCount += 1;
-        byTrader.set(trade.trader, traderStat);
-      }
-
-      if (isDirectional || args.includeNonDirectional) {
-        const venueStat = scannedVenue.get(trade.dex) ?? {
-          tradeCount: 0,
-          pythVolume: 0,
-          usdVolume: 0,
-        };
-        venueStat.tradeCount += 1;
-        venueStat.pythVolume += trade.pythAmount;
-        venueStat.usdVolume += usd;
-        scannedVenue.set(trade.dex, venueStat);
-
-        const routerStat = scannedRouter.get(trade.router) ?? {
-          tradeCount: 0,
-          pythVolume: 0,
-          usdVolume: 0,
-        };
-        routerStat.tradeCount += 1;
-        routerStat.pythVolume += trade.pythAmount;
-        routerStat.usdVolume += usd;
-        scannedRouter.set(trade.router, routerStat);
-      }
-    }
-
-    let byVenue = scannedVenue;
-    let byRouter = scannedRouter;
-    let venuesExact = trades.length < MAX_BREAKDOWN_TRADES;
+    let useVenueRollup = false;
+    let useRouterRollup = false;
+    let useTraderRollup = false;
+    let truncated = false;
+    let venuesExact = false;
+    let tradersExact = false;
 
     if (args.window !== "1h") {
       const startBucket = args.window === "all" ? 0 : hourStart(from);
       const endBucket = hourStart(args.to);
-      const [flowBuckets, venueBuckets, routerBuckets] = await Promise.all([
-        ctx.db
-          .query("pythDexBuckets")
-          .withIndex("by_bucketStart", (q) =>
-            q.gte("bucketStart", startBucket).lte("bucketStart", endBucket),
-          )
-          .order("desc")
-          .take(MAX_OVERVIEW_BUCKETS),
-        ctx.db
-          .query("pythDexVenueBuckets")
-          .withIndex("by_bucketStart", (q) =>
-            q.gte("bucketStart", startBucket).lte("bucketStart", endBucket),
-          )
-          .order("desc")
-          .take(MAX_OVERVIEW_BUCKETS),
-        ctx.db
-          .query("pythDexRouterBuckets")
-          .withIndex("by_bucketStart", (q) =>
-            q.gte("bucketStart", startBucket).lte("bucketStart", endBucket),
-          )
-          .order("desc")
-          .take(MAX_OVERVIEW_BUCKETS),
-      ]);
+      const startDay = args.window === "all" ? 0 : dayStart(from);
+      const endDay = dayStart(args.to);
+      const endDayExclusive = endDay + DAY_MS;
 
-      let expectedTotalTrades = 0;
-      for (const bucket of flowBuckets) {
-        expectedTotalTrades +=
-          bucket.buyCount +
-          bucket.sellCount +
-          bucket.arbCount +
-          bucket.intermediateCount;
+      const [dayFlowBuckets, venueBuckets, routerBuckets, traderBuckets] =
+        await Promise.all([
+          ctx.db
+            .query("pythDexBuckets")
+            .withIndex("by_bucketStart", (q) =>
+              q.gte("bucketStart", startDay).lt("bucketStart", endDayExclusive),
+            )
+            .order("desc")
+            .take(MAX_OVERVIEW_BUCKETS),
+          ctx.db
+            .query("pythDexVenueBuckets")
+            .withIndex("by_bucketStart", (q) =>
+              q.gte("bucketStart", startBucket).lte("bucketStart", endBucket),
+            )
+            .order("desc")
+            .take(MAX_OVERVIEW_BUCKETS),
+          ctx.db
+            .query("pythDexRouterBuckets")
+            .withIndex("by_bucketStart", (q) =>
+              q.gte("bucketStart", startBucket).lte("bucketStart", endBucket),
+            )
+            .order("desc")
+            .take(MAX_OVERVIEW_BUCKETS),
+          ctx.db
+            .query("pythDexTraderBuckets")
+            .withIndex("by_dayStart", (q) =>
+              q.gte("dayStart", startDay).lte("dayStart", endDay),
+            )
+            .order("desc")
+            .take(MAX_OVERVIEW_BUCKETS),
+        ]);
+
+      let expectedWindowTotalTrades = 0;
+      let expectedDayDirectionalTrades = 0;
+      let expectedDayNonDirectionalTrades = 0;
+      for (const bucket of dayFlowBuckets) {
+        const dir = bucket.buyCount + bucket.sellCount;
+        const nonDir = bucket.arbCount + bucket.intermediateCount;
+        expectedDayDirectionalTrades += dir;
+        expectedDayNonDirectionalTrades += nonDir;
+        if (
+          bucket.bucketStart >= startBucket &&
+          bucket.bucketStart <= endBucket
+        ) {
+          expectedWindowTotalTrades += dir + nonDir;
+        }
       }
 
       let venueRollupTotalTrades = 0;
@@ -997,24 +1093,38 @@ export const breakdown = query({
           bucket.directionalCount + bucket.nonDirectionalCount;
       }
 
-      const flowComplete = flowBuckets.length < MAX_OVERVIEW_BUCKETS;
-      const useVenueRollup =
+      let traderRollupDirectionalTrades = 0;
+      for (const bucket of traderBuckets) {
+        traderRollupDirectionalTrades += bucket.tradeCount;
+      }
+
+      const flowComplete = dayFlowBuckets.length < MAX_OVERVIEW_BUCKETS;
+      useVenueRollup =
         flowComplete &&
         venueBuckets.length > 0 &&
         venueBuckets.length < MAX_OVERVIEW_BUCKETS &&
-        expectedTotalTrades > 0 &&
-        venueRollupTotalTrades === expectedTotalTrades;
-      const useRouterRollup =
+        expectedWindowTotalTrades > 0 &&
+        venueRollupTotalTrades === expectedWindowTotalTrades;
+      useRouterRollup =
         flowComplete &&
         routerBuckets.length > 0 &&
         routerBuckets.length < MAX_OVERVIEW_BUCKETS &&
-        expectedTotalTrades > 0 &&
-        routerRollupTotalTrades === expectedTotalTrades;
+        expectedWindowTotalTrades > 0 &&
+        routerRollupTotalTrades === expectedWindowTotalTrades;
+      useTraderRollup =
+        flowComplete &&
+        traderBuckets.length < MAX_OVERVIEW_BUCKETS &&
+        ((expectedDayDirectionalTrades > 0 &&
+          traderBuckets.length > 0 &&
+          traderRollupDirectionalTrades === expectedDayDirectionalTrades) ||
+          (expectedDayDirectionalTrades === 0 &&
+            expectedDayNonDirectionalTrades > 0 &&
+            traderBuckets.length === 0));
+
       const venueBucketHours = new Set<number>();
       const routerBucketHours = new Set<number>();
 
       if (useVenueRollup) {
-        byVenue = new Map();
         for (const bucket of venueBuckets) {
           venueBucketHours.add(bucket.bucketStart);
           const count =
@@ -1040,7 +1150,6 @@ export const breakdown = query({
       }
 
       if (useRouterRollup) {
-        byRouter = new Map();
         for (const bucket of routerBuckets) {
           routerBucketHours.add(bucket.bucketStart);
           const count =
@@ -1065,6 +1174,23 @@ export const breakdown = query({
         }
       }
 
+      if (useTraderRollup) {
+        for (const bucket of traderBuckets) {
+          const stat = byTrader.get(bucket.trader) ?? {
+            buyPyth: 0,
+            sellPyth: 0,
+            usdVolume: 0,
+            tradeCount: 0,
+          };
+          stat.buyPyth += bucket.buyPyth;
+          stat.sellPyth += bucket.sellPyth;
+          stat.usdVolume += bucket.usdVolume;
+          stat.tradeCount += bucket.tradeCount;
+          byTrader.set(bucket.trader, stat);
+        }
+        tradersExact = true;
+      }
+
       if (
         (args.window === "6h" || args.window === "24h") &&
         (useVenueRollup || useRouterRollup)
@@ -1072,7 +1198,8 @@ export const breakdown = query({
         const edgeTrades = [];
         if (
           from > startBucket &&
-          (venueBucketHours.has(startBucket) || routerBucketHours.has(startBucket))
+          (venueBucketHours.has(startBucket) ||
+            routerBucketHours.has(startBucket))
         ) {
           const preTrades = await ctx.db
             .query("pythDexTrades")
@@ -1124,10 +1251,105 @@ export const breakdown = query({
       }
 
       if (useVenueRollup && useRouterRollup) {
-        venuesExact =
-          venueBuckets.length < MAX_OVERVIEW_BUCKETS &&
-          routerBuckets.length < MAX_OVERVIEW_BUCKETS;
+        venuesExact = true;
       }
+    }
+
+    const needsTradeScan =
+      args.window === "1h" ||
+      !useVenueRollup ||
+      !useRouterRollup ||
+      !useTraderRollup;
+
+    if (needsTradeScan) {
+      const trades = await ctx.db
+        .query("pythDexTrades")
+        .withIndex("by_blockTime", (q) =>
+          q.gte("blockTime", from).lte("blockTime", args.to),
+        )
+        .order("desc")
+        .take(MAX_BREAKDOWN_TRADES);
+
+      const scannedTrader = new Map<
+        string,
+        {
+          buyPyth: number;
+          sellPyth: number;
+          usdVolume: number;
+          tradeCount: number;
+        }
+      >();
+      const scannedVenue = new Map<
+        string,
+        { tradeCount: number; pythVolume: number; usdVolume: number }
+      >();
+      const scannedRouter = new Map<
+        string,
+        { tradeCount: number; pythVolume: number; usdVolume: number }
+      >();
+
+      for (const trade of trades) {
+        const usd = trade.usdValue ?? 0;
+        const isDirectional = trade.kind === "BUY" || trade.kind === "SELL";
+
+        if (isDirectional && !useTraderRollup) {
+          const traderStat = scannedTrader.get(trade.trader) ?? {
+            buyPyth: 0,
+            sellPyth: 0,
+            usdVolume: 0,
+            tradeCount: 0,
+          };
+          if (trade.kind === "BUY") traderStat.buyPyth += trade.pythAmount;
+          else traderStat.sellPyth += trade.pythAmount;
+          traderStat.usdVolume += usd;
+          traderStat.tradeCount += 1;
+          scannedTrader.set(trade.trader, traderStat);
+        }
+
+        if (isDirectional || args.includeNonDirectional) {
+          if (!useVenueRollup) {
+            const venueStat = scannedVenue.get(trade.dex) ?? {
+              tradeCount: 0,
+              pythVolume: 0,
+              usdVolume: 0,
+            };
+            venueStat.tradeCount += 1;
+            venueStat.pythVolume += trade.pythAmount;
+            venueStat.usdVolume += usd;
+            scannedVenue.set(trade.dex, venueStat);
+          }
+
+          if (!useRouterRollup) {
+            const routerStat = scannedRouter.get(trade.router) ?? {
+              tradeCount: 0,
+              pythVolume: 0,
+              usdVolume: 0,
+            };
+            routerStat.tradeCount += 1;
+            routerStat.pythVolume += trade.pythAmount;
+            routerStat.usdVolume += usd;
+            scannedRouter.set(trade.router, routerStat);
+          }
+        }
+      }
+
+      if (!useTraderRollup) {
+        byTrader = scannedTrader;
+        tradersExact =
+          args.window === "1h"
+            ? trades.length < MAX_BREAKDOWN_TRADES
+            : trades.length === 0;
+      }
+      if (!useVenueRollup) {
+        byVenue = scannedVenue;
+      }
+      if (!useRouterRollup) {
+        byRouter = scannedRouter;
+      }
+      if (!useVenueRollup || !useRouterRollup) {
+        venuesExact = trades.length < MAX_BREAKDOWN_TRADES;
+      }
+      truncated = trades.length === MAX_BREAKDOWN_TRADES;
     }
 
     const traderRows = [...byTrader.entries()].map(([trader, stat]) => ({
@@ -1159,8 +1381,9 @@ export const breakdown = query({
       sellers,
       venues,
       routers,
-      truncated: trades.length === MAX_BREAKDOWN_TRADES,
+      truncated,
       venuesExact,
+      tradersExact,
     };
   },
 });
@@ -1254,6 +1477,10 @@ export const triggerSync = mutation({
   args: {},
   returns: v.object({ scheduled: v.boolean() }),
   handler: async (ctx) => {
+    if (process.env.PYTH_TRADING_SYNC_ENABLED === "false") {
+      return { scheduled: false };
+    }
+
     const state = await getOrInitSyncState(ctx);
     const now = Date.now();
 

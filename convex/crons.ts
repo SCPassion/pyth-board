@@ -46,8 +46,15 @@ crons.interval(
 
 crons.interval(
   "sync pyth dex trades",
-  { minutes: 1 },
+  { minutes: 3 },
   internal.pythTradingSync.syncTrades,
+  {}
+);
+
+crons.daily(
+  "prune old pyth dex trades",
+  { hourUTC: 5, minuteUTC: 0 },
+  internal.pythTrading.pruneOldTrades,
   {}
 );
 

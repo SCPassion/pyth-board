@@ -43,7 +43,7 @@ const WINDOWS: Array<{ id: TradeWindow; label: string }> = [
   { id: "all", label: "All" },
 ];
 
-const STALE_SYNC_MS = 5 * 60_000;
+const STALE_SYNC_MS = 10 * 60_000;
 const TRADER_DEBOUNCE_MS = 300;
 
 const numFmt = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
@@ -213,7 +213,7 @@ export function TradingActivityDashboard() {
       setSyncMessage(
         res.scheduled
           ? "Sync scheduled — live updates arrive in a few seconds."
-          : "Sync already in progress or ran within the last 15 seconds.",
+          : "Synced within the last 60 seconds.",
       );
     } catch {
       setSyncMessage("Could not schedule sync right now.");
@@ -574,7 +574,13 @@ export function TradingActivityDashboard() {
                 </h3>
                 <p className="mt-0.5 text-xs text-white/50">
                   Directional buys &amp; sells
-                  {breakdown?.truncated ? " · bounded to latest 2,000 trades" : ""}
+                  {breakdown && !breakdown.tradersExact && breakdown.truncated
+                    ? " · bounded to latest 2,000 trades"
+                    : breakdown?.tradersExact
+                      ? window === "1h"
+                        ? " · exact"
+                        : " · exact daily rollup"
+                      : ""}
                 </p>
               </div>
               <div className="flex gap-1 rounded-lg border border-white/15 p-0.5">

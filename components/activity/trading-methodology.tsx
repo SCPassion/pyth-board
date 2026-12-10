@@ -40,14 +40,15 @@ export function TradingMethodology() {
               2. Finalized cursor polling, locking &amp; balance-delta classification
             </h3>
             <p>
-              Every minute, Convex acquires an atomic in-flight sync lock and
-              polls Helius RPC (`getSignaturesForAddress` + batched
+              Every 3 minutes for the top 3 Tier-1 pools (and every 15 minutes
+              for Tier-2 pools), Convex acquires an atomic in-flight sync lock
+              and polls Helius RPC (`getSignaturesForAddress` + batched
               `getTransaction`) at finalized commitment from each pool&apos;s
-              last processed signature, deduplicating multi-pool transactions
-              and advancing cursors monotonically only after every queued
-              transaction parses cleanly. Each transaction is classified from
-              actual SPL token and native SOL balance deltas rather than fragile
-              instruction-specific decoders.
+              last processed signature, deduplicating multi-pool transactions in
+              a single pass and advancing cursors monotonically only after every
+              queued transaction parses cleanly. Each transaction is classified
+              from actual SPL token and native SOL balance deltas rather than
+              fragile instruction-specific decoders.
             </p>
           </section>
         </div>
@@ -63,14 +64,18 @@ export function TradingMethodology() {
             separately so directional buy/sell totals stay clean.
           </p>
           <p>
-            <strong className="text-white/85">USD Valuation &amp; Rollups:</strong>{" "}
+            <strong className="text-white/85">
+              USD Valuation, Rollups &amp; Retention:
+            </strong>{" "}
             Trades against USDC, USDT, PYUSD, or USDG are valued directly from
             the stablecoin leg; SOL pairs use live SOL spot pricing; other SPL
             pairs fall back to live PYTH spot pricing at ingestion time, with a
             cached last-known-good spot price fallback if live feeds are briefly
-            unavailable. Hourly volume, venue, and router rollup buckets keep
-            multi-day breakdowns exact. History begins when tracking started
-            without backfilling older weeks.
+            unavailable. Hourly volume, venue, and router rollups plus daily
+            trader rollups are kept indefinitely so multi-day and all-time
+            breakdowns stay exact, while individual raw trade rows are retained
+            for 14 days via a daily pruning job. History begins when tracking
+            started without backfilling older weeks.
           </p>
         </div>
       </div>

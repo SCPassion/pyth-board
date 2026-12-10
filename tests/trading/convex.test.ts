@@ -249,7 +249,7 @@ describe("pythTrading Convex backend", () => {
     await t.mutation(internal.pythTrading.recordSyncBatch, {
       trades: [],
       poolCursors: [],
-      syncedAt: now - 30_000,
+      syncedAt: now - 70_000,
       status: "ok",
       error: null,
       runId: "run-1",
@@ -698,11 +698,392 @@ describe("pythTrading Convex backend", () => {
       includeNonDirectional: false,
     });
     expect(postOnly6h.venuesExact).toBe(true);
+    expect(postOnly6h.tradersExact).toBe(false);
     expect(postOnly6h.venues).toEqual([
       { name: "Orca Whirlpool", tradeCount: 1, pythVolume: 200, usdVolume: 20 },
     ]);
     expect(postOnly6h.routers).toEqual([
       { name: "Jupiter", tradeCount: 1, pythVolume: 200, usdVolume: 20 },
     ]);
+  });
+
+  it("aggregates pythDexTraderBuckets and serves exact trader rollups without scanning raw trades", async () => {
+    const t = convexTest(schema, modules);
+    const DAY_MS = 24 * HOUR_MS;
+    const day0 = Math.floor(1_750_000_000_000 / DAY_MS) * DAY_MS;
+    const day1 = day0 + DAY_MS;
+
+    const makeTrade = (overrides: {
+      signature: string;
+      slot: number;
+      blockTime: number;
+      kind: "BUY" | "SELL" | "ARB" | "INTERMEDIATE";
+      pythAmount: number;
+      usdValue: number;
+      trader: string;
+      dex?: string;
+      router?: string;
+    }) => ({
+      signature: overrides.signature,
+      slot: overrides.slot,
+      blockTime: overrides.blockTime,
+      kind: overrides.kind,
+      pythAmountRaw: String(overrides.pythAmount * 1_000_000),
+      pythAmount: overrides.pythAmount,
+      counterMint: USDC_MINT,
+      counterSymbol: "USDC",
+      counterAmountRaw: String(overrides.usdValue * 1_000_000),
+      counterAmount: overrides.usdValue,
+      counterDecimals: 6,
+      usdValue: overrides.usdValue,
+      priceUsd: 0.1,
+      trader: overrides.trader,
+      feePayer: overrides.trader,
+      dex: overrides.dex ?? "Orca Whirlpool",
+      router: overrides.router ?? "Jupiter",
+      poolAddress: "PoolOrca",
+    });
+
+    await t.mutation(internal.pythTrading.recordSyncBatch, {
+      trades: [
+        makeTrade({
+          signature: "SigTrader1",
+          slot: 10,
+          blockTime: day0 + 2 * HOUR_MS,
+          kind: "BUY",
+          pythAmount: 1_000,
+          usdValue: 100,
+          trader: "WhaleBuyer",
+        }),
+        makeTrade({
+          signature: "SigTrader2",
+          slot: 11,
+          blockTime: day0 + 3 * HOUR_MS,
+          kind: "SELL",
+          pythAmount: 250,
+          usdValue: 25,
+          trader: "WhaleBuyer",
+        }),
+        makeTrade({
+          signature: "SigTrader3",
+          slot: 12,
+          blockTime: day1 + HOUR_MS,
+          kind: "BUY",
+          pythAmount: 500,
+          usdValue: 50,
+          trader: "WhaleBuyer",
+        }),
+        makeTrade({
+          signature: "SigTrader4",
+          slot: 13,
+          blockTime: day1 + 2 * HOUR_MS,
+          kind: "SELL",
+          pythAmount: 800,
+          usdValue: 80,
+          trader: "WhaleSeller",
+          dex: "Raydium CLMM",
+          router: "Direct",
+        }),
+        makeTrade({
+          signature: "SigTraderArb",
+          slot: 14,
+          blockTime: day1 + 2 * HOUR_MS + 1000,
+          kind: "ARB",
+          pythAmount: 9_999,
+          usdValue: 999,
+          trader: "ArbOnlyBot",
+          dex: "Multi-DEX",
+          router: "Bot / Custom",
+        }),
+      ],
+      poolCursors: [],
+      syncedAt: day1 + 3 * HOUR_MS,
+      status: "ok",
+      error: null,
+    });
+
+    // Verify daily trader rollup rows were populated (ARB excluded)
+    const traderBucketRows = await t.run(async (ctx) =>
+      ctx.db.query("pythDexTraderBuckets").collect(),
+    );
+    expect(traderBucketRows).toHaveLength(3);
+
+    // Delete all raw pythDexTrades rows to prove breakdown("30d") & breakdown("all")
+    // serve buyers, sellers, venues & routers purely from rollups without scanning raw trades.
+    await t.run(async (ctx) => {
+      const raw = await ctx.db.query("pythDexTrades").collect();
+      for (const row of raw) {
+        await ctx.db.delete(row._id);
+      }
+    });
+
+    const exact30d = await t.query(api.pythTrading.breakdown, {
+      window: "30d",
+      to: day1 + 4 * HOUR_MS,
+      includeNonDirectional: false,
+    });
+    expect(exact30d.truncated).toBe(false);
+    expect(exact30d.venuesExact).toBe(true);
+    expect(exact30d.tradersExact).toBe(true);
+    expect(exact30d.buyers).toEqual([
+      {
+        trader: "WhaleBuyer",
+        buyPyth: 1_500,
+        sellPyth: 250,
+        netPyth: 1_250,
+        usdVolume: 175,
+        tradeCount: 3,
+      },
+    ]);
+    expect(exact30d.sellers).toEqual([
+      {
+        trader: "WhaleSeller",
+        buyPyth: 0,
+        sellPyth: 800,
+        netPyth: -800,
+        usdVolume: 80,
+        tradeCount: 1,
+      },
+    ]);
+    expect(exact30d.venues).toEqual([
+      { name: "Orca Whirlpool", tradeCount: 3, pythVolume: 1_750, usdVolume: 175 },
+      { name: "Raydium CLMM", tradeCount: 1, pythVolume: 800, usdVolume: 80 },
+    ]);
+
+    // Now inject a legacy trade + flow bucket without trader rollup -> mixed fallback
+    await t.run(async (ctx) => {
+      await ctx.db.insert("pythDexTrades", {
+        signature: "SigLegacyNoTraderBucket",
+        slot: 1,
+        blockTime: day0 + 5 * HOUR_MS,
+        kind: "BUY",
+        pythAmountRaw: "300000000",
+        pythAmount: 300,
+        counterMint: USDC_MINT,
+        counterSymbol: "USDC",
+        counterAmountRaw: "30000000",
+        counterAmount: 30,
+        counterDecimals: 6,
+        usdValue: 30,
+        priceUsd: 0.1,
+        trader: "LegacyNoBucketWallet",
+        feePayer: "LegacyNoBucketWallet",
+        dex: "Phoenix",
+        router: "Direct",
+        poolAddress: "PoolPhoenix",
+      });
+      await ctx.db.insert("pythDexBuckets", {
+        bucketStart: day0 + 5 * HOUR_MS,
+        buyPyth: 300,
+        sellPyth: 0,
+        arbPyth: 0,
+        intermediatePyth: 0,
+        buyUsd: 30,
+        sellUsd: 0,
+        arbUsd: 0,
+        intermediateUsd: 0,
+        buyCount: 1,
+        sellCount: 0,
+        arbCount: 0,
+        intermediateCount: 0,
+      });
+    });
+
+    const mixedFallback = await t.query(api.pythTrading.breakdown, {
+      window: "30d",
+      to: day1 + 4 * HOUR_MS,
+      includeNonDirectional: false,
+    });
+    expect(mixedFallback.tradersExact).toBe(false);
+    expect(mixedFallback.buyers.map((b) => b.trader)).toEqual([
+      "LegacyNoBucketWallet",
+    ]);
+  });
+
+  it("prunes only raw trades older than 14 days while preserving all rollup buckets and reporting hasMore", async () => {
+    const t = convexTest(schema, modules);
+    const DAY_MS = 24 * HOUR_MS;
+    const now = Math.floor(1_760_000_000_000 / DAY_MS) * DAY_MS + 6 * HOUR_MS;
+
+    const makeTrade = (signature: string, blockTime: number, trader: string) => ({
+      signature,
+      slot: 100,
+      blockTime,
+      kind: "BUY" as const,
+      pythAmountRaw: "100000000",
+      pythAmount: 100,
+      counterMint: USDC_MINT,
+      counterSymbol: "USDC",
+      counterAmountRaw: "10000000",
+      counterAmount: 10,
+      counterDecimals: 6,
+      usdValue: 10,
+      priceUsd: 0.1,
+      trader,
+      feePayer: trader,
+      dex: "Orca Whirlpool",
+      router: "Jupiter",
+      poolAddress: "PoolOrca",
+    });
+
+    await t.mutation(internal.pythTrading.recordSyncBatch, {
+      trades: [
+        makeTrade("SigOld1", now - 20 * DAY_MS, "OldTrader1"),
+        makeTrade("SigOld2", now - 16 * DAY_MS, "OldTrader2"),
+        makeTrade("SigOld3", now - 15 * DAY_MS, "OldTrader3"),
+        makeTrade("SigRecent1", now - 5 * DAY_MS, "RecentTrader1"),
+        makeTrade("SigRecent2", now - 1 * HOUR_MS, "RecentTrader2"),
+      ],
+      poolCursors: [],
+      syncedAt: now,
+      status: "ok",
+      error: null,
+    });
+
+    const countsBefore = await t.run(async (ctx) => ({
+      trades: (await ctx.db.query("pythDexTrades").collect()).length,
+      buckets: (await ctx.db.query("pythDexBuckets").collect()).length,
+      venues: (await ctx.db.query("pythDexVenueBuckets").collect()).length,
+      routers: (await ctx.db.query("pythDexRouterBuckets").collect()).length,
+      traders: (await ctx.db.query("pythDexTraderBuckets").collect()).length,
+    }));
+    expect(countsBefore.trades).toBe(5);
+    expect(countsBefore.buckets).toBeGreaterThan(0);
+    expect(countsBefore.venues).toBeGreaterThan(0);
+    expect(countsBefore.routers).toBeGreaterThan(0);
+    expect(countsBefore.traders).toBeGreaterThan(0);
+
+    vi.useFakeTimers();
+    try {
+      // Batch size 2 should delete 2 of the 3 old rows and report hasMore: true
+      const firstPass = await t.mutation(internal.pythTrading.pruneOldTrades, {
+        batchSize: 2,
+        now,
+      });
+      expect(firstPass).toEqual({ deletedCount: 2, hasMore: true });
+
+      // Clear the auto-scheduled continuation so we can invoke the second pass explicitly
+      vi.clearAllTimers();
+
+      const secondPass = await t.mutation(internal.pythTrading.pruneOldTrades, {
+        batchSize: 2,
+        now,
+      });
+      expect(secondPass).toEqual({ deletedCount: 1, hasMore: false });
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+
+    const after = await t.run(async (ctx) => ({
+      trades: (await ctx.db.query("pythDexTrades").collect()).map(
+        (r) => r.signature,
+      ),
+      buckets: (await ctx.db.query("pythDexBuckets").collect()).length,
+      venues: (await ctx.db.query("pythDexVenueBuckets").collect()).length,
+      routers: (await ctx.db.query("pythDexRouterBuckets").collect()).length,
+      traders: (await ctx.db.query("pythDexTraderBuckets").collect()).length,
+    }));
+    expect(after.trades.sort()).toEqual(["SigRecent1", "SigRecent2"]);
+    expect(after.buckets).toBe(countsBefore.buckets);
+    expect(after.venues).toBe(countsBefore.venues);
+    expect(after.routers).toBe(countsBefore.routers);
+    expect(after.traders).toBe(countsBefore.traders);
+
+    // 30d breakdown still reflects all 5 trades from preserved rollups
+    const res30d = await t.query(api.pythTrading.breakdown, {
+      window: "30d",
+      to: now,
+      includeNonDirectional: false,
+    });
+    expect(res30d.tradersExact).toBe(true);
+    expect(res30d.venuesExact).toBe(true);
+    expect(res30d.buyers).toHaveLength(5);
+  });
+
+  it("enforces 60s cooldown on triggerSync and respects PYTH_TRADING_SYNC_ENABLED=false", async () => {
+    const t = convexTest(schema, modules);
+    const prevToggle = process.env.PYTH_TRADING_SYNC_ENABLED;
+
+    vi.useFakeTimers();
+    try {
+      const baseNow = 1_760_000_000_000;
+      vi.setSystemTime(baseNow);
+
+      // Synced 30s ago -> blocked by 60s cooldown
+      await t.mutation(internal.pythTrading.recordSyncBatch, {
+        trades: [],
+        poolCursors: [],
+        syncedAt: baseNow - 30_000,
+        status: "ok",
+        error: null,
+      });
+      const blockedAt30s = await t.mutation(api.pythTrading.triggerSync, {});
+      expect(blockedAt30s).toEqual({ scheduled: false });
+
+      // Advance 25s (55s since last sync) -> still blocked
+      vi.setSystemTime(baseNow + 25_000);
+      const blockedAt55s = await t.mutation(api.pythTrading.triggerSync, {});
+      expect(blockedAt55s).toEqual({ scheduled: false });
+
+      // Disabled via env var -> blocked even after cooldown expires
+      vi.setSystemTime(baseNow + 65_000);
+      process.env.PYTH_TRADING_SYNC_ENABLED = "false";
+      const blockedByEnv = await t.mutation(api.pythTrading.triggerSync, {});
+      expect(blockedByEnv).toEqual({ scheduled: false });
+
+      // Re-enabled -> schedules cleanly after 60s cooldown
+      process.env.PYTH_TRADING_SYNC_ENABLED = "true";
+      const allowedAfter60s = await t.mutation(api.pythTrading.triggerSync, {});
+      expect(allowedAfter60s).toEqual({ scheduled: true });
+    } finally {
+      if (prevToggle === undefined) {
+        delete process.env.PYTH_TRADING_SYNC_ENABLED;
+      } else {
+        process.env.PYTH_TRADING_SYNC_ENABLED = prevToggle;
+      }
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+  it("handles >200 signatures in a single filterExistingSignatures call", async () => {
+    const t = convexTest(schema, modules);
+    const now = 1_760_000_000_000;
+
+    const storedSigs = ["SigBatch_0", "SigBatch_150", "SigBatch_250", "SigBatch_349"];
+    await t.mutation(internal.pythTrading.recordSyncBatch, {
+      trades: storedSigs.map((signature, idx) => ({
+        signature,
+        slot: 1_000 + idx,
+        blockTime: now + idx * 1_000,
+        kind: "BUY" as const,
+        pythAmountRaw: "100000000",
+        pythAmount: 100,
+        counterMint: USDC_MINT,
+        counterSymbol: "USDC",
+        counterAmountRaw: "10000000",
+        counterAmount: 10,
+        counterDecimals: 6,
+        usdValue: 10,
+        priceUsd: 0.1,
+        trader: "BatchTrader",
+        feePayer: "BatchTrader",
+        dex: "Orca Whirlpool",
+        router: "Jupiter",
+        poolAddress: "PoolOrca",
+      })),
+      poolCursors: [],
+      syncedAt: now + 10_000,
+      status: "ok",
+      error: null,
+    });
+
+    const querySigs = Array.from({ length: 350 }, (_, i) => `SigBatch_${i}`);
+    const existing = await t.query(
+      internal.pythTrading.filterExistingSignatures,
+      { signatures: querySigs },
+    );
+    expect(existing).toEqual(storedSigs);
   });
 });

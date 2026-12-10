@@ -96,6 +96,17 @@ export default defineSchema({
     .index("by_bucketStart", ["bucketStart"])
     .index("by_bucketStart_and_name", ["bucketStart", "name"]),
 
+  pythDexTraderBuckets: defineTable({
+    dayStart: v.number(),
+    trader: v.string(),
+    buyPyth: v.number(),
+    sellPyth: v.number(),
+    usdVolume: v.number(),
+    tradeCount: v.number(),
+  })
+    .index("by_dayStart", ["dayStart"])
+    .index("by_dayStart_and_trader", ["dayStart", "trader"]),
+
   pythDexSyncState: defineTable({
     key: v.literal("main"),
     lastPoolDiscoveryAt: v.optional(v.number()),
