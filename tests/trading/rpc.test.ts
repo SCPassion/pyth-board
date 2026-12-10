@@ -1,8 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   fetchAccountOwnerPrograms,
+  fetchParsedTransactionsBatch,
   fetchSignaturesForPool,
+  postRpcJson,
 } from "@/lib/trading/rpc";
+import type { ParsedSolanaTx } from "@/lib/trading/types";
+
+function makeMinimalTx(signature: string): ParsedSolanaTx {
+  return {
+    slot: 100,
+    blockTime: 1_750_000_000,
+    transaction: {
+      signatures: [signature],
+      message: { accountKeys: ["FeePayer1"], instructions: [] },
+    },
+    meta: { err: null },
+  };
+}
 
 describe("fetchSignaturesForPool", () => {
   it("tracks newestSignature even when newest tx failed and sets reachedCap=false on partial page", async () => {
@@ -74,6 +89,45 @@ describe("fetchSignaturesForPool", () => {
     ]);
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
+
+  it("retries single-object -32429 rate-limit errors in getSignaturesForAddress", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            error: { code: -32429, message: "max usage reached" },
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: [{ signature: "RecoveredSig", slot: 42, blockTime: 1000, err: null }],
+          }),
+          { status: 200 },
+        ),
+      );
+
+    const res = await fetchSignaturesForPool(
+      "https://rpc.example",
+      "Pool1",
+      { limit: 10, maxPages: 1, retryBaseDelayMs: 1 },
+      fetcher,
+    );
+
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(res).toEqual({
+      newestSignature: "RecoveredSig",
+      signatures: ["RecoveredSig"],
+      reachedCap: false,
+    });
+  });
 });
 
 describe("fetchAccountOwnerPrograms", () => {
@@ -102,5 +156,174 @@ describe("fetchAccountOwnerPrograms", () => {
     expect(owners.size).toBe(2);
     expect(owners.get("PoolA")).toBe("whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc");
     expect(owners.get("PoolB")).toBe("LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo");
+  });
+
+  it("throws on persistent RPC errors instead of silently returning an empty map", async () => {
+    const fetcher = vi.fn().mockResolvedValue(new Response("Server Error", { status: 500 }));
+
+    await expect(
+      fetchAccountOwnerPrograms(
+        "https://rpc.example",
+        ["PoolA"],
+        fetcher,
+        { baseDelayMs: 1 },
+      ),
+    ).rejects.toThrow("Helius RPC HTTP 500");
+
+    expect(fetcher).toHaveBeenCalledTimes(5); // initial + 4 retries
+  });
+
+  it("retries single-object JSON-RPC -32429 rate-limit errors", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            error: { code: -32429, message: "max usage reached" },
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            result: {
+              value: [{ owner: "24Uqj9JCLxUeoC3hGfh5W3s9FM9uCHDS2SG3LYwBpyTi" }],
+            },
+          }),
+          { status: 200 },
+        ),
+      );
+
+    const owners = await fetchAccountOwnerPrograms(
+      "https://rpc.example",
+      ["8ibuDTaKWRopXKSgkAWZ1qdcdDkz5rtAdoK8t7Qgq97D"],
+      fetcher,
+      { baseDelayMs: 1 },
+    );
+
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(owners.get("8ibuDTaKWRopXKSgkAWZ1qdcdDkz5rtAdoK8t7Qgq97D")).toBe(
+      "24Uqj9JCLxUeoC3hGfh5W3s9FM9uCHDS2SG3LYwBpyTi",
+    );
+  });
+});
+
+describe("postRpcJson", () => {
+  it("retries single-object -32429 rate limits and throws if exhausted", async () => {
+    const okFetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32429, message: "throttled" } }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "ok" }), { status: 200 }),
+      );
+
+    const okRes = await postRpcJson(
+      "https://rpc.example",
+      { jsonrpc: "2.0", id: 1, method: "getHealth" },
+      okFetcher,
+      5_000,
+      { baseDelayMs: 1 },
+    );
+    expect(okRes).toEqual({ jsonrpc: "2.0", id: 1, result: "ok" });
+    expect(okFetcher).toHaveBeenCalledTimes(2);
+
+    const failFetcher = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32429, message: "throttled" } }),
+          { status: 200 },
+        ),
+      ),
+    );
+    await expect(
+      postRpcJson(
+        "https://rpc.example",
+        { jsonrpc: "2.0", id: 1, method: "getHealth" },
+        failFetcher,
+        5_000,
+        { baseDelayMs: 1, maxRetries: 2 },
+      ),
+    ).rejects.toThrow("Helius RPC rate limit (-32429)");
+    expect(failFetcher).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("fetchParsedTransactionsBatch", () => {
+  it("retries ONLY failed/rate-limited items in a batch instead of re-sending successful items", async () => {
+    const tx1 = makeMinimalTx("Sig1");
+    const tx2 = makeMinimalTx("Sig2");
+    const tx3 = makeMinimalTx("Sig3");
+
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify([
+            { id: 1, result: tx1 },
+            { id: 2, error: { code: -32429, message: "Too many requests" } },
+            { id: 3, result: tx3 },
+          ]),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify([{ id: 1, result: tx2 }]),
+          { status: 200 },
+        ),
+      );
+
+    const results = await fetchParsedTransactionsBatch(
+      "https://rpc.example",
+      ["Sig1", "Sig2", "Sig3"],
+      { batchSize: 5, pauseMs: 0, retryBaseDelayMs: 1 },
+      fetcher,
+    );
+
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    // Verify 1st request sent all 3, and 2nd request re-sent ONLY Sig2!
+    const firstBody = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
+    const secondBody = JSON.parse(String(fetcher.mock.calls[1][1]?.body));
+    expect(firstBody).toHaveLength(3);
+    expect(secondBody).toHaveLength(1);
+    expect(secondBody[0].params[0]).toBe("Sig2");
+
+    expect(results.size).toBe(3);
+    expect(results.get("Sig1")).toEqual(tx1);
+    expect(results.get("Sig2")).toEqual(tx2);
+    expect(results.get("Sig3")).toEqual(tx3);
+  });
+
+  it("does not retry null results or non-retryable JSON-RPC client errors", async () => {
+    const tx1 = makeMinimalTx("Sig1");
+    const fetcher = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify([
+          { id: 1, result: tx1 },
+          { id: 2, result: null },
+          { id: 3, error: { code: -32602, message: "Invalid param" } },
+        ]),
+        { status: 200 },
+      ),
+    );
+
+    const results = await fetchParsedTransactionsBatch(
+      "https://rpc.example",
+      ["Sig1", "SigNull", "SigInvalid"],
+      { batchSize: 5, pauseMs: 0, retryBaseDelayMs: 1 },
+      fetcher,
+    );
+
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(results.size).toBe(1);
+    expect(results.get("Sig1")).toEqual(tx1);
   });
 });

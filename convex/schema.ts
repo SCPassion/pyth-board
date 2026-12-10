@@ -21,6 +21,7 @@ export default defineSchema({
     volume24hUsd: v.number(),
     active: v.boolean(),
     lastSignature: v.optional(v.string()),
+    lastSlot: v.optional(v.number()),
     lastSyncedAt: v.optional(v.number()),
     discoveredAt: v.number(),
   })
@@ -50,7 +51,8 @@ export default defineSchema({
     .index("by_signature", ["signature"])
     .index("by_blockTime", ["blockTime"])
     .index("by_kind_and_blockTime", ["kind", "blockTime"])
-    .index("by_trader_and_blockTime", ["trader", "blockTime"]),
+    .index("by_trader_and_blockTime", ["trader", "blockTime"])
+    .index("by_dex_and_blockTime", ["dex", "blockTime"]),
 
   pythDexBuckets: defineTable({
     bucketStart: v.number(),
@@ -68,6 +70,32 @@ export default defineSchema({
     intermediateCount: v.number(),
   }).index("by_bucketStart", ["bucketStart"]),
 
+  pythDexVenueBuckets: defineTable({
+    bucketStart: v.number(),
+    name: v.string(),
+    directionalPyth: v.number(),
+    directionalUsd: v.number(),
+    directionalCount: v.number(),
+    nonDirectionalPyth: v.number(),
+    nonDirectionalUsd: v.number(),
+    nonDirectionalCount: v.number(),
+  })
+    .index("by_bucketStart", ["bucketStart"])
+    .index("by_bucketStart_and_name", ["bucketStart", "name"]),
+
+  pythDexRouterBuckets: defineTable({
+    bucketStart: v.number(),
+    name: v.string(),
+    directionalPyth: v.number(),
+    directionalUsd: v.number(),
+    directionalCount: v.number(),
+    nonDirectionalPyth: v.number(),
+    nonDirectionalUsd: v.number(),
+    nonDirectionalCount: v.number(),
+  })
+    .index("by_bucketStart", ["bucketStart"])
+    .index("by_bucketStart_and_name", ["bucketStart", "name"]),
+
   pythDexSyncState: defineTable({
     key: v.literal("main"),
     lastPoolDiscoveryAt: v.optional(v.number()),
@@ -76,6 +104,10 @@ export default defineSchema({
     lastSyncError: v.optional(v.union(v.string(), v.null())),
     trackedPoolCount: v.number(),
     totalTradesStored: v.number(),
+    syncLockUntil: v.optional(v.number()),
+    syncRunId: v.optional(v.string()),
+    lastGoodPythPrice: v.optional(v.number()),
+    lastGoodSolPrice: v.optional(v.number()),
   }).index("by_key", ["key"]),
 
   pythPriceFeedSnapshots: defineTable({

@@ -15,7 +15,10 @@ import type { ClassifiedTrade } from "../lib/trading/types";
 const DAY_MS = 24 * HOUR_MS;
 const FIVE_MIN_MS = 5 * 60_000;
 const TRIGGER_SYNC_COOLDOWN_MS = 15_000;
+const TRIGGER_SYNC_PRELOCK_MS = 30_000;
 const MAX_BREAKDOWN_TRADES = 2_000;
+const MAX_OVERVIEW_TRADES = 2_000;
+const MAX_OVERVIEW_BUCKETS = 9_000;
 
 const windowValidator = v.union(
   v.literal("1h"),
@@ -146,6 +149,111 @@ function mergeBucketTotals(target: BucketTotals, source: BucketTotals): void {
   target.intermediateCount += source.intermediateCount;
 }
 
+function subtractTradeFromBucket(
+  target: BucketTotals,
+  trade: Pick<ClassifiedTrade, "kind" | "pythAmount" | "usdValue">,
+): void {
+  const usd = trade.usdValue ?? 0;
+  switch (trade.kind) {
+    case "BUY":
+      target.buyPyth = Math.max(0, target.buyPyth - trade.pythAmount);
+      target.buyUsd = Math.max(0, target.buyUsd - usd);
+      target.buyCount = Math.max(0, target.buyCount - 1);
+      break;
+    case "SELL":
+      target.sellPyth = Math.max(0, target.sellPyth - trade.pythAmount);
+      target.sellUsd = Math.max(0, target.sellUsd - usd);
+      target.sellCount = Math.max(0, target.sellCount - 1);
+      break;
+    case "ARB":
+      target.arbPyth = Math.max(0, target.arbPyth - trade.pythAmount);
+      target.arbUsd = Math.max(0, target.arbUsd - usd);
+      target.arbCount = Math.max(0, target.arbCount - 1);
+      break;
+    case "INTERMEDIATE":
+      target.intermediatePyth = Math.max(0, target.intermediatePyth - trade.pythAmount);
+      target.intermediateUsd = Math.max(0, target.intermediateUsd - usd);
+      target.intermediateCount = Math.max(0, target.intermediateCount - 1);
+      break;
+  }
+}
+
+function isBucketEmpty(bucket: BucketTotals): boolean {
+  return (
+    bucket.buyCount === 0 &&
+    bucket.sellCount === 0 &&
+    bucket.arbCount === 0 &&
+    bucket.intermediateCount === 0
+  );
+}
+
+interface NamedBucketTotals {
+  directionalPyth: number;
+  directionalUsd: number;
+  directionalCount: number;
+  nonDirectionalPyth: number;
+  nonDirectionalUsd: number;
+  nonDirectionalCount: number;
+}
+
+function emptyNamedBucketTotals(): NamedBucketTotals {
+  return {
+    directionalPyth: 0,
+    directionalUsd: 0,
+    directionalCount: 0,
+    nonDirectionalPyth: 0,
+    nonDirectionalUsd: 0,
+    nonDirectionalCount: 0,
+  };
+}
+
+function addTradeToNamedBucket(
+  target: NamedBucketTotals,
+  trade: Pick<ClassifiedTrade, "kind" | "pythAmount" | "usdValue">,
+): void {
+  const usd = trade.usdValue ?? 0;
+  if (trade.kind === "BUY" || trade.kind === "SELL") {
+    target.directionalPyth += trade.pythAmount;
+    target.directionalUsd += usd;
+    target.directionalCount += 1;
+  } else {
+    target.nonDirectionalPyth += trade.pythAmount;
+    target.nonDirectionalUsd += usd;
+    target.nonDirectionalCount += 1;
+  }
+}
+
+async function upsertNamedBuckets(
+  ctx: MutationCtx,
+  table: "pythDexVenueBuckets" | "pythDexRouterBuckets",
+  deltas: Map<string, { bucketStart: number; name: string; totals: NamedBucketTotals }>,
+): Promise<void> {
+  for (const { bucketStart, name, totals } of deltas.values()) {
+    const existing = await ctx.db
+      .query(table)
+      .withIndex("by_bucketStart_and_name", (q) =>
+        q.eq("bucketStart", bucketStart).eq("name", name),
+      )
+      .unique();
+    if (existing) {
+      await ctx.db.patch(existing._id, {
+        directionalPyth: existing.directionalPyth + totals.directionalPyth,
+        directionalUsd: existing.directionalUsd + totals.directionalUsd,
+        directionalCount: existing.directionalCount + totals.directionalCount,
+        nonDirectionalPyth: existing.nonDirectionalPyth + totals.nonDirectionalPyth,
+        nonDirectionalUsd: existing.nonDirectionalUsd + totals.nonDirectionalUsd,
+        nonDirectionalCount: existing.nonDirectionalCount + totals.nonDirectionalCount,
+      });
+    } else {
+      await ctx.db.insert(table, {
+        bucketStart,
+        name,
+        ...totals,
+      });
+    }
+  }
+}
+
 function hourStart(timestampMs: number): number {
   return Math.floor(timestampMs / HOUR_MS) * HOUR_MS;
 }
@@ -170,6 +278,61 @@ async function getOrInitSyncState(ctx: MutationCtx) {
   return (await ctx.db.get(id))!;
 }
 
+export const acquireSyncLock = internalMutation({
+  args: {
+    runId: v.string(),
+    now: v.number(),
+    ttlMs: v.number(),
+  },
+  returns: v.object({
+    acquired: v.boolean(),
+    lastGoodPrices: v.object({
+      pythPrice: v.number(),
+      solPrice: v.number(),
+    }),
+  }),
+  handler: async (ctx, args) => {
+    const state = await getOrInitSyncState(ctx);
+    const lastGoodPrices = {
+      pythPrice: state.lastGoodPythPrice ?? 0,
+      solPrice: state.lastGoodSolPrice ?? 0,
+    };
+
+    if (
+      state.syncLockUntil &&
+      state.syncLockUntil > args.now &&
+      state.syncRunId !== args.runId
+    ) {
+      return { acquired: false, lastGoodPrices };
+    }
+
+    await ctx.db.patch(state._id, {
+      syncLockUntil: args.now + Math.max(1_000, args.ttlMs),
+      syncRunId: args.runId,
+    });
+    return { acquired: true, lastGoodPrices };
+  },
+});
+
+export const releaseSyncLock = internalMutation({
+  args: { runId: v.string() },
+  returns: v.object({ released: v.boolean() }),
+  handler: async (ctx, args) => {
+    const state = await ctx.db
+      .query("pythDexSyncState")
+      .withIndex("by_key", (q) => q.eq("key", "main"))
+      .unique();
+    if (!state || state.syncRunId !== args.runId) {
+      return { released: false };
+    }
+    await ctx.db.patch(state._id, {
+      syncLockUntil: 0,
+      syncRunId: undefined,
+    });
+    return { released: true };
+  },
+});
+
 export const upsertPools = internalMutation({
   args: {
     pools: v.array(poolInputValidator),
@@ -177,24 +340,43 @@ export const upsertPools = internalMutation({
   },
   returns: v.object({ activeCount: v.number() }),
   handler: async (ctx, args) => {
-    const incomingAddresses = new Set(args.pools.map((p) => p.poolAddress));
-    const existingPools = await ctx.db.query("pythDexPools").take(100);
+    if (args.pools.length === 0) {
+      return { activeCount: 0 };
+    }
 
-    for (const existing of existingPools) {
-      if (!incomingAddresses.has(existing.poolAddress) && existing.active) {
+    const dedupedPools: typeof args.pools = [];
+    const incomingAddresses = new Set<string>();
+    for (const pool of args.pools) {
+      if (incomingAddresses.has(pool.poolAddress)) continue;
+      incomingAddresses.add(pool.poolAddress);
+      dedupedPools.push(pool);
+    }
+
+    const activePools = await ctx.db
+      .query("pythDexPools")
+      .withIndex("by_active", (q) => q.eq("active", true))
+      .collect();
+
+    for (const existing of activePools) {
+      if (!incomingAddresses.has(existing.poolAddress)) {
         await ctx.db.patch(existing._id, { active: false });
       }
     }
 
-    for (const pool of args.pools) {
-      const existing = existingPools.find((p) => p.poolAddress === pool.poolAddress);
+    for (const pool of dedupedPools) {
+      const existing = await ctx.db
+        .query("pythDexPools")
+        .withIndex("by_poolAddress", (q) => q.eq("poolAddress", pool.poolAddress))
+        .unique();
       if (existing) {
+        const pythVaults =
+          pool.pythVaults.length > 0 ? pool.pythVaults : existing.pythVaults;
         await ctx.db.patch(existing._id, {
           dex: pool.dex,
           poolType: pool.poolType,
           quoteMint: pool.quoteMint,
           quoteSymbol: pool.quoteSymbol,
-          pythVaults: pool.pythVaults,
+          pythVaults,
           liquidityUsd: pool.liquidityUsd,
           volume24hUsd: pool.volume24hUsd,
           active: true,
@@ -212,10 +394,10 @@ export const upsertPools = internalMutation({
     const state = await getOrInitSyncState(ctx);
     await ctx.db.patch(state._id, {
       lastPoolDiscoveryAt: args.discoveredAt,
-      trackedPoolCount: args.pools.length,
+      trackedPoolCount: dedupedPools.length,
     });
 
-    return { activeCount: args.pools.length };
+    return { activeCount: dedupedPools.length };
   },
 });
 
@@ -235,6 +417,7 @@ export const listActivePools = internalQuery({
       volume24hUsd: v.number(),
       active: v.boolean(),
       lastSignature: v.optional(v.string()),
+      lastSlot: v.optional(v.number()),
       lastSyncedAt: v.optional(v.number()),
       discoveredAt: v.number(),
     }),
@@ -251,13 +434,18 @@ export const filterExistingSignatures = internalQuery({
   args: { signatures: v.array(v.string()) },
   returns: v.array(v.string()),
   handler: async (ctx, args) => {
+    const slice = args.signatures.slice(0, 200);
+    const matches = await Promise.all(
+      slice.map((signature) =>
+        ctx.db
+          .query("pythDexTrades")
+          .withIndex("by_signature", (q) => q.eq("signature", signature))
+          .first(),
+      ),
+    );
     const existing: string[] = [];
-    for (const signature of args.signatures.slice(0, 200)) {
-      const match = await ctx.db
-        .query("pythDexTrades")
-        .withIndex("by_signature", (q) => q.eq("signature", signature))
-        .first();
-      if (match) existing.push(signature);
+    for (let i = 0; i < slice.length; i++) {
+      if (matches[i]) existing.push(slice[i]);
     }
     return existing;
   },
@@ -270,16 +458,29 @@ export const recordSyncBatch = internalMutation({
       v.object({
         poolAddress: v.string(),
         lastSignature: v.optional(v.string()),
+        lastSlot: v.optional(v.number()),
       }),
     ),
     syncedAt: v.number(),
     status: v.union(v.literal("ok"), v.literal("error")),
     error: v.optional(v.union(v.string(), v.null())),
+    runId: v.optional(v.string()),
+    releaseLock: v.optional(v.boolean()),
+    lastGoodPythPrice: v.optional(v.number()),
+    lastGoodSolPrice: v.optional(v.number()),
   },
   returns: v.object({ insertedCount: v.number() }),
   handler: async (ctx, args) => {
     let insertedCount = 0;
     const bucketDeltas = new Map<number, BucketTotals>();
+    const venueDeltas = new Map<
+      string,
+      { bucketStart: number; name: string; totals: NamedBucketTotals }
+    >();
+    const routerDeltas = new Map<
+      string,
+      { bucketStart: number; name: string; totals: NamedBucketTotals }
+    >();
 
     for (const trade of args.trades) {
       const duplicate = await ctx.db
@@ -295,6 +496,24 @@ export const recordSyncBatch = internalMutation({
       const bucket = bucketDeltas.get(bucketKey) ?? emptyBucketTotals();
       addTradeToBucket(bucket, trade);
       bucketDeltas.set(bucketKey, bucket);
+
+      const venueKey = `${bucketKey}\0${trade.dex}`;
+      const venueEntry = venueDeltas.get(venueKey) ?? {
+        bucketStart: bucketKey,
+        name: trade.dex,
+        totals: emptyNamedBucketTotals(),
+      };
+      addTradeToNamedBucket(venueEntry.totals, trade);
+      venueDeltas.set(venueKey, venueEntry);
+
+      const routerKey = `${bucketKey}\0${trade.router}`;
+      const routerEntry = routerDeltas.get(routerKey) ?? {
+        bucketStart: bucketKey,
+        name: trade.router,
+        totals: emptyNamedBucketTotals(),
+      };
+      addTradeToNamedBucket(routerEntry.totals, trade);
+      routerDeltas.set(routerKey, routerEntry);
     }
 
     for (const [bucketStart, delta] of bucketDeltas.entries()) {
@@ -327,16 +546,38 @@ export const recordSyncBatch = internalMutation({
       }
     }
 
+    await upsertNamedBuckets(ctx, "pythDexVenueBuckets", venueDeltas);
+    await upsertNamedBuckets(ctx, "pythDexRouterBuckets", routerDeltas);
+
     for (const cursor of args.poolCursors) {
       const pool = await ctx.db
         .query("pythDexPools")
         .withIndex("by_poolAddress", (q) => q.eq("poolAddress", cursor.poolAddress))
         .unique();
       if (pool) {
-        await ctx.db.patch(pool._id, {
-          ...(cursor.lastSignature ? { lastSignature: cursor.lastSignature } : {}),
+        const incomingSlot = cursor.lastSlot;
+        const existingSlot = pool.lastSlot;
+        const slotRegressed =
+          incomingSlot !== undefined &&
+          existingSlot !== undefined &&
+          incomingSlot < existingSlot;
+
+        const patch: {
+          lastSignature?: string;
+          lastSlot?: number;
+          lastSyncedAt: number;
+        } = {
           lastSyncedAt: args.syncedAt,
-        });
+        };
+        if (!slotRegressed) {
+          if (cursor.lastSignature) {
+            patch.lastSignature = cursor.lastSignature;
+          }
+          if (incomingSlot !== undefined) {
+            patch.lastSlot = incomingSlot;
+          }
+        }
+        await ctx.db.patch(pool._id, patch);
       }
     }
 
@@ -346,12 +587,24 @@ export const recordSyncBatch = internalMutation({
       .take(50);
 
     const state = await getOrInitSyncState(ctx);
+    const shouldReleaseLock = Boolean(
+      args.releaseLock && args.runId && state.syncRunId === args.runId,
+    );
     await ctx.db.patch(state._id, {
       lastSyncAt: args.syncedAt,
       lastSyncStatus: args.status,
       lastSyncError: args.error ?? null,
       trackedPoolCount: activePools.length,
       totalTradesStored: state.totalTradesStored + insertedCount,
+      ...(args.lastGoodPythPrice && args.lastGoodPythPrice > 0
+        ? { lastGoodPythPrice: args.lastGoodPythPrice }
+        : {}),
+      ...(args.lastGoodSolPrice && args.lastGoodSolPrice > 0
+        ? { lastGoodSolPrice: args.lastGoodSolPrice }
+        : {}),
+      ...(shouldReleaseLock
+        ? { syncLockUntil: 0, syncRunId: undefined }
+        : {}),
     });
 
     return { insertedCount };
@@ -437,6 +690,7 @@ export const overview = query({
     from: v.number(),
     to: v.number(),
     granularity: v.union(v.literal("5m"), v.literal("1h"), v.literal("1d")),
+    truncated: v.boolean(),
   }),
   handler: async (ctx, args) => {
     if (!Number.isFinite(args.to) || args.to <= 0) {
@@ -454,7 +708,7 @@ export const overview = query({
           q.gte("blockTime", from).lte("blockTime", args.to),
         )
         .order("desc")
-        .take(2_000);
+        .take(MAX_OVERVIEW_TRADES);
 
       for (const trade of trades) {
         addTradeToBucket(summary, trade);
@@ -475,6 +729,7 @@ export const overview = query({
         from,
         to: args.to,
         granularity: "5m" as const,
+        truncated: trades.length === MAX_OVERVIEW_TRADES,
       };
     }
 
@@ -489,9 +744,12 @@ export const overview = query({
       .withIndex("by_bucketStart", (q) =>
         q.gte("bucketStart", startBucket).lte("bucketStart", endBucket),
       )
-      .take(9_000);
+      .order("desc")
+      .take(MAX_OVERVIEW_BUCKETS);
 
+    const loadedBucketStarts = new Set<number>();
     for (const bucket of buckets) {
+      loadedBucketStarts.add(bucket.bucketStart);
       const totals: BucketTotals = {
         buyPyth: bucket.buyPyth,
         sellPyth: bucket.sellPyth,
@@ -513,6 +771,51 @@ export const overview = query({
       seriesMap.set(slot, point);
     }
 
+    let edgeTruncated = false;
+    if (args.window === "6h" || args.window === "24h") {
+      // Subtract partial-hour edge trades outside [from, args.to] so 6h/24h
+      // align cleanly with exact timestamps instead of overcounting by up to +59m.
+      const edgeTrades = [];
+      if (from > startBucket && loadedBucketStarts.has(startBucket)) {
+        const preWindowTrades = await ctx.db
+          .query("pythDexTrades")
+          .withIndex("by_blockTime", (q) =>
+            q.gte("blockTime", startBucket).lt("blockTime", from),
+          )
+          .take(MAX_OVERVIEW_TRADES);
+        if (preWindowTrades.length === MAX_OVERVIEW_TRADES) {
+          edgeTruncated = true;
+        }
+        edgeTrades.push(...preWindowTrades);
+      }
+
+      const endBucketExclusive = endBucket + HOUR_MS;
+      if (args.to + 1 < endBucketExclusive && loadedBucketStarts.has(endBucket)) {
+        const postWindowTrades = await ctx.db
+          .query("pythDexTrades")
+          .withIndex("by_blockTime", (q) =>
+            q.gt("blockTime", args.to).lt("blockTime", endBucketExclusive),
+          )
+          .take(MAX_OVERVIEW_TRADES);
+        if (postWindowTrades.length === MAX_OVERVIEW_TRADES) {
+          edgeTruncated = true;
+        }
+        edgeTrades.push(...postWindowTrades);
+      }
+
+      for (const trade of edgeTrades) {
+        subtractTradeFromBucket(summary, trade);
+        const slot = Math.floor(hourStart(trade.blockTime) / stepMs) * stepMs;
+        const point = seriesMap.get(slot);
+        if (point) {
+          subtractTradeFromBucket(point, trade);
+          if (isBucketEmpty(point)) {
+            seriesMap.delete(slot);
+          }
+        }
+      }
+    }
+
     return {
       summary: {
         ...summary,
@@ -524,6 +827,7 @@ export const overview = query({
       from,
       to: args.to,
       granularity,
+      truncated: buckets.length === MAX_OVERVIEW_BUCKETS || edgeTruncated,
     };
   },
 });
@@ -572,6 +876,7 @@ export const breakdown = query({
       }),
     ),
     truncated: v.boolean(),
+    venuesExact: v.boolean(),
   }),
   handler: async (ctx, args) => {
     if (!Number.isFinite(args.to) || args.to <= 0) {
@@ -590,11 +895,11 @@ export const breakdown = query({
       string,
       { buyPyth: number; sellPyth: number; usdVolume: number; tradeCount: number }
     >();
-    const byVenue = new Map<
+    const scannedVenue = new Map<
       string,
       { tradeCount: number; pythVolume: number; usdVolume: number }
     >();
-    const byRouter = new Map<
+    const scannedRouter = new Map<
       string,
       { tradeCount: number; pythVolume: number; usdVolume: number }
     >();
@@ -618,7 +923,7 @@ export const breakdown = query({
       }
 
       if (isDirectional || args.includeNonDirectional) {
-        const venueStat = byVenue.get(trade.dex) ?? {
+        const venueStat = scannedVenue.get(trade.dex) ?? {
           tradeCount: 0,
           pythVolume: 0,
           usdVolume: 0,
@@ -626,9 +931,9 @@ export const breakdown = query({
         venueStat.tradeCount += 1;
         venueStat.pythVolume += trade.pythAmount;
         venueStat.usdVolume += usd;
-        byVenue.set(trade.dex, venueStat);
+        scannedVenue.set(trade.dex, venueStat);
 
-        const routerStat = byRouter.get(trade.router) ?? {
+        const routerStat = scannedRouter.get(trade.router) ?? {
           tradeCount: 0,
           pythVolume: 0,
           usdVolume: 0,
@@ -636,7 +941,192 @@ export const breakdown = query({
         routerStat.tradeCount += 1;
         routerStat.pythVolume += trade.pythAmount;
         routerStat.usdVolume += usd;
-        byRouter.set(trade.router, routerStat);
+        scannedRouter.set(trade.router, routerStat);
+      }
+    }
+
+    let byVenue = scannedVenue;
+    let byRouter = scannedRouter;
+    let venuesExact = trades.length < MAX_BREAKDOWN_TRADES;
+
+    if (args.window !== "1h") {
+      const startBucket = args.window === "all" ? 0 : hourStart(from);
+      const endBucket = hourStart(args.to);
+      const [flowBuckets, venueBuckets, routerBuckets] = await Promise.all([
+        ctx.db
+          .query("pythDexBuckets")
+          .withIndex("by_bucketStart", (q) =>
+            q.gte("bucketStart", startBucket).lte("bucketStart", endBucket),
+          )
+          .order("desc")
+          .take(MAX_OVERVIEW_BUCKETS),
+        ctx.db
+          .query("pythDexVenueBuckets")
+          .withIndex("by_bucketStart", (q) =>
+            q.gte("bucketStart", startBucket).lte("bucketStart", endBucket),
+          )
+          .order("desc")
+          .take(MAX_OVERVIEW_BUCKETS),
+        ctx.db
+          .query("pythDexRouterBuckets")
+          .withIndex("by_bucketStart", (q) =>
+            q.gte("bucketStart", startBucket).lte("bucketStart", endBucket),
+          )
+          .order("desc")
+          .take(MAX_OVERVIEW_BUCKETS),
+      ]);
+
+      let expectedTotalTrades = 0;
+      for (const bucket of flowBuckets) {
+        expectedTotalTrades +=
+          bucket.buyCount +
+          bucket.sellCount +
+          bucket.arbCount +
+          bucket.intermediateCount;
+      }
+
+      let venueRollupTotalTrades = 0;
+      for (const bucket of venueBuckets) {
+        venueRollupTotalTrades +=
+          bucket.directionalCount + bucket.nonDirectionalCount;
+      }
+
+      let routerRollupTotalTrades = 0;
+      for (const bucket of routerBuckets) {
+        routerRollupTotalTrades +=
+          bucket.directionalCount + bucket.nonDirectionalCount;
+      }
+
+      const flowComplete = flowBuckets.length < MAX_OVERVIEW_BUCKETS;
+      const useVenueRollup =
+        flowComplete &&
+        venueBuckets.length > 0 &&
+        venueBuckets.length < MAX_OVERVIEW_BUCKETS &&
+        expectedTotalTrades > 0 &&
+        venueRollupTotalTrades === expectedTotalTrades;
+      const useRouterRollup =
+        flowComplete &&
+        routerBuckets.length > 0 &&
+        routerBuckets.length < MAX_OVERVIEW_BUCKETS &&
+        expectedTotalTrades > 0 &&
+        routerRollupTotalTrades === expectedTotalTrades;
+      const venueBucketHours = new Set<number>();
+      const routerBucketHours = new Set<number>();
+
+      if (useVenueRollup) {
+        byVenue = new Map();
+        for (const bucket of venueBuckets) {
+          venueBucketHours.add(bucket.bucketStart);
+          const count =
+            bucket.directionalCount +
+            (args.includeNonDirectional ? bucket.nonDirectionalCount : 0);
+          if (count <= 0) continue;
+          const pythVolume =
+            bucket.directionalPyth +
+            (args.includeNonDirectional ? bucket.nonDirectionalPyth : 0);
+          const usdVolume =
+            bucket.directionalUsd +
+            (args.includeNonDirectional ? bucket.nonDirectionalUsd : 0);
+          const stat = byVenue.get(bucket.name) ?? {
+            tradeCount: 0,
+            pythVolume: 0,
+            usdVolume: 0,
+          };
+          stat.tradeCount += count;
+          stat.pythVolume += pythVolume;
+          stat.usdVolume += usdVolume;
+          byVenue.set(bucket.name, stat);
+        }
+      }
+
+      if (useRouterRollup) {
+        byRouter = new Map();
+        for (const bucket of routerBuckets) {
+          routerBucketHours.add(bucket.bucketStart);
+          const count =
+            bucket.directionalCount +
+            (args.includeNonDirectional ? bucket.nonDirectionalCount : 0);
+          if (count <= 0) continue;
+          const pythVolume =
+            bucket.directionalPyth +
+            (args.includeNonDirectional ? bucket.nonDirectionalPyth : 0);
+          const usdVolume =
+            bucket.directionalUsd +
+            (args.includeNonDirectional ? bucket.nonDirectionalUsd : 0);
+          const stat = byRouter.get(bucket.name) ?? {
+            tradeCount: 0,
+            pythVolume: 0,
+            usdVolume: 0,
+          };
+          stat.tradeCount += count;
+          stat.pythVolume += pythVolume;
+          stat.usdVolume += usdVolume;
+          byRouter.set(bucket.name, stat);
+        }
+      }
+
+      if (
+        (args.window === "6h" || args.window === "24h") &&
+        (useVenueRollup || useRouterRollup)
+      ) {
+        const edgeTrades = [];
+        if (
+          from > startBucket &&
+          (venueBucketHours.has(startBucket) || routerBucketHours.has(startBucket))
+        ) {
+          const preTrades = await ctx.db
+            .query("pythDexTrades")
+            .withIndex("by_blockTime", (q) =>
+              q.gte("blockTime", startBucket).lt("blockTime", from),
+            )
+            .take(MAX_OVERVIEW_TRADES);
+          edgeTrades.push(...preTrades);
+        }
+        const endBucketExclusive = endBucket + HOUR_MS;
+        if (
+          args.to + 1 < endBucketExclusive &&
+          (venueBucketHours.has(endBucket) || routerBucketHours.has(endBucket))
+        ) {
+          const postTrades = await ctx.db
+            .query("pythDexTrades")
+            .withIndex("by_blockTime", (q) =>
+              q.gt("blockTime", args.to).lt("blockTime", endBucketExclusive),
+            )
+            .take(MAX_OVERVIEW_TRADES);
+          edgeTrades.push(...postTrades);
+        }
+
+        for (const trade of edgeTrades) {
+          const isDirectional = trade.kind === "BUY" || trade.kind === "SELL";
+          if (!isDirectional && !args.includeNonDirectional) continue;
+          const usd = trade.usdValue ?? 0;
+          const bStart = hourStart(trade.blockTime);
+
+          if (useVenueRollup && venueBucketHours.has(bStart)) {
+            const stat = byVenue.get(trade.dex);
+            if (stat) {
+              stat.tradeCount = Math.max(0, stat.tradeCount - 1);
+              stat.pythVolume = Math.max(0, stat.pythVolume - trade.pythAmount);
+              stat.usdVolume = Math.max(0, stat.usdVolume - usd);
+              if (stat.tradeCount === 0) byVenue.delete(trade.dex);
+            }
+          }
+          if (useRouterRollup && routerBucketHours.has(bStart)) {
+            const stat = byRouter.get(trade.router);
+            if (stat) {
+              stat.tradeCount = Math.max(0, stat.tradeCount - 1);
+              stat.pythVolume = Math.max(0, stat.pythVolume - trade.pythAmount);
+              stat.usdVolume = Math.max(0, stat.usdVolume - usd);
+              if (stat.tradeCount === 0) byRouter.delete(trade.router);
+            }
+          }
+        }
+      }
+
+      if (useVenueRollup && useRouterRollup) {
+        venuesExact =
+          venueBuckets.length < MAX_OVERVIEW_BUCKETS &&
+          routerBuckets.length < MAX_OVERVIEW_BUCKETS;
       }
     }
 
@@ -670,6 +1160,7 @@ export const breakdown = query({
       venues,
       routers,
       truncated: trades.length === MAX_BREAKDOWN_TRADES,
+      venuesExact,
     };
   },
 });
@@ -703,11 +1194,19 @@ export const recentTrades = query({
     const dex = args.dex?.trim();
 
     let baseQuery;
+    let usedDexIndex = false;
     if (trader) {
       baseQuery = ctx.db
         .query("pythDexTrades")
         .withIndex("by_trader_and_blockTime", (q) =>
           q.eq("trader", trader).gte("blockTime", from).lte("blockTime", to),
+        );
+    } else if (dex) {
+      usedDexIndex = true;
+      baseQuery = ctx.db
+        .query("pythDexTrades")
+        .withIndex("by_dex_and_blockTime", (q) =>
+          q.eq("dex", dex).gte("blockTime", from).lte("blockTime", to),
         );
     } else if (args.kind) {
       baseQuery = ctx.db
@@ -723,20 +1222,26 @@ export const recentTrades = query({
         );
     }
 
-    const filtered = baseQuery.filter((q) => {
-      const conditions = [];
-      if (trader && args.kind) {
-        conditions.push(q.eq(q.field("kind"), args.kind));
-      }
-      if (dex) {
-        conditions.push(q.eq(q.field("dex"), dex));
-      }
-      if (conditions.length === 0) return true;
-      if (conditions.length === 1) return conditions[0];
-      return q.and(conditions[0], conditions[1]);
-    });
+    const needsKindFilter = Boolean((trader || usedDexIndex) && args.kind);
+    const needsDexFilter = Boolean(!usedDexIndex && dex);
 
-    const result = await filtered.order("desc").paginate(opts);
+    const finalQuery =
+      needsKindFilter || needsDexFilter
+        ? baseQuery.filter((q) => {
+            if (needsKindFilter && needsDexFilter) {
+              return q.and(
+                q.eq(q.field("kind"), args.kind!),
+                q.eq(q.field("dex"), dex!),
+              );
+            }
+            if (needsKindFilter) {
+              return q.eq(q.field("kind"), args.kind!);
+            }
+            return q.eq(q.field("dex"), dex!);
+          })
+        : baseQuery;
+
+    const result = await finalQuery.order("desc").paginate(opts);
     return {
       page: result.page,
       isDone: result.isDone,
@@ -749,17 +1254,25 @@ export const triggerSync = mutation({
   args: {},
   returns: v.object({ scheduled: v.boolean() }),
   handler: async (ctx) => {
-    const state = await ctx.db
-      .query("pythDexSyncState")
-      .withIndex("by_key", (q) => q.eq("key", "main"))
-      .unique();
-
+    const state = await getOrInitSyncState(ctx);
     const now = Date.now();
-    if (state?.lastSyncAt && now - state.lastSyncAt < TRIGGER_SYNC_COOLDOWN_MS) {
+
+    if (state.syncLockUntil && state.syncLockUntil > now) {
+      return { scheduled: false };
+    }
+    if (state.lastSyncAt && now - state.lastSyncAt < TRIGGER_SYNC_COOLDOWN_MS) {
       return { scheduled: false };
     }
 
-    await ctx.scheduler.runAfter(0, internal.pythTradingSync.syncTrades, {});
+    const runId = `manual-${now}-${Math.random().toString(36).slice(2, 10)}`;
+    await ctx.db.patch(state._id, {
+      syncLockUntil: now + TRIGGER_SYNC_PRELOCK_MS,
+      syncRunId: runId,
+    });
+
+    await ctx.scheduler.runAfter(0, internal.pythTradingSync.syncTrades, {
+      runId,
+    });
     return { scheduled: true };
   },
 });

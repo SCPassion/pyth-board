@@ -43,7 +43,18 @@ const WINDOWS: Array<{ id: TradeWindow; label: string }> = [
   { id: "all", label: "All" },
 ];
 
+const STALE_SYNC_MS = 5 * 60_000;
+const TRADER_DEBOUNCE_MS = 300;
+
 const numFmt = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const smallNumFmt = new Intl.NumberFormat("en-US", {
+  maximumFractionDigits: 6,
+  maximumSignificantDigits: 3,
+});
+const subCentUsdFmt = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 4,
+  maximumFractionDigits: 6,
+});
 const compactFmt = new Intl.NumberFormat("en-US", {
   notation: "compact",
   maximumFractionDigits: 2,
@@ -52,6 +63,27 @@ const priceFmt = new Intl.NumberFormat("en-US", {
   minimumFractionDigits: 4,
   maximumFractionDigits: 6,
 });
+
+function formatTokenAmount(value: number): string {
+  const abs = Math.abs(value);
+  if (abs === 0) return "0";
+  if (abs < 0.000001) return "<0.000001";
+  if (abs < 0.01) return smallNumFmt.format(value);
+  return numFmt.format(value);
+}
+
+function formatUsdAmount(value: number): string {
+  const abs = Math.abs(value);
+  if (abs === 0) return "$0";
+  if (abs < 0.0001) return "<$0.0001";
+  if (abs < 0.01) return `$${subCentUsdFmt.format(value)}`;
+  return `$${numFmt.format(value)}`;
+}
+
+function snapWindowEnd(nowMs: number, win: TradeWindow): number {
+  const stepMs = win === "1h" ? 60_000 : 5 * 60_000;
+  return Math.ceil(nowMs / stepMs) * stepMs;
+}
 
 function shortAddr(addr: string): string {
   if (addr.length <= 12) return addr;
@@ -116,11 +148,12 @@ const panelClass =
 
 export function TradingActivityDashboard() {
   const [window, setWindow] = useState<TradeWindow>("24h");
-  const [to, setTo] = useState(() => Math.ceil(Date.now() / 60_000) * 60_000);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [includeNonDirectional, setIncludeNonDirectional] = useState(false);
   const [kindFilter, setKindFilter] = useState<TradeKind | "">("");
   const [dexFilter, setDexFilter] = useState("");
   const [traderInput, setTraderInput] = useState("");
+  const [debouncedTrader, setDebouncedTrader] = useState("");
   const [traderTab, setTraderTab] = useState<"buyers" | "sellers">("buyers");
   const [selectedTrade, setSelectedTrade] = useState<TradeRow | null>(null);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
@@ -128,10 +161,24 @@ export function TradingActivityDashboard() {
 
   useEffect(() => {
     const interval = setInterval(() => {
-      setTo(Math.ceil(Date.now() / 60_000) * 60_000);
+      setNowMs(Date.now());
     }, 30_000);
     return () => clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    const trimmed = traderInput.trim();
+    if (trimmed === "") {
+      setDebouncedTrader("");
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedTrader(trimmed);
+    }, TRADER_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [traderInput]);
+
+  const to = snapWindowEnd(nowMs, window);
 
   const statusData = useQuery(api.pythTrading.status, {});
   const overview = useQuery(api.pythTrading.overview, { window, to });
@@ -152,7 +199,7 @@ export function TradingActivityDashboard() {
     {
       ...(kindFilter ? { kind: kindFilter } : {}),
       ...(dexFilter ? { dex: dexFilter } : {}),
-      ...(trimmedTrader ? { trader: trimmedTrader } : {}),
+      ...(debouncedTrader ? { trader: debouncedTrader } : {}),
     },
     { initialNumItems: 20 },
   );
@@ -162,11 +209,11 @@ export function TradingActivityDashboard() {
     setSyncMessage(null);
     try {
       const res = await triggerSync({});
-      setTo(Math.ceil(Date.now() / 60_000) * 60_000);
+      setNowMs(Date.now());
       setSyncMessage(
         res.scheduled
           ? "Sync scheduled — live updates arrive in a few seconds."
-          : "Synced within the last 15 seconds.",
+          : "Sync already in progress or ran within the last 15 seconds.",
       );
     } catch {
       setSyncMessage("Could not schedule sync right now.");
@@ -197,7 +244,9 @@ export function TradingActivityDashboard() {
   const availableDexOptions = Array.from(
     new Set([
       ...(breakdown?.venues.map((v) => v.name) ?? []),
-      ...(statusData?.pools.map((p) => `${p.dex} ${p.poolType}`) ?? []),
+      ...(statusData?.pools.map((p) =>
+        [p.dex, p.poolType].filter(Boolean).join(" "),
+      ) ?? []),
     ]),
   ).sort();
 
@@ -250,7 +299,12 @@ export function TradingActivityDashboard() {
   ];
 
   const syncState = statusData?.state;
-  const syncHealthy = syncState?.lastSyncStatus === "ok";
+  const syncAgeMs =
+    syncState?.lastSyncAt !== null && syncState?.lastSyncAt !== undefined
+      ? Math.max(0, nowMs - syncState.lastSyncAt)
+      : null;
+  const syncStale = syncAgeMs !== null && syncAgeMs > STALE_SYNC_MS;
+  const syncHealthy = syncState?.lastSyncStatus === "ok" && !syncStale;
 
   return (
     <div className="space-y-8">
@@ -345,7 +399,9 @@ export function TradingActivityDashboard() {
                   ? "Helius RPC polling active"
                   : syncState.lastSyncStatus === "error"
                     ? `Sync warning: ${syncState.lastSyncError ?? "retrying"}`
-                    : "Awaiting first sync"}
+                    : syncStale && syncAgeMs !== null
+                      ? `Sync stale (${Math.floor(syncAgeMs / 60_000)}m since last update)`
+                      : "Awaiting first sync"}
             </span>
             <span className="font-data text-white/60">
               {syncState?.trackedPoolCount ?? 0} pools tracked
@@ -389,7 +445,7 @@ export function TradingActivityDashboard() {
         <SectionRule
           index="01"
           title="Buy and sell flow"
-          description="Executed $PYTH volume across tracked Solana DEX pools. Buys plot above zero and sells plot below."
+          description="Executed $PYTH volume across tracked Solana DEX pools. Buys plot above zero, sells plot below, and arb/routed volume renders as a separate bar."
         />
         <div className={panelClass}>
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -401,6 +457,7 @@ export function TradingActivityDashboard() {
                   ? "Daily"
                   : "Hourly"}{" "}
               · UTC
+              {overview?.truncated ? " · bounded to latest 2,000 trades" : ""}
             </p>
             <div className="flex flex-wrap gap-4 text-xs text-white/75">
               <span className="flex items-center gap-1.5 text-cyan-200">
@@ -465,8 +522,16 @@ export function TradingActivityDashboard() {
                   <Bar
                     name="Bought PYTH"
                     dataKey="buy"
-                    stackId="flow"
+                    stackId="directional"
                     fill="#67e8f9"
+                    radius={[3, 3, 0, 0]}
+                    isAnimationActive={false}
+                  />
+                  <Bar
+                    name="Sold PYTH"
+                    dataKey="sell"
+                    stackId="directional"
+                    fill="#fda4af"
                     radius={[3, 3, 0, 0]}
                     isAnimationActive={false}
                   />
@@ -474,20 +539,11 @@ export function TradingActivityDashboard() {
                     <Bar
                       name="Arb & Routed PYTH"
                       dataKey="nonDirectional"
-                      stackId="flow"
                       fill="#c4b5fd"
                       radius={[3, 3, 0, 0]}
                       isAnimationActive={false}
                     />
                   )}
-                  <Bar
-                    name="Sold PYTH"
-                    dataKey="sell"
-                    stackId="flow"
-                    fill="#fda4af"
-                    radius={[3, 3, 0, 0]}
-                    isAnimationActive={false}
-                  />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -518,7 +574,7 @@ export function TradingActivityDashboard() {
                 </h3>
                 <p className="mt-0.5 text-xs text-white/50">
                   Directional buys &amp; sells
-                  {breakdown?.truncated ? " (latest 2,000 trades)" : ""}
+                  {breakdown?.truncated ? " · bounded to latest 2,000 trades" : ""}
                 </p>
               </div>
               <div className="flex gap-1 rounded-lg border border-white/15 p-0.5">
@@ -611,6 +667,9 @@ export function TradingActivityDashboard() {
             </h3>
             <p className="mt-0.5 text-xs text-white/50">
               Volume split in selected window
+              {breakdown && !breakdown.venuesExact && breakdown.truncated
+                ? " · bounded to latest 2,000 trades"
+                : ""}
             </p>
 
             {breakdown === undefined ? (
@@ -647,6 +706,11 @@ export function TradingActivityDashboard() {
                       </div>
                     </div>
                   ))}
+                  {breakdown.venues.length > 6 && (
+                    <p className="pt-2 font-data text-[11px] text-white/45">
+                      Showing top 6 of {breakdown.venues.length} observed venues
+                    </p>
+                  )}
                 </div>
 
                 {breakdown.routers.length > 0 && (
@@ -689,14 +753,15 @@ export function TradingActivityDashboard() {
                     <th className="py-2 pr-4 font-normal">Pool Address</th>
                     <th className="py-2 pr-4 font-normal">TVL</th>
                     <th className="py-2 pr-4 font-normal">24h Vol</th>
-                    <th className="py-2 font-normal">Vaults</th>
+                    <th className="py-2 pr-4 font-normal">Vaults</th>
+                    <th className="py-2 font-normal">Last Synced</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5">
                   {statusData.pools.map((pool) => (
                     <tr key={pool.poolAddress}>
                       <td className="py-2.5 pr-4 text-white">
-                        {pool.dex} {pool.poolType}
+                        {[pool.dex, pool.poolType].filter(Boolean).join(" ")}
                       </td>
                       <td className="py-2.5 pr-4 text-white/75">
                         PYTH/{pool.quoteSymbol}
@@ -717,10 +782,17 @@ export function TradingActivityDashboard() {
                       <td className="py-2.5 pr-4 text-white/75">
                         ${compactFmt.format(pool.volume24hUsd)}
                       </td>
-                      <td className="py-2.5 text-white/55">
+                      <td className="py-2.5 pr-4 text-white/55">
                         {pool.pythVaults.length > 0
-                          ? `${pool.pythVaults.length} vault`
+                          ? `${pool.pythVaults.length} ${
+                              pool.pythVaults.length === 1 ? "vault" : "vaults"
+                            }`
                           : "Shared PDA"}
+                      </td>
+                      <td className="py-2.5 text-white/55">
+                        {pool.lastSyncedAt
+                          ? `${formatUtcTime(pool.lastSyncedAt)} UTC`
+                          : "Pending"}
                       </td>
                     </tr>
                   ))}
@@ -736,7 +808,7 @@ export function TradingActivityDashboard() {
         <SectionRule
           index="03"
           title="Live trade tape"
-          description="Individual verified swaps, arbitrage cycles, and intermediate routed hops."
+          description="All-time live feed of individual verified swaps, arbitrage cycles, and intermediate routed hops (independent of the time window above)."
         />
         <div className={panelClass}>
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -828,11 +900,11 @@ export function TradingActivityDashboard() {
                         </span>
                       </td>
                       <td className="px-3 py-3.5 font-data tabular-nums text-white">
-                        {numFmt.format(trade.pythAmount)}
+                        {formatTokenAmount(trade.pythAmount)}
                       </td>
                       <td className="px-3 py-3.5 font-data tabular-nums text-white/80">
                         {trade.counterAmount > 0
-                          ? `${numFmt.format(trade.counterAmount)} ${trade.counterSymbol}`
+                          ? `${formatTokenAmount(trade.counterAmount)} ${trade.counterSymbol}`
                           : trade.counterSymbol}
                       </td>
                       <td className="px-3 py-3.5 font-data tabular-nums text-white/65">
@@ -842,7 +914,7 @@ export function TradingActivityDashboard() {
                       </td>
                       <td className="px-3 py-3.5 font-data tabular-nums text-white">
                         {trade.usdValue !== null
-                          ? `$${numFmt.format(trade.usdValue)}`
+                          ? formatUsdAmount(trade.usdValue)
                           : "—"}
                       </td>
                       <td className="px-3 py-3.5 text-white/80">
@@ -941,7 +1013,7 @@ export function TradingActivityDashboard() {
                     {selectedTrade.kind}
                   </span>
                   <p className="mt-2 font-data text-base text-white">
-                    {numFmt.format(
+                    {formatTokenAmount(
                       rawToDecimal(selectedTrade.pythAmountRaw, 6),
                     )}{" "}
                     PYTH
@@ -949,7 +1021,7 @@ export function TradingActivityDashboard() {
                       <span className="text-white/60">
                         {" "}
                         ↔{" "}
-                        {numFmt.format(
+                        {formatTokenAmount(
                           rawToDecimal(
                             selectedTrade.counterAmountRaw,
                             selectedTrade.counterDecimals,
@@ -963,7 +1035,7 @@ export function TradingActivityDashboard() {
                 <div className="text-right font-data">
                   <p className="text-sm text-white">
                     {selectedTrade.usdValue !== null
-                      ? `$${numFmt.format(selectedTrade.usdValue)}`
+                      ? formatUsdAmount(selectedTrade.usdValue)
                       : "—"}
                   </p>
                   <p className="text-white/55">

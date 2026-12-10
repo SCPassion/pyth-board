@@ -37,13 +37,15 @@ export function TradingMethodology() {
           </section>
           <section className="space-y-2">
             <h3 className="font-medium text-violet-200">
-              2. Finalized cursor polling &amp; balance-delta classification
+              2. Finalized cursor polling, locking &amp; balance-delta classification
             </h3>
             <p>
-              Every minute, Convex polls Helius RPC (`getSignaturesForAddress`
-              + batched `getTransaction`) at finalized commitment from each
-              pool&apos;s last processed signature, deduplicating multi-pool
-              transactions by signature. Each transaction is classified from
+              Every minute, Convex acquires an atomic in-flight sync lock and
+              polls Helius RPC (`getSignaturesForAddress` + batched
+              `getTransaction`) at finalized commitment from each pool&apos;s
+              last processed signature, deduplicating multi-pool transactions
+              and advancing cursors monotonically only after every queued
+              transaction parses cleanly. Each transaction is classified from
               actual SPL token and native SOL balance deltas rather than fragile
               instruction-specific decoders.
             </p>
@@ -53,17 +55,22 @@ export function TradingMethodology() {
           <p>
             <strong className="text-white/85">Directional vs. Arb/Routed:</strong>{" "}
             `BUY` and `SELL` require a non-pool wallet to exchange PYTH against an
-            opposing asset. Same-direction LP deposits/withdrawals and plain
-            wallet transfers are ignored. Atomic arbitrage (`ARB`) and multi-hop
+            opposing asset, including Jupiter DCA, Recurring, Limit, and Trigger
+            fills attributed to the user wallet rather than the keeper or order
+            PDA. Same-direction LP deposits/withdrawals and plain wallet
+            transfers are ignored. Atomic arbitrage (`ARB`) and multi-hop
             intermediate routing through PYTH (`INTERMEDIATE`) are tagged
             separately so directional buy/sell totals stay clean.
           </p>
           <p>
-            <strong className="text-white/85">USD Valuation:</strong> Trades
-            against USDC, USDT, PYUSD, or USDG are valued directly from the
-            stablecoin leg; SOL pairs use live SOL spot pricing; other SPL pairs
-            fall back to live PYTH spot pricing at ingestion time. History begins
-            when tracking started without backfilling older weeks.
+            <strong className="text-white/85">USD Valuation &amp; Rollups:</strong>{" "}
+            Trades against USDC, USDT, PYUSD, or USDG are valued directly from
+            the stablecoin leg; SOL pairs use live SOL spot pricing; other SPL
+            pairs fall back to live PYTH spot pricing at ingestion time, with a
+            cached last-known-good spot price fallback if live feeds are briefly
+            unavailable. Hourly volume, venue, and router rollup buckets keep
+            multi-day breakdowns exact. History begins when tracking started
+            without backfilling older weeks.
           </p>
         </div>
       </div>
