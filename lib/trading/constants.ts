@@ -14,6 +14,7 @@ export const PYUSD_MINT = "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo";
 export const USDG_MINT = "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH";
 export const USDS_MINT = "USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA";
 export const USD1_MINT = "USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB";
+export const HNT_MINT = "hntyVP6YFm1Hg25TN9WGLqM12b8TQmcknKrdu1oxWux";
 
 export const KNOWN_TOKENS: Record<string, { symbol: string; decimals: number }> = {
   [PYTH_MINT]: { symbol: "PYTH", decimals: PYTH_DECIMALS },
@@ -28,6 +29,7 @@ export const KNOWN_TOKENS: Record<string, { symbol: string; decimals: number }> 
   [USDG_MINT]: { symbol: "USDG", decimals: 6 },
   [USDS_MINT]: { symbol: "USDS", decimals: 6 },
   [USD1_MINT]: { symbol: "USD1", decimals: 6 },
+  [HNT_MINT]: { symbol: "HNT", decimals: 8 },
 };
 
 export const STABLECOIN_MINTS = new Set<string>([
@@ -69,6 +71,10 @@ export const DEX_PROGRAMS: Record<string, string> = {
   swapFpHZwjELNnjvThjajtiVmkz3yPQEHjLtka2fwHW: "Stabble",
   SSwapUtytfBdBn1b9NUGG6foMVPtcWgpRU32HToDUZr: "Saros",
   "1qbkdrr3z4ryLA7pZykqxvxWPoeifcVKo6ZG9CfkvVE": "Saros DLMM",
+  BiSoNHVpsVZW2F7rx2eQ59yQwKxzU5NvBcmKshCSUypi: "BisonFi",
+  HpNfyc2Saw7RKkQd8nEL4khUcuPhQ7WwY1B2qjx8jxFq: "PancakeSwap CLMM",
+  REALQqNEomY6cQGZJUGwywTBD2UmDT32rZcNnfxQ5N2: "Byreal CLMM",
+  SCoRcH8c2dpjvcJD6FiPbCSQyQgu3PcUAWj2Xxx3mqn: "Scorch",
 };
 
 /**
@@ -80,6 +86,16 @@ export const POOL_OWNER_PROGRAMS: Record<string, string> = {
   ...DEX_PROGRAMS,
   [METEORA_DYNAMIC_VAULT_PROGRAM]: "Meteora Pools",
 };
+
+/**
+ * On-chain owner programs whose owned accounts are SPL Token infrastructure
+ * (e.g. LP mint / protocol-fee vault authorities like Meteora Pools 7sfZ29...)
+ * rather than directional end-user wallets (EOAs are always System Program-owned).
+ */
+export const NON_TRADER_OWNER_PROGRAMS = new Set<string>([
+  "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+  "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+]);
 
 export const ORDER_ROUTER_PROGRAMS: Record<string, string> = {
   DCA265Vj8a9CEuX1eb1LWRnDT7uK6q1xMipnNyatn23M: "Jupiter DCA",

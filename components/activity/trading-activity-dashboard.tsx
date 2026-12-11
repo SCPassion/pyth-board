@@ -43,7 +43,7 @@ const WINDOWS: Array<{ id: TradeWindow; label: string }> = [
   { id: "all", label: "All" },
 ];
 
-const STALE_SYNC_MS = 10 * 60_000;
+const STALE_SYNC_MS = 45 * 60_000;
 const TRADER_DEBOUNCE_MS = 300;
 
 const numFmt = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
@@ -158,13 +158,31 @@ export function TradingActivityDashboard() {
   const [selectedTrade, setSelectedTrade] = useState<TradeRow | null>(null);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [isTriggering, setIsTriggering] = useState(false);
+  const [isTabVisible, setIsTabVisible] = useState(true);
 
   useEffect(() => {
+    if (typeof document === "undefined") return;
+    const handleVisibilityChange = () => {
+      const visible = document.visibilityState !== "hidden";
+      setIsTabVisible(visible);
+      if (visible) {
+        setNowMs(Date.now());
+      }
+    };
+    handleVisibilityChange();
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isTabVisible) return;
     const interval = setInterval(() => {
       setNowMs(Date.now());
     }, 30_000);
     return () => clearInterval(interval);
-  }, []);
+  }, [isTabVisible]);
 
   useEffect(() => {
     const trimmed = traderInput.trim();
@@ -180,13 +198,24 @@ export function TradingActivityDashboard() {
 
   const to = snapWindowEnd(nowMs, window);
 
-  const statusData = useQuery(api.pythTrading.status, {});
-  const overview = useQuery(api.pythTrading.overview, { window, to });
-  const breakdown = useQuery(api.pythTrading.breakdown, {
-    window,
-    to,
-    includeNonDirectional,
-  });
+  const statusData = useQuery(
+    api.pythTrading.status,
+    isTabVisible ? {} : "skip",
+  );
+  const overview = useQuery(
+    api.pythTrading.overview,
+    isTabVisible ? { window, to } : "skip",
+  );
+  const breakdown = useQuery(
+    api.pythTrading.breakdown,
+    isTabVisible
+      ? {
+          window,
+          to,
+          includeNonDirectional,
+        }
+      : "skip",
+  );
   const triggerSync = useMutation(api.pythTrading.triggerSync);
 
   const trimmedTrader = traderInput.trim();
@@ -196,11 +225,13 @@ export function TradingActivityDashboard() {
     loadMore,
   } = usePaginatedQuery(
     api.pythTrading.recentTrades,
-    {
-      ...(kindFilter ? { kind: kindFilter } : {}),
-      ...(dexFilter ? { dex: dexFilter } : {}),
-      ...(debouncedTrader ? { trader: debouncedTrader } : {}),
-    },
+    isTabVisible
+      ? {
+          ...(kindFilter ? { kind: kindFilter } : {}),
+          ...(dexFilter ? { dex: dexFilter } : {}),
+          ...(debouncedTrader ? { trader: debouncedTrader } : {}),
+        }
+      : "skip",
     { initialNumItems: 20 },
   );
 
@@ -299,10 +330,13 @@ export function TradingActivityDashboard() {
   ];
 
   const syncState = statusData?.state;
-  const syncAgeMs =
-    syncState?.lastSyncAt !== null && syncState?.lastSyncAt !== undefined
-      ? Math.max(0, nowMs - syncState.lastSyncAt)
+  const latestActivityAt =
+    syncState &&
+    (syncState.lastSyncAt !== null || syncState.lastWebhookReceivedAt !== null)
+      ? Math.max(syncState.lastSyncAt ?? 0, syncState.lastWebhookReceivedAt ?? 0)
       : null;
+  const syncAgeMs =
+    latestActivityAt !== null ? Math.max(0, nowMs - latestActivityAt) : null;
   const syncStale = syncAgeMs !== null && syncAgeMs > STALE_SYNC_MS;
   const syncHealthy = syncState?.lastSyncStatus === "ok" && !syncStale;
 
@@ -396,7 +430,7 @@ export function TradingActivityDashboard() {
               {syncState === undefined
                 ? "Connecting to Convex…"
                 : syncHealthy
-                  ? "Helius RPC polling active"
+                  ? "Helius live webhook + 30m reconciliation active"
                   : syncState.lastSyncStatus === "error"
                     ? `Sync warning: ${syncState.lastSyncError ?? "retrying"}`
                     : syncStale && syncAgeMs !== null
@@ -410,11 +444,19 @@ export function TradingActivityDashboard() {
               {numFmt.format(syncState?.totalTradesStored ?? 0)} trades indexed
             </span>
           </div>
-          <div className="flex items-center gap-3 font-data text-[11px] text-white/55">
+          <div className="flex flex-wrap items-center gap-3 font-data text-[11px] text-white/55">
             {syncMessage && <span className="text-cyan-200">{syncMessage}</span>}
-            {syncState?.lastSyncAt && (
-              <span>Last sync {formatUtcTime(syncState.lastSyncAt)} UTC</span>
+            {syncState?.lastWebhookReceivedAt && (
+              <span>
+                Last trade {formatUtcTime(syncState.lastWebhookReceivedAt)} UTC
+              </span>
             )}
+            {syncState?.lastSyncAt &&
+              syncState.lastSyncAt !== syncState.lastWebhookReceivedAt && (
+                <span>
+                  Last reconcile {formatUtcTime(syncState.lastSyncAt)} UTC
+                </span>
+              )}
           </div>
         </div>
       </div>
@@ -814,7 +856,7 @@ export function TradingActivityDashboard() {
         <SectionRule
           index="03"
           title="Live trade tape"
-          description="All-time live feed of individual verified swaps, arbitrage cycles, and intermediate routed hops (independent of the time window above)."
+          description="7-day rolling live feed of individual verified swaps, arbitrage cycles, and intermediate routed hops (independent of the time window above)."
         />
         <div className={panelClass}>
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">

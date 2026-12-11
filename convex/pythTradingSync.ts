@@ -3,9 +3,13 @@ import { internalAction } from "./_generated/server";
 import type { ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import {
-  fetchDexScreenerPythPools,
-  resolvePoolPythVaults,
+  fetchMultiSourcePythPools,
+  resolvePoolsPythVaultsBatch,
 } from "../lib/trading/pools";
+import {
+  computeWebhookAddressesHash,
+  syncHeliusWebhook,
+} from "../lib/trading/helius-webhook";
 import {
   fetchAccountOwnerPrograms,
   fetchParsedTransactionsBatch,
@@ -15,12 +19,18 @@ import {
 import { SHARED_POOL_AUTHORITIES } from "../lib/trading/constants";
 import { classifyPythTransaction } from "../lib/trading/classifier";
 import { getCurrentMarketPrices } from "../lib/market-prices";
-import type { ClassifiedTrade, DiscoveredPool, ParsedSolanaTx } from "../lib/trading/types";
+import type {
+  ClassifiedTrade,
+  DiscoveredPool,
+  ParsedSolanaTx,
+} from "../lib/trading/types";
 
 const MAX_SIGNATURES_PER_SYNC = 100;
 const PER_POOL_SIGNATURE_BUDGET = 60;
 const TIER1_POOL_COUNT = 3;
-const TIER2_POLL_INTERVAL_MS = 15 * 60_000;
+// Reconciliation safety net: Tier 1 (top 3) runs every 30m cron tick; Tier 2
+// (#4-#30) runs every 60m (58m threshold avoids jitter skipping a 30m tick).
+const TIER2_POLL_INTERVAL_MS = 58 * 60_000;
 const SIGNATURE_DEDUPE_CHUNK_SIZE = 500;
 const INITIAL_POOL_SIGNATURE_LIMIT = 15;
 const INCREMENTAL_POOL_SIGNATURE_LIMIT = 100;
@@ -45,22 +55,86 @@ function pause(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function runPoolDiscovery(ctx: ActionCtx): Promise<DiscoveredPool[]> {
+async function runPoolDiscovery(
+  ctx: ActionCtx,
+  force = false,
+): Promise<DiscoveredPool[]> {
   const endpoint = resolveHeliusRpcEndpoint();
-  const basePools = await fetchDexScreenerPythPools();
-  const discovered: DiscoveredPool[] = [];
+  const basePools = await fetchMultiSourcePythPools();
+  const resolvedVaults = await resolvePoolsPythVaultsBatch(endpoint, basePools);
 
-  for (let i = 0; i < basePools.length; i++) {
-    if (i > 0) await pause(150);
-    const pool = basePools[i];
-    const pythVaults = await resolvePoolPythVaults(endpoint, pool.poolAddress);
-    discovered.push({ ...pool, pythVaults });
-  }
+  const discovered: Array<
+    DiscoveredPool & { txns24h?: number; pythVaultBalance?: number }
+  > = basePools.map((pool) => {
+    const resolved = resolvedVaults.get(pool.poolAddress);
+    const txns24h = (pool as { txns24h?: number }).txns24h;
+    return {
+      ...pool,
+      pythVaults: resolved?.vaults ?? [],
+      ...(typeof txns24h === "number" && Number.isFinite(txns24h)
+        ? { txns24h }
+        : {}),
+      ...(resolved &&
+      resolved.balance !== null &&
+      Number.isFinite(resolved.balance)
+        ? { pythVaultBalance: resolved.balance }
+        : {}),
+    };
+  });
 
   await ctx.runMutation(internal.pythTrading.upsertPools, {
     pools: discovered,
     discoveredAt: Date.now(),
   });
+
+  // Auto-sync Helius Raw Webhook addresses (diff-only: 0 credits if unchanged).
+  const webhookId = process.env.HELIUS_WEBHOOK_ID?.trim();
+  const apiKey = process.env.HELIUS_API_KEY?.trim();
+  const siteUrl = (
+    process.env.CONVEX_SITE_URL || process.env.NEXT_PUBLIC_CONVEX_SITE_URL
+  )?.trim();
+
+  if (webhookId && apiKey && siteUrl) {
+    const webhookCtx = await ctx.runQuery(
+      internal.pythTrading.getWebhookContext,
+      {},
+    );
+    const targetAddresses = Array.from(
+      new Set(
+        webhookCtx.pools.flatMap((p) =>
+          p.pythVaults.length > 0 ? p.pythVaults : [p.poolAddress],
+        ),
+      ),
+    ).sort();
+
+    if (targetAddresses.length > 0) {
+      const nextHash = computeWebhookAddressesHash(targetAddresses);
+      if (force || nextHash !== webhookCtx.webhookAddressesHash) {
+        const webhookUrl = `${siteUrl.replace(/\/+$/, "")}/helius/pyth-trades`;
+        const authHeader = (
+          process.env.HELIUS_WEBHOOK_SECRET || apiKey
+        )?.trim();
+        try {
+          await syncHeliusWebhook({
+            apiKey,
+            webhookId,
+            webhookUrl,
+            authHeader,
+            accountAddresses: targetAddresses,
+          });
+          await ctx.runMutation(internal.pythTrading.recordWebhookSync, {
+            webhookAddressesHash: nextHash,
+            syncedAt: Date.now(),
+          });
+        } catch (error) {
+          console.error(
+            "Failed to sync Helius webhook addresses:",
+            error instanceof Error ? error.message : String(error),
+          );
+        }
+      }
+    }
+  }
 
   return discovered;
 }
@@ -93,7 +167,7 @@ async function runTradeSync(
     let pools = await ctx.runQuery(internal.pythTrading.listActivePools, {});
 
     if (pools.length === 0) {
-      await runPoolDiscovery(ctx);
+      await runPoolDiscovery(ctx, force);
       pools = await ctx.runQuery(internal.pythTrading.listActivePools, {});
     }
 
@@ -111,6 +185,14 @@ async function runTradeSync(
       return { poolsPolled: 0, checkedSignatures: 0, newTrades: 0 };
     }
 
+    const webhookCtx = await ctx.runQuery(
+      internal.pythTrading.getWebhookContext,
+      {},
+    );
+    const knownOwnersMap = new Map<string, string>(
+      webhookCtx.knownOwners.map((o) => [o.address, o.ownerProgram]),
+    );
+
     // Build classification lookup maps from ALL active pools (including Tier-2
     // pools skipped on this tick) so multi-pool routes stay accurately classified.
     const knownPoolAddresses = new Set(pools.map((p) => p.poolAddress));
@@ -122,10 +204,10 @@ async function runTradeSync(
       ]),
     );
 
-    // Assign tiers by 24h volume descending:
-    // - Tier 1 (top 3 pools): polled on every 3-minute tick
-    // - Tier 2 (pools #4+): polled every 15 minutes (or when never synced / forced)
-    // Then sort due pools least-recently-synced first to prevent starvation.
+    // Assign reconciliation tiers by 24h volume descending:
+    // - Tier 1 (top 3 pools): reconciled every 30-minute tick (or forced)
+    // - Tier 2 (pools #4-#30): reconciled every 60 minutes (or never synced / forced)
+    // Sort due pools least-recently-synced first to prevent starvation.
     const poolsByVolume = [...pools].sort(
       (a, b) => b.volume24hUsd - a.volume24hUsd,
     );
@@ -169,7 +251,8 @@ async function runTradeSync(
     const freshSolPrice =
       fetchedPrices.solPrice > 0 ? fetchedPrices.solPrice : undefined;
 
-    // Step 1: Poll signatures for all due pools first (isolating per-pool errors).
+    // Step 1: Poll signatures on each due pool's PYTH vault address (falling back
+    // to poolAddress if no vault is resolved), deduplicating shared vaults.
     const polledResults: Array<{
       pool: (typeof duePools)[number];
       newestSignature: string | null;
@@ -177,15 +260,33 @@ async function runTradeSync(
       reachedCap: boolean;
     }> = [];
     const poolErrors: unknown[] = [];
+    const memoizedVaultPolls = new Map<
+      string,
+      { newestSignature: string | null; signatures: string[]; reachedCap: boolean }
+    >();
 
     for (let i = 0; i < duePools.length; i++) {
       const pool = duePools[i];
-      if (i > 0) await pause(150);
+      const watchAddress = pool.pythVaults[0] ?? pool.poolAddress;
+      const pollKey = `${watchAddress}\0${pool.lastSignature ?? ""}`;
+
+      const cachedPoll = memoizedVaultPolls.get(pollKey);
+      if (cachedPoll) {
+        polledResults.push({
+          pool,
+          newestSignature: cachedPoll.newestSignature,
+          signatures: cachedPoll.signatures,
+          reachedCap: cachedPoll.reachedCap,
+        });
+        continue;
+      }
+
+      if (memoizedVaultPolls.size > 0) await pause(150);
 
       try {
         const sigResult = await fetchSignaturesForPool(
           endpoint,
-          pool.poolAddress,
+          watchAddress,
           pool.lastSignature
             ? {
                 until: pool.lastSignature,
@@ -197,6 +298,7 @@ async function runTradeSync(
                 maxPages: 1,
               },
         );
+        memoizedVaultPolls.set(pollKey, sigResult);
         polledResults.push({
           pool,
           newestSignature: sigResult.newestSignature,
@@ -207,6 +309,7 @@ async function runTradeSync(
         poolErrors.push(error);
         console.warn("Skipping flaky pool during signature poll:", {
           poolAddress: pool.poolAddress,
+          watchAddress,
           error: error instanceof Error ? error.message : String(error),
         });
       }
@@ -217,8 +320,8 @@ async function runTradeSync(
       throw poolErrors[0];
     }
 
-    // Step 2: Deduplicate all returned signatures across all polled pools in a
-    // single Convex query call (chunked by 500 only if a burst exceeds 500).
+    // Step 2: Deduplicate all returned signatures in 1 query call (skipping all
+    // swaps already ingested by Helius Raw Webhooks).
     const allUniqueSignatures = Array.from(
       new Set(polledResults.flatMap((r) => r.signatures)),
     );
@@ -240,12 +343,16 @@ async function runTradeSync(
       for (const sig of alreadyStored) existingSet.add(sig);
     }
 
-    // Step 3: Allocate per-pool budgets and defer cursor advances until
-    // getTransaction succeeds for every queued signature.
+    // Step 3: Allocate per-pool budgets ONLY for signatures missing from DB.
     const candidatePoolBySig = new Map<string, string>();
     const pendingPoolCursors: PendingPoolCursor[] = [];
 
-    for (const { pool, newestSignature, signatures, reachedCap } of polledResults) {
+    for (const {
+      pool,
+      newestSignature,
+      signatures,
+      reachedCap,
+    } of polledResults) {
       if (!newestSignature) {
         pendingPoolCursors.push({
           poolAddress: pool.poolAddress,
@@ -282,8 +389,6 @@ async function runTradeSync(
         MAX_SIGNATURES_PER_SYNC - candidatePoolBySig.size,
       );
       if (poolBudget <= 0) {
-        // Global per-sync budget exhausted; leave cursor & lastSyncedAt untouched
-        // so this pool stays prioritized on the next tick without skipping trades.
         continue;
       }
 
@@ -357,8 +462,7 @@ async function runTradeSync(
         })
       : new Map<string, ParsedSolanaTx>();
 
-    // Resolve on-chain owner programs for unknown token-balance owners so untracked
-    // DEX pools in multi-pool arb / multi-hop routes are never mistaken for traders.
+    // Resolve ONLY owners not already cached in `pythKnownOwners`.
     const unknownOwners = new Set<string>();
     for (const tx of parsedTxs.values()) {
       const firstKey = tx.transaction?.message?.accountKeys?.[0];
@@ -373,16 +477,24 @@ async function runTradeSync(
           owner &&
           owner !== feePayer &&
           !knownPoolAddresses.has(owner) &&
-          !SHARED_POOL_AUTHORITIES.has(owner)
+          !SHARED_POOL_AUTHORITIES.has(owner) &&
+          !knownOwnersMap.has(owner)
         ) {
           unknownOwners.add(owner);
         }
       }
     }
-    const accountOwnerPrograms =
-      unknownOwners.size > 0
-        ? await fetchAccountOwnerPrograms(endpoint, [...unknownOwners])
-        : new Map<string, string>();
+
+    const newOwners: Array<{ address: string; ownerProgram: string }> = [];
+    if (unknownOwners.size > 0) {
+      const fetchedOwners = await fetchAccountOwnerPrograms(endpoint, [
+        ...unknownOwners,
+      ]);
+      for (const [address, ownerProgram] of fetchedOwners.entries()) {
+        knownOwnersMap.set(address, ownerProgram);
+        newOwners.push({ address, ownerProgram });
+      }
+    }
 
     const completedPoolCursors: Array<{
       poolAddress: string;
@@ -451,7 +563,7 @@ async function runTradeSync(
         knownPoolVaults,
         fallbackPoolAddress,
         poolDexByAddress,
-        accountOwnerPrograms,
+        accountOwnerPrograms: knownOwnersMap,
         prices,
       });
       if (trade) classified.push(trade);
@@ -460,38 +572,53 @@ async function runTradeSync(
     let insertedTotal = 0;
     const syncedAt = Date.now();
 
-    if (classified.length === 0) {
-      const res = await ctx.runMutation(internal.pythTrading.recordSyncBatch, {
-        trades: [],
-        poolCursors: completedPoolCursors,
-        syncedAt,
-        status: "ok",
-        error: null,
-        runId,
-        releaseLock: true,
-        lastGoodPythPrice: freshPythPrice,
-        lastGoodSolPrice: freshSolPrice,
-      });
-      lockReleased = true;
-      insertedTotal += res.insertedCount;
-    } else {
-      for (let offset = 0; offset < classified.length; offset += TRADE_WRITE_CHUNK_SIZE) {
+    // Write recovered trades & newly resolved owners via insertWebhookTrades so
+    // runIncrementalRollups remains the single rollup writer (zero double-counting).
+    if (classified.length > 0) {
+      for (
+        let offset = 0;
+        offset < classified.length;
+        offset += TRADE_WRITE_CHUNK_SIZE
+      ) {
         const chunk = classified.slice(offset, offset + TRADE_WRITE_CHUNK_SIZE);
-        const isLastChunk = offset + TRADE_WRITE_CHUNK_SIZE >= classified.length;
-        const res = await ctx.runMutation(internal.pythTrading.recordSyncBatch, {
-          trades: chunk,
-          poolCursors: isLastChunk ? completedPoolCursors : [],
-          syncedAt,
-          status: "ok",
-          error: null,
-          runId,
-          releaseLock: isLastChunk,
-          lastGoodPythPrice: isLastChunk ? freshPythPrice : undefined,
-          lastGoodSolPrice: isLastChunk ? freshSolPrice : undefined,
-        });
-        if (isLastChunk) lockReleased = true;
+        const res = await ctx.runMutation(
+          internal.pythTrading.insertWebhookTrades,
+          {
+            trades: chunk,
+            newOwners: offset === 0 ? newOwners : [],
+            source: "reconcile",
+            receivedAt: syncedAt,
+          },
+        );
         insertedTotal += res.insertedCount;
       }
+    } else if (newOwners.length > 0) {
+      await ctx.runMutation(internal.pythTrading.insertWebhookTrades, {
+        trades: [],
+        newOwners,
+        source: "reconcile",
+        receivedAt: syncedAt,
+      });
+    }
+
+    // Update pool cursors, cached prices, sync status, and release the lock.
+    await ctx.runMutation(internal.pythTrading.recordSyncBatch, {
+      trades: [],
+      poolCursors: completedPoolCursors,
+      syncedAt,
+      status: "ok",
+      error: null,
+      runId,
+      releaseLock: true,
+      lastGoodPythPrice: freshPythPrice,
+      lastGoodSolPrice: freshSolPrice,
+    });
+    lockReleased = true;
+
+    if (insertedTotal > 0) {
+      await ctx.runMutation(internal.pythTrading.runIncrementalRollups, {
+        ...(force ? { force: true } : {}),
+      });
     }
 
     return {
@@ -515,7 +642,7 @@ export const discoverPools = internalAction({
     if (isTradingSyncDisabled(args.force)) {
       return { discoveredCount: 0 };
     }
-    const pools = await runPoolDiscovery(ctx);
+    const pools = await runPoolDiscovery(ctx, Boolean(args.force));
     return { discoveredCount: pools.length };
   },
 });
@@ -537,7 +664,8 @@ export const syncTrades = internalAction({
     try {
       return await runTradeSync(ctx, args.runId, Boolean(args.force));
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unknown sync error";
+      const message =
+        error instanceof Error ? error.message : "Unknown sync error";
       console.error("PYTH trading sync failed:", message);
       await ctx.runMutation(internal.pythTrading.recordSyncBatch, {
         trades: [],
@@ -559,8 +687,11 @@ export const bootstrap = internalAction({
     newTrades: v.number(),
   }),
   handler: async (ctx) => {
-    const pools = await runPoolDiscovery(ctx);
+    const pools = await runPoolDiscovery(ctx, true);
     const syncResult = await runTradeSync(ctx, undefined, true);
+    await ctx.runMutation(internal.pythTrading.runIncrementalRollups, {
+      force: true,
+    });
     return {
       poolsDiscovered: pools.length,
       checkedSignatures: syncResult.checkedSignatures,

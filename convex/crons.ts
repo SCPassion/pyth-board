@@ -45,8 +45,15 @@ crons.interval(
 );
 
 crons.interval(
-  "sync pyth dex trades",
-  { minutes: 3 },
+  "rollup pyth dex summaries",
+  { minutes: 2 },
+  internal.pythTrading.runIncrementalRollups,
+  {}
+);
+
+crons.interval(
+  "reconcile pyth dex trades",
+  { minutes: 30 },
   internal.pythTradingSync.syncTrades,
   {}
 );

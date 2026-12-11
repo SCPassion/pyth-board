@@ -24,31 +24,33 @@ export function TradingMethodology() {
         <div className="grid gap-6 lg:grid-cols-2">
           <section className="space-y-2">
             <h3 className="font-medium text-cyan-200">
-              1. Automatic pool-vault discovery
+              1. Multi-source pool &amp; PYTH vault discovery
             </h3>
             <p>
-              Every 6 hours, the backend discovers the top active Solana $PYTH
-              liquidity pools (Orca Whirlpool, Raydium CLMM/CPMM/AMM, Meteora
-              DLMM/DYN, and more) and resolves each pool&apos;s on-chain PYTH
-              vault accounts via Helius RPC. Watching pools directly captures
-              swaps regardless of whether they used Jupiter, Titan, OKX, DFlow,
-              or a direct DEX call.
+              Every 6 hours, the backend discovers up to 30 top active Solana
+              $PYTH liquidity pools across GeckoTerminal and DexScreener
+              (covering Orca Whirlpool, Raydium CLMM/CPMM/AMM, Meteora
+              DLMM/Pools/DAMM v2, and emerging venues), resolves each
+              pool&apos;s on-chain PYTH vault token accounts in a batched RPC
+              call, and applies 4-cycle (24h) hysteresis (or immediate exit on
+              verified zero-PYTH vaults) to prevent pool flapping. Whenever
+              active vaults change, the Helius Raw Webhook watch list is
+              auto-synced via diff-only update.
             </p>
           </section>
           <section className="space-y-2">
             <h3 className="font-medium text-violet-200">
-              2. Finalized cursor polling, locking &amp; balance-delta classification
+              2. Live Helius Raw Webhook push &amp; 30m/60m reconciliation
             </h3>
             <p>
-              Every 3 minutes for the top 3 Tier-1 pools (and every 15 minutes
-              for Tier-2 pools), Convex acquires an atomic in-flight sync lock
-              and polls Helius RPC (`getSignaturesForAddress` + batched
-              `getTransaction`) at finalized commitment from each pool&apos;s
-              last processed signature, deduplicating multi-pool transactions in
-              a single pass and advancing cursors monotonically only after every
-              queued transaction parses cleanly. Each transaction is classified
-              from actual SPL token and native SOL balance deltas rather than
-              fragile instruction-specific decoders.
+              Successful transactions touching any tracked PYTH vault are pushed
+              by Helius Raw Webhooks to Convex within ~2–5 seconds, normalized
+              in-memory (flattening lookup-table addresses and instruction
+              program IDs), and classified from actual SPL token and native SOL
+              balance deltas without extra `getTransaction` RPC calls. As a
+              completeness safety net, Convex reconciles Tier-1 pools (top 3)
+              every 30 minutes and Tier-2 pools (#4–#30) every 60 minutes,
+              fetching only signatures missed by webhook delivery.
             </p>
           </section>
         </div>
@@ -65,17 +67,18 @@ export function TradingMethodology() {
           </p>
           <p>
             <strong className="text-white/85">
-              USD Valuation, Rollups &amp; Retention:
+              USD Valuation, 2m Rollups &amp; 7-Day Retention:
             </strong>{" "}
             Trades against USDC, USDT, PYUSD, or USDG are valued directly from
             the stablecoin leg; SOL pairs use live SOL spot pricing; other SPL
             pairs fall back to live PYTH spot pricing at ingestion time, with a
             cached last-known-good spot price fallback if live feeds are briefly
-            unavailable. Hourly volume, venue, and router rollups plus daily
-            trader rollups are kept indefinitely so multi-day and all-time
-            breakdowns stay exact, while individual raw trade rows are retained
-            for 14 days via a daily pruning job. History begins when tracking
-            started without backfilling older weeks.
+            unavailable. A decoupled 2-minute incremental rollup job aggregates
+            new trades into hourly volume/venue/router buckets, daily trader
+            buckets, and precomputed single-document summary cache snapshots for
+            fast dashboard reads. Rollups are retained indefinitely while
+            individual raw trade rows are kept for 7 days via a daily pruning
+            job.
           </p>
         </div>
       </div>

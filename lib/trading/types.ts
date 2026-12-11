@@ -11,6 +11,7 @@ export interface DiscoveredPool {
   pythVaults: string[];
   liquidityUsd: number;
   volume24hUsd: number;
+  txns24h?: number;
 }
 
 export interface TokenBalanceEntry {

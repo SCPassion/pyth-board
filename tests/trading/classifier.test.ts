@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import { classifyPythTransaction } from "@/lib/trading/classifier";
 import {
   DEX_PROGRAMS,
+  HNT_MINT,
   JITO_TIP_ACCOUNTS,
   JUP_MINT,
+  KNOWN_TOKENS,
   METEORA_DYNAMIC_VAULT_PROGRAM,
+  NON_TRADER_OWNER_PROGRAMS,
   POOL_OWNER_PROGRAMS,
   PYTH_MINT,
   SHARED_POOL_AUTHORITIES,
@@ -1155,5 +1158,252 @@ describe("classifyPythTransaction", () => {
       counterSymbol: "USD1",
       usdValue: 60,
     });
+  });
+
+  it("excludes SPL Token / Token-2022 owned protocol-fee authorities (Meteora 7sfZ29...) so ARBs are not misclassified as tiny BUYs", () => {
+    const SPL_TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+    const SPL_TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+    expect(NON_TRADER_OWNER_PROGRAMS.has(SPL_TOKEN)).toBe(true);
+    expect(NON_TRADER_OWNER_PROGRAMS.has(SPL_TOKEN_2022)).toBe(true);
+
+    const arbBot = "ArbBotDay2111111111111111111111111111111111";
+    const meteoraFeeAuthority = "7sfZ29GjKAaG1mVEorPWCHQtP1U6FaLMK4caCBbpay16";
+    const meteoraPythDynVault = "8ibuDTaKWRopXKSgkAWZ1qdcdDkz5rtAdoK8t7Qgq97D";
+    const meteoraWsolDynVault = "FERjPVNEa7Udq8CEv68h6tPL46Tq7ieE49HrMNph2L2f";
+    const LP_MINT = "B17u11111111111111111111111111111111111B1eZ";
+    const METEORA_POOLS = "Eo7WjKq67rjJQSZxS6z3YkapzY3eMj6Xy8X5EQVn5UaB";
+
+    // Day-2 Bug #1 (2mdS9ykv...): 24.13 PYTH ARB where Meteora sends 5bps (+0.012062 PYTH)
+    // to SPL Token-owned protocol-fee authority 7sfZ29... alongside an LP token movement.
+    const tx = makeTx({
+      accountKeys: [
+        arbBot,
+        "botWsol",
+        "feePythAta",
+        "feeLpAta",
+        "metPythVault",
+        "metWsolVault",
+        ORCA_PYTH_VAULT,
+        "orcaWsolVault",
+      ],
+      outerPrograms: ["CustomArb1111111111111111111111111111111111"],
+      innerPrograms: [METEORA_POOLS, ORCA_PROGRAM],
+      preTokenBalances: [
+        tb(1, arbBot, WSOL_MINT, "100000000", 9),
+        tb(2, meteoraFeeAuthority, PYTH_MINT, "1000000", 6),
+        tb(3, meteoraFeeAuthority, LP_MINT, "500000", 6),
+        tb(4, meteoraPythDynVault, PYTH_MINT, "1000000000", 6),
+        tb(5, meteoraWsolDynVault, WSOL_MINT, "1000000000", 9),
+        tb(6, ORCA_POOL, PYTH_MINT, "50000000000", 6),
+        tb(7, ORCA_POOL, WSOL_MINT, "10000000000", 9),
+      ],
+      postTokenBalances: [
+        tb(1, arbBot, WSOL_MINT, "100050000", 9),
+        tb(2, meteoraFeeAuthority, PYTH_MINT, "1012062", 6), // +0.012062 PYTH protocol fee
+        tb(3, meteoraFeeAuthority, LP_MINT, "499000", 6), // opposing LP token movement
+        tb(4, meteoraPythDynVault, PYTH_MINT, "1024117938", 6), // +24.117938 PYTH
+        tb(5, meteoraWsolDynVault, WSOL_MINT, "982900000", 9), // -0.0171 SOL
+        tb(6, ORCA_POOL, PYTH_MINT, "49975870000", 6), // -24.13 PYTH
+        tb(7, ORCA_POOL, WSOL_MINT, "10017150000", 9), // +0.01715 SOL
+      ],
+    });
+
+    const result = classifyPythTransaction(tx, {
+      ...DEFAULT_CONTEXT,
+      prices: { pythPrice: 0.0407, solPrice: 57.5 },
+      accountOwnerPrograms: new Map([
+        [meteoraFeeAuthority, SPL_TOKEN],
+        [meteoraPythDynVault, METEORA_DYNAMIC_VAULT_PROGRAM],
+        [meteoraWsolDynVault, METEORA_DYNAMIC_VAULT_PROGRAM],
+      ]),
+    });
+
+    expect(result).toMatchObject({
+      kind: "ARB",
+      pythAmountRaw: "24130000",
+      pythAmount: 24.13,
+      counterMint: WSOL_MINT,
+      trader: arbBot,
+    });
+  });
+
+  it("falls through Case 1 -> Case 2 for atomic ARBs where bot retains >=0.01 PYTH profit (2r8DQdhU...)", () => {
+    const arbBot = "Bq1pvmrs11111111111111111111111111111111111";
+    const meteoraDlmmPool = "6UJJapja11111111111111111111111111111111111";
+    const METEORA_DLMM = "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo";
+    const BISONFI = "BiSoNHVpsVZW2F7rx2eQ59yQwKxzU5NvBcmKshCSUypi";
+
+    // Day-2 Bug #2: Orca -284.92 PYTH -> Meteora DLMM +284.902905 PYTH -> bot keeps +0.017095 PYTH & +0.00001151 WSOL
+    const tx = makeTx({
+      accountKeys: [
+        arbBot,
+        "botPythAta",
+        "botWsolAta",
+        ORCA_PYTH_VAULT,
+        "orcaWsolVault",
+        "metPythVault",
+        "metWsolVault",
+      ],
+      outerPrograms: ["CustomArbProg111111111111111111111111111111"],
+      innerPrograms: [ORCA_PROGRAM, METEORA_DLMM, BISONFI],
+      preTokenBalances: [
+        tb(1, arbBot, PYTH_MINT, "0", 6),
+        tb(2, arbBot, WSOL_MINT, "100000000", 9),
+        tb(3, ORCA_POOL, PYTH_MINT, "50000000000", 6),
+        tb(4, ORCA_POOL, WSOL_MINT, "10000000000", 9),
+        tb(5, meteoraDlmmPool, PYTH_MINT, "10000000000", 6),
+        tb(6, meteoraDlmmPool, WSOL_MINT, "5000000000", 9),
+      ],
+      postTokenBalances: [
+        tb(1, arbBot, PYTH_MINT, "17095", 6), // +0.017095 PYTH profit (>= 0.01 MIN_PYTH_RAW)
+        tb(2, arbBot, WSOL_MINT, "100011510", 9), // +0.00001151 WSOL profit (no negative leg!)
+        tb(3, ORCA_POOL, PYTH_MINT, "49715080000", 6), // -284.92 PYTH
+        tb(4, ORCA_POOL, WSOL_MINT, "10201600000", 9), // +0.2016 SOL ($11.59)
+        tb(5, meteoraDlmmPool, PYTH_MINT, "10284902905", 6), // +284.902905 PYTH
+        tb(6, meteoraDlmmPool, WSOL_MINT, "4798388490", 9), // -0.20161151 SOL
+      ],
+    });
+
+    const result = classifyPythTransaction(tx, {
+      ...DEFAULT_CONTEXT,
+      prices: { pythPrice: 0.040684, solPrice: 57.49 },
+      accountOwnerPrograms: new Map([[meteoraDlmmPool, METEORA_DLMM]]),
+    });
+
+    expect(result).toMatchObject({
+      kind: "ARB",
+      pythAmountRaw: "284902905",
+      pythAmount: 284.902905,
+      counterMint: WSOL_MINT,
+      trader: arbBot,
+    });
+
+    // Also verify <5% residual PYTH profit falls through to ARB even if bot had a small negative counter leg
+    const txWithNegLeg = makeTx({
+      accountKeys: [
+        arbBot,
+        "botPythAta",
+        "botUsdcAta",
+        ORCA_PYTH_VAULT,
+        "orcaWsolVault",
+        "metPythVault",
+        "metWsolVault",
+      ],
+      outerPrograms: ["CustomArbProg111111111111111111111111111111"],
+      innerPrograms: [ORCA_PROGRAM, METEORA_DLMM],
+      preTokenBalances: [
+        tb(1, arbBot, PYTH_MINT, "0", 6),
+        tb(2, arbBot, USDC_MINT, "1000000", 6),
+        tb(3, ORCA_POOL, PYTH_MINT, "50000000000", 6),
+        tb(4, ORCA_POOL, WSOL_MINT, "10000000000", 9),
+        tb(5, meteoraDlmmPool, PYTH_MINT, "10000000000", 6),
+        tb(6, meteoraDlmmPool, WSOL_MINT, "5000000000", 9),
+      ],
+      postTokenBalances: [
+        tb(1, arbBot, PYTH_MINT, "1000000", 6), // +1 PYTH residual (< 5% of 284.9 PYTH cycled)
+        tb(2, arbBot, USDC_MINT, "960000", 6), // -$0.04 USDC
+        tb(3, ORCA_POOL, PYTH_MINT, "49715000000", 6), // -285 PYTH
+        tb(4, ORCA_POOL, WSOL_MINT, "10201600000", 9),
+        tb(5, meteoraDlmmPool, PYTH_MINT, "10284000000", 6), // +284 PYTH
+        tb(6, meteoraDlmmPool, WSOL_MINT, "4798400000", 9),
+      ],
+    });
+    const resNeg = classifyPythTransaction(txWithNegLeg, {
+      ...DEFAULT_CONTEXT,
+      prices: { pythPrice: 0.040684, solPrice: 57.49 },
+      accountOwnerPrograms: new Map([[meteoraDlmmPool, METEORA_DLMM]]),
+    });
+    expect(resNeg).toMatchObject({
+      kind: "ARB",
+      pythAmount: 284,
+      trader: arbBot,
+    });
+  });
+
+  it("tightens INTERMEDIATE valuation sanity band to [0.85x, 1.15x] while keeping [0.5x, 2.0x] for directional trades", () => {
+    // Day-2 P2 (E8K7YgTi...): 17.88 PYTH routed INTERMEDIATE where user swapped 0.016 SOL -> 0.9106 USDC
+    // (21% split via non-PYTH pool => implied $0.05093/PYTH = +25.2% vs spot $0.040684).
+    const user = "SplitIntUser1111111111111111111111111111111";
+    const splitIntermediate = makeTx({
+      accountKeys: [
+        user,
+        "userWsol",
+        "userUsdc",
+        ORCA_PYTH_VAULT,
+        RAYDIUM_PYTH_VAULT,
+      ],
+      outerPrograms: [JUPITER_PROGRAM],
+      innerPrograms: [ORCA_PROGRAM, RAYDIUM_CLMM_PROGRAM],
+      preTokenBalances: [
+        tb(1, user, WSOL_MINT, "100000000", 9),
+        tb(2, user, USDC_MINT, "0", 6),
+        tb(3, ORCA_POOL, PYTH_MINT, "50000000000", 6),
+        tb(4, RAYDIUM_CLMM_POOL, PYTH_MINT, "50000000000", 6),
+      ],
+      postTokenBalances: [
+        tb(1, user, WSOL_MINT, "84160000", 9), // -0.01584 SOL (~$0.9106)
+        tb(2, user, USDC_MINT, "910600", 6), // +$0.9106 USDC
+        tb(3, ORCA_POOL, PYTH_MINT, "49982120000", 6), // -17.88 PYTH
+        tb(4, RAYDIUM_CLMM_POOL, PYTH_MINT, "50017880000", 6), // +17.88 PYTH
+      ],
+    });
+
+    const intRes = classifyPythTransaction(splitIntermediate, {
+      ...DEFAULT_CONTEXT,
+      prices: { pythPrice: 0.040684, solPrice: 57.49 },
+    });
+
+    expect(intRes).toMatchObject({
+      kind: "INTERMEDIATE",
+      pythAmount: 17.88,
+      priceUsd: 0.040684, // fell back to spot because $0.05093 > 1.15 * $0.040684
+    });
+    expect(intRes!.usdValue).toBeCloseTo(17.88 * 0.040684, 6);
+
+    // Directional BUY at +25% (within [0.5x, 2.0x]) still preserves implied execution price.
+    const buyHighSlippage = makeTx({
+      accountKeys: [user, "userPyth", "userUsdc", ORCA_PYTH_VAULT, "orcaUsdc"],
+      outerPrograms: [ORCA_PROGRAM],
+      preTokenBalances: [
+        tb(1, user, PYTH_MINT, "0", 6),
+        tb(2, user, USDC_MINT, "10000000", 6),
+        tb(3, ORCA_POOL, PYTH_MINT, "50000000000", 6),
+        tb(4, ORCA_POOL, USDC_MINT, "50000000000", 6),
+      ],
+      postTokenBalances: [
+        tb(1, user, PYTH_MINT, "100000000", 6), // +100 PYTH
+        tb(2, user, USDC_MINT, "4900000", 6), // -$5.10 ($0.051/PYTH = +25.3% vs spot)
+        tb(3, ORCA_POOL, PYTH_MINT, "49900000000", 6),
+        tb(4, ORCA_POOL, USDC_MINT, "50005100000", 6),
+      ],
+    });
+
+    const buyRes = classifyPythTransaction(buyHighSlippage, {
+      ...DEFAULT_CONTEXT,
+      prices: { pythPrice: 0.040684, solPrice: 57.49 },
+    });
+    expect(buyRes).toMatchObject({
+      kind: "BUY",
+      usdValue: 5.1,
+    });
+    expect(buyRes!.priceUsd).toBeCloseTo(0.051, 6);
+  });
+
+  it("recognizes newly added Day-2 DEX programs (BisonFi, PancakeSwap CLMM, Byreal CLMM, Scorch) and HNT token", () => {
+    expect(DEX_PROGRAMS["BiSoNHVpsVZW2F7rx2eQ59yQwKxzU5NvBcmKshCSUypi"]).toBe("BisonFi");
+    expect(DEX_PROGRAMS["HpNfyc2Saw7RKkQd8nEL4khUcuPhQ7WwY1B2qjx8jxFq"]).toBe("PancakeSwap CLMM");
+    expect(DEX_PROGRAMS["REALQqNEomY6cQGZJUGwywTBD2UmDT32rZcNnfxQ5N2"]).toBe("Byreal CLMM");
+    expect(DEX_PROGRAMS["SCoRcH8c2dpjvcJD6FiPbCSQyQgu3PcUAWj2Xxx3mqn"]).toBe("Scorch");
+
+    expect(POOL_OWNER_PROGRAMS["BiSoNHVpsVZW2F7rx2eQ59yQwKxzU5NvBcmKshCSUypi"]).toBe("BisonFi");
+    expect(POOL_OWNER_PROGRAMS["HpNfyc2Saw7RKkQd8nEL4khUcuPhQ7WwY1B2qjx8jxFq"]).toBe(
+      "PancakeSwap CLMM",
+    );
+    expect(POOL_OWNER_PROGRAMS["REALQqNEomY6cQGZJUGwywTBD2UmDT32rZcNnfxQ5N2"]).toBe(
+      "Byreal CLMM",
+    );
+    expect(POOL_OWNER_PROGRAMS["SCoRcH8c2dpjvcJD6FiPbCSQyQgu3PcUAWj2Xxx3mqn"]).toBe("Scorch");
+
+    expect(KNOWN_TOKENS[HNT_MINT]).toEqual({ symbol: "HNT", decimals: 8 });
   });
 });

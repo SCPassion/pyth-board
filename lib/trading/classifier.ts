@@ -2,6 +2,7 @@ import {
   DEX_PROGRAMS,
   JITO_TIP_ACCOUNTS,
   KNOWN_TOKENS,
+  NON_TRADER_OWNER_PROGRAMS,
   ORDER_ROUTER_PROGRAMS,
   POOL_OWNER_PROGRAMS,
   PYTH_DECIMALS,
@@ -25,6 +26,8 @@ const MIN_PYTH_RAW = 10_000n; // 0.01 PYTH
 const NATIVE_SOL_DUST_LAMPORTS = 100_000n; // 0.0001 SOL (after fee, ATA rent & Jito tips)
 const MIN_PRICE_SANITY_RATIO = 0.5;
 const MAX_PRICE_SANITY_RATIO = 2.0;
+const MIN_INTERMEDIATE_PRICE_SANITY_RATIO = 0.85;
+const MAX_INTERMEDIATE_PRICE_SANITY_RATIO = 1.15;
 
 export interface ClassificationContext {
   knownPoolAddresses: Set<string>;
@@ -433,6 +436,8 @@ function computeValuation(
   counterMint: string,
   counterAmount: number,
   prices: PriceSnapshot,
+  minSanityRatio = MIN_PRICE_SANITY_RATIO,
+  maxSanityRatio = MAX_PRICE_SANITY_RATIO,
 ): { usdValue: number | null; priceUsd: number | null } {
   const spotFallback = (): { usdValue: number | null; priceUsd: number | null } => {
     if (prices.pythPrice > 0) {
@@ -455,8 +460,8 @@ function computeValuation(
   if (usdValue !== null) {
     const impliedPrice = usdValue / pythAmount;
     if (prices.pythPrice > 0) {
-      const minAllowed = prices.pythPrice * MIN_PRICE_SANITY_RATIO;
-      const maxAllowed = prices.pythPrice * MAX_PRICE_SANITY_RATIO;
+      const minAllowed = prices.pythPrice * minSanityRatio;
+      const maxAllowed = prices.pythPrice * maxSanityRatio;
       if (impliedPrice < minAllowed || impliedPrice > maxAllowed) {
         return spotFallback();
       }
@@ -487,7 +492,12 @@ export function classifyPythTransaction(
     if (context.knownPoolAddresses.has(owner)) return true;
     if (SHARED_POOL_AUTHORITIES.has(owner)) return true;
     const ownerProgram = context.accountOwnerPrograms?.get(owner);
-    if (ownerProgram && POOL_OWNER_PROGRAMS[ownerProgram]) return true;
+    if (
+      ownerProgram &&
+      (POOL_OWNER_PROGRAMS[ownerProgram] || NON_TRADER_OWNER_PROGRAMS.has(ownerProgram))
+    ) {
+      return true;
+    }
     const accounts = ownerAccounts.get(owner);
     if (accounts) {
       for (const acct of accounts) {
@@ -552,6 +562,7 @@ export function classifyPythTransaction(
   if (poolOwnersSet.size === 0 && !hasKnownDexProgram) return null;
 
   const blockTimeMs = tx.blockTime * 1000;
+  const cycledRaw = poolPythIn < poolPythOut ? poolPythIn : poolPythOut;
 
   // Case 1: Directional BUY or SELL by a non-pool owner.
   if (nonPoolPythTraders.length > 0) {
@@ -569,155 +580,162 @@ export function classifyPythTransaction(
     });
 
     const primary = nonPoolPythTraders[0];
-    const kind: TradeKind = primary.pythDelta > 0n ? "BUY" : "SELL";
-    const opposingDirection = kind === "BUY" ? "negative" : "positive";
-
     const pythAmountRaw = absBigInt(primary.pythDelta);
-    const pythAmount = rawToDecimal(pythAmountRaw, PYTH_DECIMALS);
-    const expectedPythUsd =
-      context.prices.pythPrice > 0 ? pythAmount * context.prices.pythPrice : 0;
+    const hasCycledPoolFlow = cycledRaw >= MIN_PYTH_RAW;
+    const isResidualArbProfit = hasCycledPoolFlow && pythAmountRaw * 20n < cycledRaw;
 
-    let trader = primary.owner;
-    const traderSpl = ownerSplDeltas.get(primary.owner) ?? new Map<string, bigint>();
-    const traderNativeSol = nativeSolDeltas.get(primary.owner) ?? 0n;
+    if (!isResidualArbProfit) {
+      const kind: TradeKind = primary.pythDelta > 0n ? "BUY" : "SELL";
+      const opposingDirection = kind === "BUY" ? "negative" : "positive";
 
-    let counter = pickBestCounterAsset(
-      traderSpl,
-      traderNativeSol,
-      opposingDirection,
-      mintDecimals,
-      context.prices,
-      expectedPythUsd,
-    );
+      const pythAmount = rawToDecimal(pythAmountRaw, PYTH_DECIMALS);
+      const expectedPythUsd =
+        context.prices.pythPrice > 0 ? pythAmount * context.prices.pythPrice : 0;
 
-    if (!counter && hasOrderRouterProgram) {
-      // Jupiter DCA / Recurring / Limit / Trigger fills: feePayer is typically the
-      // Keeper, the input asset leaves the Order PDA, and output settles on the user wallet.
-      const candidateOwners = new Set<string>([
-        ...ownerSplDeltas.keys(),
-        ...nativeSolDeltas.keys(),
-      ]);
-      const pairedMatches: Array<{
-        owner: string;
-        counter: CounterAsset;
-        rolePriority: number;
-        estUsd: number | null;
-      }> = [];
+      let trader = primary.owner;
+      const traderSpl = ownerSplDeltas.get(primary.owner) ?? new Map<string, bigint>();
+      const traderNativeSol = nativeSolDeltas.get(primary.owner) ?? 0n;
 
-      for (const otherOwner of candidateOwners) {
-        if (
-          otherOwner === primary.owner ||
-          isPoolOwner(otherOwner) ||
-          JITO_TIP_ACCOUNTS.has(otherOwner)
-        ) {
-          continue;
-        }
-        const otherCounter = pickBestCounterAsset(
-          ownerSplDeltas.get(otherOwner) ?? new Map<string, bigint>(),
-          nativeSolDeltas.get(otherOwner) ?? 0n,
-          opposingDirection,
-          mintDecimals,
-          context.prices,
-          expectedPythUsd,
-        );
-        if (!otherCounter) continue;
-
-        const otherIsOrderPda = isOrderPda(otherOwner);
-        const rolePriority =
-          kind === "BUY"
-            ? otherIsOrderPda
-              ? 3
-              : otherOwner !== feePayer
-                ? 2
-                : 1
-            : !otherIsOrderPda && otherOwner !== feePayer
-              ? 3
-              : !otherIsOrderPda
-                ? 2
-                : 1;
-
-        pairedMatches.push({
-          owner: otherOwner,
-          counter: otherCounter,
-          rolePriority,
-          estUsd: estimateTokenUsd(
-            otherCounter.mint,
-            otherCounter.amountRaw,
-            otherCounter.decimals,
-            context.prices,
-          ),
-        });
-      }
-
-      if (pairedMatches.length > 0) {
-        pairedMatches.sort((a, b) => {
-          if (b.rolePriority !== a.rolePriority) return b.rolePriority - a.rolePriority;
-          if (a.estUsd !== null && b.estUsd !== null) return b.estUsd - a.estUsd;
-          if (a.estUsd !== null) return -1;
-          if (b.estUsd !== null) return 1;
-          return (
-            rawToDecimal(b.counter.amountRaw, b.counter.decimals) -
-            rawToDecimal(a.counter.amountRaw, a.counter.decimals)
-          );
-        });
-        const bestMatch = pairedMatches[0];
-        counter = bestMatch.counter;
-        if (
-          isOrderPda(primary.owner) ||
-          (kind === "SELL" && !isOrderPda(bestMatch.owner) && bestMatch.owner !== feePayer)
-        ) {
-          trader = bestMatch.owner;
-        }
-      }
-    } else if (!counter && primary.owner !== feePayer) {
-      // Fallback for non-order-router relayers/PDAs where the counter-asset settled on feePayer.
-      const feePayerSpl = ownerSplDeltas.get(feePayer) ?? new Map<string, bigint>();
-      const feePayerNativeSol = nativeSolDeltas.get(feePayer) ?? 0n;
-      counter = pickBestCounterAsset(
-        feePayerSpl,
-        feePayerNativeSol,
+      let counter = pickBestCounterAsset(
+        traderSpl,
+        traderNativeSol,
         opposingDirection,
         mintDecimals,
         context.prices,
         expectedPythUsd,
       );
+
+      if (!counter && hasOrderRouterProgram) {
+        // Jupiter DCA / Recurring / Limit / Trigger fills: feePayer is typically the
+        // Keeper, the input asset leaves the Order PDA, and output settles on the user wallet.
+        const candidateOwners = new Set<string>([
+          ...ownerSplDeltas.keys(),
+          ...nativeSolDeltas.keys(),
+        ]);
+        const pairedMatches: Array<{
+          owner: string;
+          counter: CounterAsset;
+          rolePriority: number;
+          estUsd: number | null;
+        }> = [];
+
+        for (const otherOwner of candidateOwners) {
+          if (
+            otherOwner === primary.owner ||
+            isPoolOwner(otherOwner) ||
+            JITO_TIP_ACCOUNTS.has(otherOwner)
+          ) {
+            continue;
+          }
+          const otherCounter = pickBestCounterAsset(
+            ownerSplDeltas.get(otherOwner) ?? new Map<string, bigint>(),
+            nativeSolDeltas.get(otherOwner) ?? 0n,
+            opposingDirection,
+            mintDecimals,
+            context.prices,
+            expectedPythUsd,
+          );
+          if (!otherCounter) continue;
+
+          const otherIsOrderPda = isOrderPda(otherOwner);
+          const rolePriority =
+            kind === "BUY"
+              ? otherIsOrderPda
+                ? 3
+                : otherOwner !== feePayer
+                  ? 2
+                  : 1
+              : !otherIsOrderPda && otherOwner !== feePayer
+                ? 3
+                : !otherIsOrderPda
+                  ? 2
+                  : 1;
+
+          pairedMatches.push({
+            owner: otherOwner,
+            counter: otherCounter,
+            rolePriority,
+            estUsd: estimateTokenUsd(
+              otherCounter.mint,
+              otherCounter.amountRaw,
+              otherCounter.decimals,
+              context.prices,
+            ),
+          });
+        }
+
+        if (pairedMatches.length > 0) {
+          pairedMatches.sort((a, b) => {
+            if (b.rolePriority !== a.rolePriority) return b.rolePriority - a.rolePriority;
+            if (a.estUsd !== null && b.estUsd !== null) return b.estUsd - a.estUsd;
+            if (a.estUsd !== null) return -1;
+            if (b.estUsd !== null) return 1;
+            return (
+              rawToDecimal(b.counter.amountRaw, b.counter.decimals) -
+              rawToDecimal(a.counter.amountRaw, a.counter.decimals)
+            );
+          });
+          const bestMatch = pairedMatches[0];
+          counter = bestMatch.counter;
+          if (
+            isOrderPda(primary.owner) ||
+            (kind === "SELL" && !isOrderPda(bestMatch.owner) && bestMatch.owner !== feePayer)
+          ) {
+            trader = bestMatch.owner;
+          }
+        }
+      } else if (!counter && primary.owner !== feePayer) {
+        // Fallback for non-order-router relayers/PDAs where the counter-asset settled on feePayer.
+        const feePayerSpl = ownerSplDeltas.get(feePayer) ?? new Map<string, bigint>();
+        const feePayerNativeSol = nativeSolDeltas.get(feePayer) ?? 0n;
+        counter = pickBestCounterAsset(
+          feePayerSpl,
+          feePayerNativeSol,
+          opposingDirection,
+          mintDecimals,
+          context.prices,
+          expectedPythUsd,
+        );
+      }
+
+      if (counter) {
+        const counterAmount = rawToDecimal(counter.amountRaw, counter.decimals);
+        const { usdValue, priceUsd } = computeValuation(
+          pythAmount,
+          counter.mint,
+          counterAmount,
+          context.prices,
+        );
+
+        return {
+          signature,
+          slot: tx.slot,
+          blockTime: blockTimeMs,
+          kind,
+          pythAmountRaw: pythAmountRaw.toString(),
+          pythAmount,
+          counterMint: counter.mint,
+          counterSymbol: formatTokenSymbol(counter.mint),
+          counterAmountRaw: counter.amountRaw.toString(),
+          counterAmount,
+          counterDecimals: counter.decimals,
+          usdValue,
+          priceUsd,
+          trader,
+          feePayer,
+          dex,
+          router,
+          poolAddress: primaryPoolAddress,
+        };
+      }
+
+      // Reject pure token transfers or LP add/remove when no cycled pool flow exists;
+      // otherwise fall through to Case 2 (ARB / INTERMEDIATE).
+      if (!hasCycledPoolFlow) return null;
     }
-
-    // Reject pure token transfers or LP add/remove where no opposing asset moved.
-    if (!counter) return null;
-
-    const counterAmount = rawToDecimal(counter.amountRaw, counter.decimals);
-    const { usdValue, priceUsd } = computeValuation(
-      pythAmount,
-      counter.mint,
-      counterAmount,
-      context.prices,
-    );
-
-    return {
-      signature,
-      slot: tx.slot,
-      blockTime: blockTimeMs,
-      kind,
-      pythAmountRaw: pythAmountRaw.toString(),
-      pythAmount,
-      counterMint: counter.mint,
-      counterSymbol: formatTokenSymbol(counter.mint),
-      counterAmountRaw: counter.amountRaw.toString(),
-      counterAmount,
-      counterDecimals: counter.decimals,
-      usdValue,
-      priceUsd,
-      trader,
-      feePayer,
-      dex,
-      router,
-      poolAddress: primaryPoolAddress,
-    };
   }
 
   // Case 2: Non-directional PYTH pool flow (ARB or INTERMEDIATE route hop).
-  const cycledRaw = poolPythIn < poolPythOut ? poolPythIn : poolPythOut;
   if (cycledRaw < MIN_PYTH_RAW) return null;
 
   const pythAmount = rawToDecimal(cycledRaw, PYTH_DECIMALS);
@@ -790,6 +808,8 @@ export function classifyPythTransaction(
       intermediateCounter.mint,
       counterAmount,
       context.prices,
+      MIN_INTERMEDIATE_PRICE_SANITY_RATIO,
+      MAX_INTERMEDIATE_PRICE_SANITY_RATIO,
     );
     return {
       signature,

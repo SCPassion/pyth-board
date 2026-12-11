@@ -24,6 +24,9 @@ export default defineSchema({
     lastSlot: v.optional(v.number()),
     lastSyncedAt: v.optional(v.number()),
     discoveredAt: v.number(),
+    lowActivityStreak: v.optional(v.number()),
+    txns24h: v.optional(v.number()),
+    pythVaultBalance: v.optional(v.number()),
   })
     .index("by_poolAddress", ["poolAddress"])
     .index("by_active", ["active"]),
@@ -50,9 +53,21 @@ export default defineSchema({
   })
     .index("by_signature", ["signature"])
     .index("by_blockTime", ["blockTime"])
-    .index("by_kind_and_blockTime", ["kind", "blockTime"])
-    .index("by_trader_and_blockTime", ["trader", "blockTime"])
-    .index("by_dex_and_blockTime", ["dex", "blockTime"]),
+    .index("by_trader_and_blockTime", ["trader", "blockTime"]),
+
+  pythKnownOwners: defineTable({
+    address: v.string(),
+    ownerProgram: v.string(),
+    updatedAt: v.number(),
+  }).index("by_address", ["address"]),
+
+  pythDexSummaryCache: defineTable({
+    key: v.string(),
+    computedAt: v.number(),
+    overviewJson: v.string(),
+    breakdownDirectionalJson: v.string(),
+    breakdownAllJson: v.string(),
+  }).index("by_key", ["key"]),
 
   pythDexBuckets: defineTable({
     bucketStart: v.number(),
@@ -119,6 +134,11 @@ export default defineSchema({
     syncRunId: v.optional(v.string()),
     lastGoodPythPrice: v.optional(v.number()),
     lastGoodSolPrice: v.optional(v.number()),
+    lastRolledUpCreationTime: v.optional(v.number()),
+    webhookAddressesHash: v.optional(v.string()),
+    webhookLastSyncedAt: v.optional(v.number()),
+    lastWebhookReceivedAt: v.optional(v.number()),
+    webhookTradeCount: v.optional(v.number()),
   }).index("by_key", ["key"]),
 
   pythPriceFeedSnapshots: defineTable({

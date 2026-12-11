@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  computeWebhookAddressesHash,
+  syncHeliusWebhook,
+} from "@/lib/trading/helius-webhook";
+import {
   fetchAccountOwnerPrograms,
   fetchParsedTransactionsBatch,
   fetchSignaturesForPool,
@@ -325,5 +329,73 @@ describe("fetchParsedTransactionsBatch", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(results.size).toBe(1);
     expect(results.get("Sig1")).toEqual(tx1);
+  });
+});
+
+describe("helius-webhook helpers", () => {
+  it("computes deterministic, order- and duplicate-independent hex address hashes", () => {
+    const h1 = computeWebhookAddressesHash(["VaultB", "VaultA", "VaultB", ""]);
+    const h2 = computeWebhookAddressesHash(["VaultA", "VaultB"]);
+    const h3 = computeWebhookAddressesHash(["VaultA", "VaultB", "VaultC"]);
+
+    expect(h1).toBe(h2);
+    expect(h1).toMatch(/^[0-9a-f]{32}$/);
+    expect(h3).not.toBe(h1);
+  });
+
+  it("syncHeliusWebhook sends PUT with raw/success config, deduplicated sorted addresses, and retries on 429/5xx", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("Rate limit", { status: 429 }))
+      .mockResolvedValueOnce(new Response("Server error", { status: 503 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ webhookID: "wh-123" }), { status: 200 }),
+      );
+
+    const result = await syncHeliusWebhook(
+      {
+        apiKey: "test-key",
+        webhookId: "wh-123",
+        webhookUrl: "https://example.convex.site/helius/pyth-trades",
+        authHeader: "secret-token",
+        accountAddresses: ["VaultZ", "VaultA", "VaultZ"],
+        baseDelayMs: 1,
+      },
+      fetcher,
+    );
+
+    expect(result).toEqual({ webhookId: "wh-123", addressCount: 2 });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+
+    const [calledUrl, calledInit] = fetcher.mock.calls[2];
+    expect(calledUrl).toBe("https://api.helius.dev/v0/webhooks/wh-123?api-key=test-key");
+    expect(calledInit?.method).toBe("PUT");
+    expect(JSON.parse(String(calledInit?.body))).toEqual({
+      webhookURL: "https://example.convex.site/helius/pyth-trades",
+      transactionTypes: ["ANY"],
+      accountAddresses: ["VaultA", "VaultZ"],
+      webhookType: "raw",
+      txnStatus: "success",
+      authHeader: "secret-token",
+    });
+  });
+
+  it("syncHeliusWebhook does not retry non-429 4xx responses", async () => {
+    const fetcher = vi.fn().mockResolvedValue(new Response("Unauthorized", { status: 401 }));
+
+    await expect(
+      syncHeliusWebhook(
+        {
+          apiKey: "bad-key",
+          webhookId: "wh-123",
+          webhookUrl: "https://example.convex.site/helius/pyth-trades",
+          accountAddresses: ["VaultA"],
+          baseDelayMs: 1,
+        },
+        fetcher,
+      ),
+    ).rejects.toThrow("Helius webhook PUT HTTP 401");
+
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });
