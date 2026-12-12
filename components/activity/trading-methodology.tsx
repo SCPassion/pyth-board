@@ -58,7 +58,8 @@ export function TradingMethodology() {
               Finalized Solana transactions touching any tracked PYTH vault are
               pushed by Helius Raw Webhooks (and verified against finalized
               Helius RPC state) to Convex in real time (~1–2 seconds), updating
-              the live trade tape immediately. Each event is normalized
+              the live trade tape, KPIs, flow chart, and participant breakdowns
+              simultaneously. Each event is normalized
               in-memory (flattening lookup-table addresses and instruction
               program IDs) and classified from actual SPL token and native SOL
               balance deltas without extra{" "}
@@ -86,20 +87,23 @@ export function TradingMethodology() {
           </p>
           <p>
             <strong className="text-white/85">
-              USD Valuation, Summary Caches &amp; 7-Day Retention:
+              USD Valuation, Live Overlay &amp; 7-Day Retention:
             </strong>{" "}
             Trades against USDC, USDT, PYUSD, or USDG are valued directly from
             the stablecoin leg; SOL pairs use live SOL spot pricing; other SPL
             pairs fall back to live PYTH spot pricing at ingestion time, with a
             cached last-known-good spot price fallback if live feeds are briefly
-            unavailable. While the live trade tape updates in real time (~1–2s
-            via Helius Raw Webhook), a 15-minute incremental rollup job
-            aggregates new trades into hourly volume/venue/router buckets and
-            daily trader buckets, refreshing short-window (1h/6h/24h) summary
-            caches every 15 minutes and long-window (7d/30d/all) summary caches
-            hourly, alongside the 60m/120m reconciliation safety net. Rollups
-            are retained indefinitely while individual raw trade rows are kept
-            for 7 days via a daily pruning job.
+            unavailable. A 15-minute incremental rollup job folds indexed trades
+            into hourly volume/venue/router buckets and daily trader buckets,
+            refreshing short-window (1h/6h/12h/24h) summary caches every 15
+            minutes and long-window (7d/30d/all) summary caches hourly (with 2h
+            computed on demand), alongside the 60m/120m reconciliation safety
+            net. Public queries overlay newly arrived webhook trades since the
+            latest rollup watermark in real time (~1–2s) with zero
+            double-counting, so KPIs, charts, rankings, and the trade tape all
+            stay live simultaneously. Rollups are retained indefinitely while
+            individual raw trade rows are kept for 7 days via a daily pruning
+            job.
           </p>
         </div>
       </div>

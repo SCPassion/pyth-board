@@ -33,7 +33,7 @@ const TIER1_POOL_COUNT = 3;
 const TIER2_POLL_INTERVAL_MS = 118 * 60_000;
 const SYSTEM_PROGRAM_ID = "11111111111111111111111111111111";
 const SIGNATURE_DEDUPE_CHUNK_SIZE = 500;
-const INITIAL_POOL_SIGNATURE_LIMIT = 15;
+const INITIAL_POOL_SIGNATURE_LIMIT = 1;
 const INCREMENTAL_POOL_SIGNATURE_LIMIT = 100;
 const INCREMENTAL_MAX_PAGES = 3;
 const TRADE_WRITE_CHUNK_SIZE = 50;
@@ -259,6 +259,7 @@ async function runTradeSync(
       newestSignature: string | null;
       signatures: string[];
       reachedCap: boolean;
+      isInitialAnchor: boolean;
     }> = [];
     const poolErrors: unknown[] = [];
     const memoizedVaultPolls = new Map<
@@ -268,6 +269,7 @@ async function runTradeSync(
 
     for (let i = 0; i < duePools.length; i++) {
       const pool = duePools[i];
+      const isInitialAnchor = !pool.lastSignature;
       const watchAddress = pool.pythVaults[0] ?? pool.poolAddress;
       const pollKey = `${watchAddress}\0${pool.lastSignature ?? ""}`;
 
@@ -278,6 +280,7 @@ async function runTradeSync(
           newestSignature: cachedPoll.newestSignature,
           signatures: cachedPoll.signatures,
           reachedCap: cachedPoll.reachedCap,
+          isInitialAnchor,
         });
         continue;
       }
@@ -305,6 +308,7 @@ async function runTradeSync(
           newestSignature: sigResult.newestSignature,
           signatures: sigResult.signatures,
           reachedCap: sigResult.reachedCap,
+          isInitialAnchor,
         });
       } catch (error) {
         poolErrors.push(error);
@@ -322,9 +326,11 @@ async function runTradeSync(
     }
 
     // Step 2: Deduplicate all returned signatures in 1 query call (skipping all
-    // swaps already ingested by Helius Raw Webhooks).
+    // swaps already ingested by Helius Raw Webhooks and initial cursor anchors).
     const allUniqueSignatures = Array.from(
-      new Set(polledResults.flatMap((r) => r.signatures)),
+      new Set(
+        polledResults.flatMap((r) => (r.isInitialAnchor ? [] : r.signatures)),
+      ),
     );
     const existingSet = new Set<string>();
     for (
@@ -353,6 +359,7 @@ async function runTradeSync(
       newestSignature,
       signatures,
       reachedCap,
+      isInitialAnchor,
     } of polledResults) {
       if (!newestSignature) {
         pendingPoolCursors.push({
@@ -360,6 +367,20 @@ async function runTradeSync(
           previousSignature: pool.lastSignature,
           previousSlot: pool.lastSlot,
           targetLastSignature: pool.lastSignature,
+          requiredChronological: [],
+          isCapJump: false,
+        });
+        continue;
+      }
+
+      if (isInitialAnchor) {
+        // First-time pool sync: anchor the cursor at the single newest signature
+        // without calling getTransaction or backfilling pre-launch history.
+        pendingPoolCursors.push({
+          poolAddress: pool.poolAddress,
+          previousSignature: pool.lastSignature,
+          previousSlot: pool.lastSlot,
+          targetLastSignature: newestSignature,
           requiredChronological: [],
           isCapJump: false,
         });

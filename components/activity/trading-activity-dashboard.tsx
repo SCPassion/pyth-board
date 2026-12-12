@@ -32,8 +32,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { SectionRule } from "@/components/section-rule";
 import {
+  HOUR_MS,
   rawToDecimal,
-  TRADE_WINDOWS,
   type TradeWindow,
 } from "@/lib/trading/constants";
 import {
@@ -43,13 +43,19 @@ import {
 import type { TradeKind } from "@/lib/trading/types";
 import { TradingMethodology } from "./trading-methodology";
 
-const WINDOWS: Array<{ id: TradeWindow; label: string }> = [
-  { id: "1h", label: "1h" },
-  { id: "6h", label: "6h" },
-  { id: "24h", label: "24h" },
-  { id: "7d", label: "7d" },
-  { id: "30d", label: "30d" },
-  { id: "all", label: "All" },
+const WINDOWS: Array<{
+  id: TradeWindow;
+  label: string;
+  minElapsedMs: number | null;
+}> = [
+  { id: "1h", label: "1h", minElapsedMs: null },
+  { id: "2h", label: "2h", minElapsedMs: 2 * HOUR_MS },
+  { id: "6h", label: "6h", minElapsedMs: 6 * HOUR_MS },
+  { id: "12h", label: "12h", minElapsedMs: 12 * HOUR_MS },
+  { id: "24h", label: "24h", minElapsedMs: 24 * HOUR_MS },
+  { id: "7d", label: "7d", minElapsedMs: 7 * 24 * HOUR_MS },
+  { id: "30d", label: "30d", minElapsedMs: 30 * 24 * HOUR_MS },
+  { id: "all", label: "All", minElapsedMs: null },
 ];
 
 const MIN_USD_OPTIONS: Array<{ label: string; value: number | undefined }> = [
@@ -141,8 +147,40 @@ function formatChartTooltipValue(
   return `${sign}${formatTokenAmount(abs)} PYTH`;
 }
 
+function computeSymmetricAxis(
+  maxAbs: number,
+  headroom: number,
+): { domain: [number, number]; ticks: number[] } {
+  if (!Number.isFinite(maxAbs) || maxAbs <= 0) {
+    return { domain: [-1, 1], ticks: [-1, -0.5, 0, 0.5, 1] };
+  }
+  const rawBound = maxAbs * headroom;
+  const exp = Math.floor(Math.log10(rawBound));
+  const magnitude = 10 ** exp;
+  const normalized = rawBound / magnitude;
+  let niceNormalized: number;
+  if (normalized <= 1) niceNormalized = 1;
+  else if (normalized <= 1.2) niceNormalized = 1.2;
+  else if (normalized <= 1.5) niceNormalized = 1.5;
+  else if (normalized <= 2) niceNormalized = 2;
+  else if (normalized <= 2.5) niceNormalized = 2.5;
+  else if (normalized <= 3) niceNormalized = 3;
+  else if (normalized <= 4) niceNormalized = 4;
+  else if (normalized <= 5) niceNormalized = 5;
+  else if (normalized <= 6) niceNormalized = 6;
+  else if (normalized <= 8) niceNormalized = 8;
+  else niceNormalized = 10;
+
+  const bound = Number((niceNormalized * magnitude).toPrecision(12));
+  const half = Number((bound / 2).toPrecision(12));
+  return {
+    domain: [-bound, bound],
+    ticks: [-bound, -half, 0, half, bound],
+  };
+}
+
 function snapWindowEnd(nowMs: number, win: TradeWindow): number {
-  const stepMs = win === "1h" ? 60_000 : 5 * 60_000;
+  const stepMs = win === "1h" || win === "2h" ? 60_000 : 5 * 60_000;
   return Math.ceil(nowMs / stepMs) * stepMs;
 }
 
@@ -391,7 +429,8 @@ const panelClass =
   "rounded-2xl border border-white/10 bg-white/[0.025] p-5 sm:p-6";
 
 export function TradingActivityDashboard() {
-  const [window, setWindow] = useState<TradeWindow>("24h");
+  const [selectedWindow, setSelectedWindow] = useState<TradeWindow>("all");
+  const [hasUserSelectedWindow, setHasUserSelectedWindow] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [includeNonDirectional, setIncludeNonDirectional] = useState(false);
   const [chartUnit, setChartUnit] = useState<ChartUnit>("pyth");
@@ -444,21 +483,46 @@ export function TradingActivityDashboard() {
     return () => clearTimeout(timer);
   }, [traderInput]);
 
-  const to = snapWindowEnd(nowMs, window);
-
   const statusData = useQuery(
     api.pythTrading.status,
     isTabVisible ? {} : "skip",
   );
+
+  const syncState = statusData?.state;
+  const trackingSince = syncState?.trackingSince ?? null;
+  const elapsedMs =
+    trackingSince !== null ? Math.max(0, nowMs - trackingSince) : null;
+
+  const visibleWindows = WINDOWS.filter(
+    (w) =>
+      w.minElapsedMs === null ||
+      (elapsedMs !== null && elapsedMs >= w.minElapsedMs),
+  );
+
+  const preferredWindow: TradeWindow =
+    !hasUserSelectedWindow && elapsedMs !== null
+      ? elapsedMs >= 24 * HOUR_MS
+        ? "24h"
+        : "all"
+      : selectedWindow;
+
+  const activeWindow: TradeWindow = visibleWindows.some(
+    (w) => w.id === preferredWindow,
+  )
+    ? preferredWindow
+    : "all";
+
+  const to = snapWindowEnd(nowMs, activeWindow);
+
   const overview = useQuery(
     api.pythTrading.overview,
-    isTabVisible ? { window, to } : "skip",
+    isTabVisible ? { window: activeWindow, to } : "skip",
   );
   const breakdown = useQuery(
     api.pythTrading.breakdown,
     isTabVisible
       ? {
-          window,
+          window: activeWindow,
           to,
           includeNonDirectional,
         }
@@ -552,14 +616,12 @@ export function TradingActivityDashboard() {
     (acc, d) => Math.max(acc, d.buy, Math.abs(d.sell), d.nonDirectional),
     0,
   );
-  const flowDomain: [number, number] =
-    flowMax > 0 ? [-flowMax * 1.12, flowMax * 1.12] : [-1, 1];
+  const flowAxis = computeSymmetricAxis(flowMax, 1.12);
   const cumMax = chartData.reduce(
     (acc, d) => Math.max(acc, Math.abs(d.cumulativeNet)),
     0,
   );
-  const cumDomain: [number, number] =
-    cumMax > 0 ? [-cumMax * 1.15, cumMax * 1.15] : [-1, 1];
+  const cumAxis = computeSymmetricAxis(cumMax, 1.15);
 
   const availableDexOptions = Array.from(
     new Set([
@@ -620,8 +682,6 @@ export function TradingActivityDashboard() {
     },
   ];
 
-  const syncState = statusData?.state;
-  const trackingSince = syncState?.trackingSince ?? null;
   const isTapeUnfiltered =
     !kindFilter &&
     !dexFilter &&
@@ -655,13 +715,8 @@ export function TradingActivityDashboard() {
   const syncStale = syncAgeMs !== null && syncAgeMs > STALE_SYNC_MS;
   const syncHealthy = syncState?.lastSyncStatus === "ok" && !syncStale;
 
-  const windowDurationMs = TRADE_WINDOWS[window];
-  const requestedWindowStart =
-    windowDurationMs !== null ? to - windowDurationMs : null;
   const isPartialWindow =
-    requestedWindowStart !== null &&
-    trackingSince !== null &&
-    requestedWindowStart < trackingSince;
+    activeWindow === "1h" && elapsedMs !== null && elapsedMs < HOUR_MS;
 
   const statusTooltip =
     syncState === undefined
@@ -782,14 +837,17 @@ export function TradingActivityDashboard() {
               role="group"
               aria-label="Time window"
             >
-              {WINDOWS.map((w) => (
+              {visibleWindows.map((w) => (
                 <button
                   key={w.id}
                   type="button"
-                  onClick={() => setWindow(w.id)}
-                  aria-pressed={window === w.id}
+                  onClick={() => {
+                    setHasUserSelectedWindow(true);
+                    setSelectedWindow(w.id);
+                  }}
+                  aria-pressed={activeWindow === w.id}
                   className={`rounded-lg px-3 py-1.5 font-data text-xs font-medium transition-colors ${
-                    window === w.id
+                    activeWindow === w.id
                       ? "bg-white/15 text-white"
                       : "text-white/65 hover:bg-white/5 hover:text-white"
                   }`}
@@ -801,7 +859,7 @@ export function TradingActivityDashboard() {
 
             {isPartialWindow && trackingSince !== null && (
               <span
-                title={`The ${window} window starts before tracking began on ${formatUtcDateWithYear(trackingSince)} UTC. Totals reflect indexed data since that date.`}
+                title={`The ${activeWindow} window starts before tracking began on ${formatUtcDateWithYear(trackingSince)} UTC. Totals reflect indexed data since that date.`}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300/30 bg-amber-300/10 px-3 py-1.5 font-data text-[11px] text-amber-200"
               >
                 <span
@@ -977,7 +1035,7 @@ export function TradingActivityDashboard() {
                 : overview?.granularity === "1d"
                   ? "Daily"
                   : "Hourly"}{" "}
-              · UTC
+              · UTC · Live · Real-time overlay
               {isPartialWindow && trackingSince !== null
                 ? ` · partial since ${formatUtcDateWithYear(trackingSince)}`
                 : ""}
@@ -1068,7 +1126,8 @@ export function TradingActivityDashboard() {
                   />
                   <YAxis
                     yAxisId="flow"
-                    domain={flowDomain}
+                    domain={flowAxis.domain}
+                    ticks={flowAxis.ticks}
                     tickFormatter={(v) =>
                       formatChartAxisValue(Number(v), chartUnit)
                     }
@@ -1078,7 +1137,8 @@ export function TradingActivityDashboard() {
                   <YAxis
                     yAxisId="cumulative"
                     orientation="right"
-                    domain={cumDomain}
+                    domain={cumAxis.domain}
+                    ticks={cumAxis.ticks}
                     tickFormatter={(v) =>
                       formatChartAxisValue(Number(v), chartUnit)
                     }
@@ -1175,10 +1235,10 @@ export function TradingActivityDashboard() {
                   {breakdown && !breakdown.tradersExact && breakdown.truncated
                     ? " · bounded to latest 2,000 trades"
                     : breakdown?.tradersExact
-                      ? window === "1h"
-                        ? " · exact"
-                        : " · exact daily rollup"
-                      : ""}
+                      ? activeWindow === "1h" || activeWindow === "2h"
+                        ? " · exact · live"
+                        : " · exact rollup + live overlay"
+                      : " · live overlay"}
                 </p>
               </div>
               <div className="flex gap-1 rounded-lg border border-white/15 p-0.5">
@@ -1281,7 +1341,7 @@ export function TradingActivityDashboard() {
               Volume split in selected window
               {breakdown && !breakdown.venuesExact && breakdown.truncated
                 ? " · bounded to latest 2,000 trades"
-                : ""}
+                : " · live overlay"}
             </p>
 
             {breakdown === undefined ? (

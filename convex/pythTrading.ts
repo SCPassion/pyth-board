@@ -49,9 +49,20 @@ const SHORT_CACHE_JITTER_MS = 60_000;
 const LONG_CACHE_REFRESH_MS = 60 * 60_000;
 const LONG_CACHE_JITTER_MS = 2 * 60_000;
 const LONG_CACHE_FRESH_MS = 70 * 60_000;
+const LIVE_DELTA_LOOKBACK_MS = 120_000;
+const MAX_LIVE_DELTA_TRADES = 500;
+const DEFAULT_RESET_BATCH_SIZE = 400;
+const MAX_RESET_BATCH_SIZE = 500;
 
-const SHORT_WINDOWS = ["1h", "6h", "24h"] as const;
+const SHORT_WINDOWS = ["1h", "6h", "12h", "24h"] as const;
 const LONG_WINDOWS = ["7d", "30d", "all"] as const;
+type CachedTradeWindow =
+  | (typeof SHORT_WINDOWS)[number]
+  | (typeof LONG_WINDOWS)[number];
+
+function isRawTradeWindow(window: TradeWindow): window is "1h" | "2h" {
+  return window === "1h" || window === "2h";
+}
 
 function isLongWindow(window: TradeWindow): boolean {
   return window === "7d" || window === "30d" || window === "all";
@@ -63,7 +74,9 @@ function summaryCacheFreshMs(window: TradeWindow): number {
 
 const windowValidator = v.union(
   v.literal("1h"),
+  v.literal("2h"),
   v.literal("6h"),
+  v.literal("12h"),
   v.literal("24h"),
   v.literal("7d"),
   v.literal("30d"),
@@ -552,8 +565,12 @@ interface TradeSliceDoc {
   router: string;
 }
 
+interface LiveDeltaTradeDoc extends TradeSliceDoc {
+  _creationTime: number;
+}
+
 function buildOverviewFromBuckets(
-  window: Exclude<TradeWindow, "1h">,
+  window: Exclude<TradeWindow, "1h" | "2h">,
   from: number,
   to: number,
   buckets: FlowBucketDoc[],
@@ -561,8 +578,24 @@ function buildOverviewFromBuckets(
 ): OverviewResult {
   const summary = emptyBucketTotals();
   const seriesMap = new Map<number, BucketTotals>();
-  const granularity =
-    window === "30d" || window === "all" ? ("1d" as const) : ("1h" as const);
+  let granularity: "1h" | "1d";
+  if (window === "30d") {
+    granularity = "1d";
+  } else if (window === "all") {
+    let earliestBucketStart = Infinity;
+    for (const bucket of buckets) {
+      if (bucket.bucketStart < earliestBucketStart) {
+        earliestBucketStart = bucket.bucketStart;
+      }
+    }
+    const spanMs =
+      buckets.length > 0 && Number.isFinite(earliestBucketStart)
+        ? Math.max(0, to - earliestBucketStart)
+        : 0;
+    granularity = spanMs >= 7 * DAY_MS ? "1d" : "1h";
+  } else {
+    granularity = "1h";
+  }
   const stepMs = granularity === "1d" ? DAY_MS : HOUR_MS;
 
   for (const bucket of buckets) {
@@ -602,7 +635,7 @@ function buildOverviewFromBuckets(
   };
 }
 
-function buildOverview1h(
+function buildOverview5m(
   from: number,
   to: number,
   trades: TradeSliceDoc[],
@@ -640,7 +673,7 @@ async function computeOverview(
 ): Promise<OverviewResult> {
   const from = resolveFrom(window, to);
 
-  if (window === "1h") {
+  if (isRawTradeWindow(window)) {
     const trades = await ctx.db
       .query("pythDexTrades")
       .withIndex("by_blockTime", (q) =>
@@ -648,7 +681,7 @@ async function computeOverview(
       )
       .order("desc")
       .take(MAX_OVERVIEW_TRADES);
-    return buildOverview1h(from, to, trades);
+    return buildOverview5m(from, to, trades);
   }
 
   const startBucket = window === "all" ? 0 : hourStart(from);
@@ -774,7 +807,7 @@ function computeBreakdownFromLoadedData(params: {
   let venuesExact = false;
   let tradersExact = false;
 
-  if (window !== "1h") {
+  if (!isRawTradeWindow(window)) {
     const startBucket = window === "all" ? 0 : hourStart(from);
     const endBucket = hourStart(to);
 
@@ -901,7 +934,10 @@ function computeBreakdownFromLoadedData(params: {
   }
 
   const needsTradeScan =
-    window === "1h" || !useVenueRollup || !useRouterRollup || !useTraderRollup;
+    isRawTradeWindow(window) ||
+    !useVenueRollup ||
+    !useRouterRollup ||
+    !useTraderRollup;
 
   if (needsTradeScan && scannedTrades !== null) {
     const scannedTrader = new Map<
@@ -964,10 +1000,9 @@ function computeBreakdownFromLoadedData(params: {
 
     if (!useTraderRollup) {
       byTrader = scannedTrader;
-      tradersExact =
-        window === "1h"
-          ? scannedTrades.length < MAX_BREAKDOWN_TRADES
-          : scannedTrades.length === 0;
+      tradersExact = isRawTradeWindow(window)
+        ? scannedTrades.length < MAX_BREAKDOWN_TRADES
+        : scannedTrades.length === 0;
     }
     if (!useVenueRollup) {
       byVenue = scannedVenue;
@@ -1014,7 +1049,7 @@ async function computeBreakdown(
     ? MAX_LONG_TRADER_BUCKETS
     : MAX_SHORT_TRADER_BUCKETS;
 
-  if (window !== "1h") {
+  if (!isRawTradeWindow(window)) {
     const startBucket = window === "all" ? 0 : hourStart(from);
     const endBucket = hourStart(to);
     const startDay = window === "all" ? 0 : dayStart(from);
@@ -1071,7 +1106,7 @@ async function computeBreakdown(
     scannedTrades: null,
   });
 
-  if (window !== "1h" && preCheck.venuesExact && preCheck.tradersExact) {
+  if (!isRawTradeWindow(window) && preCheck.venuesExact && preCheck.tradersExact) {
     return preCheck;
   }
 
@@ -1100,6 +1135,217 @@ async function computeBreakdown(
   });
 }
 
+async function loadLiveDeltaTrades(
+  ctx: QueryCtx,
+  params: {
+    watermarkCreationTime: number;
+    watermarkBlockTime: number;
+    cachedFrom: number;
+    queryTo: number;
+  },
+): Promise<LiveDeltaTradeDoc[]> {
+  const deltaLowerBound = Math.max(
+    params.cachedFrom,
+    params.watermarkBlockTime - LIVE_DELTA_LOOKBACK_MS,
+  );
+  if (params.queryTo < deltaLowerBound) {
+    return [];
+  }
+
+  const candidates = await ctx.db
+    .query("pythDexTrades")
+    .withIndex("by_blockTime", (q) =>
+      q.gte("blockTime", deltaLowerBound).lte("blockTime", params.queryTo),
+    )
+    .order("desc")
+    .take(MAX_LIVE_DELTA_TRADES);
+
+  return candidates.filter(
+    (trade) =>
+      trade._creationTime > params.watermarkCreationTime &&
+      trade.blockTime >= params.cachedFrom &&
+      trade.blockTime <= params.queryTo,
+  );
+}
+
+function overlayDeltaTradesOnOverview(
+  cached: OverviewResult,
+  deltaTrades: LiveDeltaTradeDoc[],
+): OverviewResult {
+  if (deltaTrades.length === 0) {
+    return cached;
+  }
+
+  const stepMs =
+    cached.granularity === "5m"
+      ? FIVE_MIN_MS
+      : cached.granularity === "1d"
+        ? DAY_MS
+        : HOUR_MS;
+
+  const summary: BucketTotals = {
+    buyPyth: cached.summary.buyPyth,
+    sellPyth: cached.summary.sellPyth,
+    arbPyth: cached.summary.arbPyth,
+    intermediatePyth: cached.summary.intermediatePyth,
+    buyUsd: cached.summary.buyUsd,
+    sellUsd: cached.summary.sellUsd,
+    arbUsd: cached.summary.arbUsd,
+    intermediateUsd: cached.summary.intermediateUsd,
+    buyCount: cached.summary.buyCount,
+    sellCount: cached.summary.sellCount,
+    arbCount: cached.summary.arbCount,
+    intermediateCount: cached.summary.intermediateCount,
+  };
+
+  const seriesMap = new Map<number, BucketTotals>();
+  for (const point of cached.series) {
+    seriesMap.set(point.time, {
+      buyPyth: point.buyPyth,
+      sellPyth: point.sellPyth,
+      arbPyth: point.arbPyth,
+      intermediatePyth: point.intermediatePyth,
+      buyUsd: point.buyUsd,
+      sellUsd: point.sellUsd,
+      arbUsd: point.arbUsd,
+      intermediateUsd: point.intermediateUsd,
+      buyCount: point.buyCount,
+      sellCount: point.sellCount,
+      arbCount: point.arbCount,
+      intermediateCount: point.intermediateCount,
+    });
+  }
+
+  let maxDeltaBlockTime = cached.to;
+  for (const trade of deltaTrades) {
+    addTradeToBucket(summary, trade);
+    const slot = Math.floor(trade.blockTime / stepMs) * stepMs;
+    const point = seriesMap.get(slot) ?? emptyBucketTotals();
+    addTradeToBucket(point, trade);
+    seriesMap.set(slot, point);
+    if (trade.blockTime > maxDeltaBlockTime) {
+      maxDeltaBlockTime = trade.blockTime;
+    }
+  }
+
+  return {
+    ...cached,
+    summary: {
+      ...summary,
+      netPyth: summary.buyPyth - summary.sellPyth,
+    },
+    series: [...seriesMap.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([time, point]) => ({ time, ...point })),
+    to: maxDeltaBlockTime,
+  };
+}
+
+function overlayDeltaTradesOnBreakdown(
+  cached: BreakdownResult,
+  deltaTrades: LiveDeltaTradeDoc[],
+  includeNonDirectional: boolean,
+): BreakdownResult {
+  if (deltaTrades.length === 0) {
+    return cached;
+  }
+
+  const byTrader = new Map<
+    string,
+    { buyPyth: number; sellPyth: number; usdVolume: number; tradeCount: number }
+  >();
+  for (const row of cached.buyers) {
+    byTrader.set(row.trader, {
+      buyPyth: row.buyPyth,
+      sellPyth: row.sellPyth,
+      usdVolume: row.usdVolume,
+      tradeCount: row.tradeCount,
+    });
+  }
+  for (const row of cached.sellers) {
+    byTrader.set(row.trader, {
+      buyPyth: row.buyPyth,
+      sellPyth: row.sellPyth,
+      usdVolume: row.usdVolume,
+      tradeCount: row.tradeCount,
+    });
+  }
+
+  const byVenue = new Map<
+    string,
+    { tradeCount: number; pythVolume: number; usdVolume: number }
+  >();
+  for (const row of cached.venues) {
+    byVenue.set(row.name, {
+      tradeCount: row.tradeCount,
+      pythVolume: row.pythVolume,
+      usdVolume: row.usdVolume,
+    });
+  }
+
+  const byRouter = new Map<
+    string,
+    { tradeCount: number; pythVolume: number; usdVolume: number }
+  >();
+  for (const row of cached.routers) {
+    byRouter.set(row.name, {
+      tradeCount: row.tradeCount,
+      pythVolume: row.pythVolume,
+      usdVolume: row.usdVolume,
+    });
+  }
+
+  for (const trade of deltaTrades) {
+    const usd = trade.usdValue ?? 0;
+    const isDirectional = trade.kind === "BUY" || trade.kind === "SELL";
+
+    if (isDirectional) {
+      const stat = byTrader.get(trade.trader) ?? {
+        buyPyth: 0,
+        sellPyth: 0,
+        usdVolume: 0,
+        tradeCount: 0,
+      };
+      if (trade.kind === "BUY") stat.buyPyth += trade.pythAmount;
+      else stat.sellPyth += trade.pythAmount;
+      stat.usdVolume += usd;
+      stat.tradeCount += 1;
+      byTrader.set(trade.trader, stat);
+    }
+
+    if (isDirectional || includeNonDirectional) {
+      const venueStat = byVenue.get(trade.dex) ?? {
+        tradeCount: 0,
+        pythVolume: 0,
+        usdVolume: 0,
+      };
+      venueStat.tradeCount += 1;
+      venueStat.pythVolume += trade.pythAmount;
+      venueStat.usdVolume += usd;
+      byVenue.set(trade.dex, venueStat);
+
+      const routerStat = byRouter.get(trade.router) ?? {
+        tradeCount: 0,
+        pythVolume: 0,
+        usdVolume: 0,
+      };
+      routerStat.tradeCount += 1;
+      routerStat.pythVolume += trade.pythAmount;
+      routerStat.usdVolume += usd;
+      byRouter.set(trade.router, routerStat);
+    }
+  }
+
+  return finalizeBreakdownMaps(
+    byTrader,
+    byVenue,
+    byRouter,
+    cached.truncated,
+    cached.venuesExact,
+    cached.tradersExact,
+  );
+}
+
 async function refreshSummaryCaches(
   ctx: MutationCtx,
   now: number,
@@ -1107,17 +1353,20 @@ async function refreshSummaryCaches(
     refreshShort: boolean;
     refreshLong: boolean;
     summaryCacheIds: Record<string, Id<"pythDexSummaryCache">>;
+    watermarkCreationTime: number;
+    watermarkBlockTime: number;
   },
 ): Promise<{
   summaryCacheIds: Record<string, Id<"pythDexSummaryCache">>;
   cacheIdsChanged: boolean;
 }> {
-  const { refreshShort, refreshLong } = options;
+  const { refreshShort, refreshLong, watermarkCreationTime, watermarkBlockTime } =
+    options;
   const nextCacheIds: Record<string, Id<"pythDexSummaryCache">> = {
     ...options.summaryCacheIds,
   };
   let cacheIdsChanged = false;
-  const windowsToRefresh: TradeWindow[] = [
+  const windowsToRefresh: CachedTradeWindow[] = [
     ...(refreshShort ? SHORT_WINDOWS : []),
     ...(refreshLong ? LONG_WINDOWS : []),
   ];
@@ -1278,35 +1527,41 @@ async function refreshSummaryCaches(
     traderCompleteAll = loadedTraderBuckets.length < MAX_LONG_TRADER_BUCKETS;
   }
 
-  // Read raw trades ONLY for the 1h (5m-granularity) window; 6h and 24h are
+  // Read raw trades ONLY for the 1h (5m-granularity) window; 6h, 12h, and 24h are
   // computed purely from indexed hourly/daily rollup buckets without raw edge scans.
-  let trades1h: TradeSliceDoc[] = [];
+  let trades1h: LiveDeltaTradeDoc[] = [];
   if (refreshShort) {
     const from1h = resolveFrom("1h", now);
-    trades1h = await ctx.db
+    const rawTrades1h = await ctx.db
       .query("pythDexTrades")
       .withIndex("by_blockTime", (q) =>
         q.gte("blockTime", from1h).lte("blockTime", now),
       )
       .order("desc")
       .take(MAX_OVERVIEW_TRADES);
+    trades1h = rawTrades1h.filter(
+      (t) => t._creationTime <= watermarkCreationTime,
+    );
   }
 
   // Lazy shared fallback trade scan (at most 1 read of MAX_BREAKDOWN_TRADES across
   // all windows in this refresh) if any window has incomplete rollups.
-  let sharedFallbackTrades: TradeSliceDoc[] | null = null;
+  let sharedFallbackTrades: LiveDeltaTradeDoc[] | null = null;
   const fallbackFloor = refreshLong ? 0 : resolveFrom("24h", now);
   const getFallbackTradesForWindow = async (
     fromMs: number,
   ): Promise<TradeSliceDoc[]> => {
     if (sharedFallbackTrades === null) {
-      sharedFallbackTrades = await ctx.db
+      const rawFallback = await ctx.db
         .query("pythDexTrades")
         .withIndex("by_blockTime", (q) =>
           q.gte("blockTime", fallbackFloor).lte("blockTime", now),
         )
         .order("desc")
         .take(MAX_BREAKDOWN_TRADES);
+      sharedFallbackTrades = rawFallback.filter(
+        (t) => t._creationTime <= watermarkCreationTime,
+      );
     }
     if (fromMs <= fallbackFloor) return sharedFallbackTrades;
     return sharedFallbackTrades.filter((t) => t.blockTime >= fromMs);
@@ -1319,7 +1574,7 @@ async function refreshSummaryCaches(
     let breakdownAllResult: BreakdownResult;
 
     if (win === "1h") {
-      overviewResult = buildOverview1h(from, now, trades1h);
+      overviewResult = buildOverview5m(from, now, trades1h);
       breakdownDirResult = computeBreakdownFromLoadedData({
         window: "1h",
         from,
@@ -1469,6 +1724,8 @@ async function refreshSummaryCaches(
     const payload = {
       key: win,
       computedAt: now,
+      watermarkCreationTime,
+      watermarkBlockTime,
       overviewJson: JSON.stringify(overviewResult),
       breakdownDirectionalJson: JSON.stringify(breakdownDirResult),
       breakdownAllJson: JSON.stringify(breakdownAllResult),
@@ -1970,6 +2227,8 @@ export const runIncrementalRollups = internalMutation({
           refreshShort: shouldRefreshShort,
           refreshLong: shouldRefreshLong,
           summaryCacheIds: state.summaryCacheIds ?? {},
+          watermarkCreationTime: newWatermark,
+          watermarkBlockTime: nextLastTradeAt ?? now,
         },
       );
 
@@ -2370,6 +2629,96 @@ export const pruneOldTrades = internalMutation({
   },
 });
 
+export const resetBeforeTimestamp = internalMutation({
+  args: {
+    cutoffMs: v.number(),
+    batchSize: v.optional(v.number()),
+  },
+  returns: v.object({
+    done: v.boolean(),
+    deletedTrades: v.number(),
+    deletedBuckets: v.number(),
+    deletedVenueBuckets: v.number(),
+    deletedRouterBuckets: v.number(),
+    deletedTraderBuckets: v.number(),
+    deletedSummaryCaches: v.number(),
+  }),
+  handler: async (ctx, args) => {
+    if (!Number.isFinite(args.cutoffMs) || args.cutoffMs < 0) {
+      throw new Error("Invalid cutoffMs");
+    }
+    const batchSize = Math.min(
+      MAX_RESET_BATCH_SIZE,
+      Math.max(1, Math.floor(args.batchSize ?? DEFAULT_RESET_BATCH_SIZE)),
+    );
+
+    const [
+      preCutoffTrades,
+      buckets,
+      venueBuckets,
+      routerBuckets,
+      traderBuckets,
+      summaryCaches,
+    ] = await Promise.all([
+      ctx.db
+        .query("pythDexTrades")
+        .withIndex("by_blockTime", (q) => q.lt("blockTime", args.cutoffMs))
+        .take(batchSize),
+      ctx.db.query("pythDexBuckets").take(batchSize),
+      ctx.db.query("pythDexVenueBuckets").take(batchSize),
+      ctx.db.query("pythDexRouterBuckets").take(batchSize),
+      ctx.db.query("pythDexTraderBuckets").take(batchSize),
+      ctx.db.query("pythDexSummaryCache").take(batchSize),
+    ]);
+
+    for (const doc of preCutoffTrades) await ctx.db.delete(doc._id);
+    for (const doc of buckets) await ctx.db.delete(doc._id);
+    for (const doc of venueBuckets) await ctx.db.delete(doc._id);
+    for (const doc of routerBuckets) await ctx.db.delete(doc._id);
+    for (const doc of traderBuckets) await ctx.db.delete(doc._id);
+    for (const doc of summaryCaches) await ctx.db.delete(doc._id);
+
+    const hasMore =
+      preCutoffTrades.length === batchSize ||
+      buckets.length === batchSize ||
+      venueBuckets.length === batchSize ||
+      routerBuckets.length === batchSize ||
+      traderBuckets.length === batchSize ||
+      summaryCaches.length === batchSize;
+    const done = !hasMore;
+
+    if (done) {
+      const state = await ctx.db
+        .query("pythDexSyncState")
+        .withIndex("by_key", (q) => q.eq("key", "main"))
+        .unique();
+      if (state) {
+        await ctx.db.patch(state._id, {
+          lastRolledUpCreationTime: undefined,
+          trackingSince: undefined,
+          lastShortCacheRefreshAt: undefined,
+          lastLongCacheRefreshAt: undefined,
+          summaryCacheIds: undefined,
+          totalTradesStored: 0,
+          webhookTradeCount: 0,
+          lastTradeAt: undefined,
+          latestPriceUsd: undefined,
+        });
+      }
+    }
+
+    return {
+      done,
+      deletedTrades: preCutoffTrades.length,
+      deletedBuckets: buckets.length,
+      deletedVenueBuckets: venueBuckets.length,
+      deletedRouterBuckets: routerBuckets.length,
+      deletedTraderBuckets: traderBuckets.length,
+      deletedSummaryCaches: summaryCaches.length,
+    };
+  },
+});
+
 export const status = query({
   args: {},
   returns: v.object({
@@ -2521,18 +2870,33 @@ export const overview = query({
       throw new Error("Invalid window end");
     }
 
-    const cached = await ctx.db
-      .query("pythDexSummaryCache")
-      .withIndex("by_key", (q) => q.eq("key", args.window))
-      .unique();
-    if (
-      cached &&
-      Math.abs(args.to - cached.computedAt) <= summaryCacheFreshMs(args.window)
-    ) {
-      try {
-        return JSON.parse(cached.overviewJson) as OverviewResult;
-      } catch {
-        // Fall back to live computation if cached JSON is malformed.
+    if (args.window !== "2h") {
+      const cached = await ctx.db
+        .query("pythDexSummaryCache")
+        .withIndex("by_key", (q) => q.eq("key", args.window))
+        .unique();
+      if (
+        cached &&
+        Math.abs(args.to - cached.computedAt) <= summaryCacheFreshMs(args.window)
+      ) {
+        let parsed: OverviewResult | null = null;
+        try {
+          parsed = JSON.parse(cached.overviewJson) as OverviewResult;
+        } catch {
+          // Fall back to live computation if cached JSON is malformed.
+        }
+        if (parsed) {
+          if (cached.watermarkCreationTime !== undefined) {
+            const deltaTrades = await loadLiveDeltaTrades(ctx, {
+              watermarkCreationTime: cached.watermarkCreationTime,
+              watermarkBlockTime: cached.watermarkBlockTime ?? cached.computedAt,
+              cachedFrom: parsed.from,
+              queryTo: args.to,
+            });
+            return overlayDeltaTradesOnOverview(parsed, deltaTrades);
+          }
+          return parsed;
+        }
       }
     }
 
@@ -2592,22 +2956,42 @@ export const breakdown = query({
       throw new Error("Invalid window end");
     }
 
-    const cached = await ctx.db
-      .query("pythDexSummaryCache")
-      .withIndex("by_key", (q) => q.eq("key", args.window))
-      .unique();
-    if (
-      cached &&
-      Math.abs(args.to - cached.computedAt) <= summaryCacheFreshMs(args.window)
-    ) {
-      try {
-        return JSON.parse(
-          args.includeNonDirectional
-            ? cached.breakdownAllJson
-            : cached.breakdownDirectionalJson,
-        ) as BreakdownResult;
-      } catch {
-        // Fall back to live computation if cached JSON is malformed.
+    if (args.window !== "2h") {
+      const cached = await ctx.db
+        .query("pythDexSummaryCache")
+        .withIndex("by_key", (q) => q.eq("key", args.window))
+        .unique();
+      if (
+        cached &&
+        Math.abs(args.to - cached.computedAt) <= summaryCacheFreshMs(args.window)
+      ) {
+        let parsed: BreakdownResult | null = null;
+        try {
+          parsed = JSON.parse(
+            args.includeNonDirectional
+              ? cached.breakdownAllJson
+              : cached.breakdownDirectionalJson,
+          ) as BreakdownResult;
+        } catch {
+          // Fall back to live computation if cached JSON is malformed.
+        }
+        if (parsed) {
+          if (cached.watermarkCreationTime !== undefined) {
+            const cachedFrom = resolveFrom(args.window, cached.computedAt);
+            const deltaTrades = await loadLiveDeltaTrades(ctx, {
+              watermarkCreationTime: cached.watermarkCreationTime,
+              watermarkBlockTime: cached.watermarkBlockTime ?? cached.computedAt,
+              cachedFrom,
+              queryTo: args.to,
+            });
+            return overlayDeltaTradesOnBreakdown(
+              parsed,
+              deltaTrades,
+              args.includeNonDirectional,
+            );
+          }
+          return parsed;
+        }
       }
     }
 

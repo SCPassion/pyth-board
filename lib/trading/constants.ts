@@ -136,7 +136,9 @@ export const HOUR_MS = 3_600_000;
 
 export const TRADE_WINDOWS = {
   "1h": HOUR_MS,
+  "2h": 2 * HOUR_MS,
   "6h": 6 * HOUR_MS,
+  "12h": 12 * HOUR_MS,
   "24h": 24 * HOUR_MS,
   "7d": 7 * 24 * HOUR_MS,
   "30d": 30 * 24 * HOUR_MS,

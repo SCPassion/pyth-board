@@ -73,6 +73,8 @@ export default defineSchema({
   pythDexSummaryCache: defineTable({
     key: v.string(),
     computedAt: v.number(),
+    watermarkCreationTime: v.optional(v.number()),
+    watermarkBlockTime: v.optional(v.number()),
     overviewJson: v.string(),
     breakdownDirectionalJson: v.string(),
     breakdownAllJson: v.string(),

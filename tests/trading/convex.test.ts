@@ -556,11 +556,12 @@ describe("pythTrading Convex backend", () => {
 
     await t.mutation(internal.pythTrading.runIncrementalRollups, { now });
 
-    // Confirm all 6 windows are cached in pythDexSummaryCache
+    // Confirm all 7 cached windows (excluding on-demand 2h) are cached in pythDexSummaryCache
     const cacheDocs = await t.run(async (ctx) =>
       ctx.db.query("pythDexSummaryCache").collect(),
     );
     expect(cacheDocs.map((d) => d.key).sort()).toEqual([
+      "12h",
       "1h",
       "24h",
       "30d",
@@ -1727,7 +1728,7 @@ describe("pythTrading Convex backend", () => {
     }
   });
 
-  it("gates short-window (1h/6h/24h) caches to 15m (14m jitter tolerance) and long-window (7d/30d/all) caches to 60m with patch-by-ID summaryCacheIds", async () => {
+  it("gates short-window (1h/6h/12h/24h) caches to 15m (14m jitter tolerance) and long-window (7d/30d/all) caches to 60m with patch-by-ID summaryCacheIds", async () => {
     const t = convexTest(schema, modules);
     const DAY_MS = 24 * HOUR_MS;
     const t0 = Math.floor(1_770_000_000_000 / HOUR_MS) * HOUR_MS + 20 * 60_000;
@@ -1758,7 +1759,7 @@ describe("pythTrading Convex backend", () => {
       receivedAt: t0,
     });
 
-    // 1. Initial rollup: lastShortCacheRefreshAt & lastLongCacheRefreshAt undefined -> builds ALL 6 windows & caches summaryCacheIds
+    // 1. Initial rollup: lastShortCacheRefreshAt & lastLongCacheRefreshAt undefined -> builds ALL 7 cached windows & caches summaryCacheIds
     const r0 = await t.mutation(internal.pythTrading.runIncrementalRollups, {
       now: t0,
     });
@@ -1785,11 +1786,12 @@ describe("pythTrading Convex backend", () => {
     const snap0 = await getCacheTimes();
     expect(snap0.lastShortCacheRefreshAt).toBe(t0);
     expect(snap0.lastLongCacheRefreshAt).toBe(t0);
-    expect(snap0.docCount).toBe(6);
+    expect(snap0.docCount).toBe(7);
     expect(snap0.summaryCacheIds).toEqual(snap0.docIds);
     expect(snap0.times).toEqual({
       "1h": t0,
       "6h": t0,
+      "12h": t0,
       "24h": t0,
       "7d": t0,
       "30d": t0,
@@ -1846,12 +1848,12 @@ describe("pythTrading Convex backend", () => {
     expect(bucketAt13m?.buyPyth).toBe(500);
     expect(bucketAt13m?.buyCount).toBe(2);
 
-    // Cached 24h stays served cleanly from 1-doc cache (still at t0 = 200) until 15m/14m gate opens
+    // Cached 24h stays at computedAt=t0, while live delta overlay immediately surfaces SigRecent2 (200 + 300 = 500)!
     const ov24hBeforeGate = await t.query(api.pythTrading.overview, {
       window: "24h",
       to: t13m,
     });
-    expect(ov24hBeforeGate.summary.buyPyth).toBe(200);
+    expect(ov24hBeforeGate.summary.buyPyth).toBe(500);
 
     // 4. +14m30s from t0 (15m cron with 30s early jitter) -> short gate opens -> patches ONLY short docs in-place by ID!
     const t14m30s = t0 + 14 * 60_000 + 30_000;
@@ -1864,32 +1866,33 @@ describe("pythTrading Convex backend", () => {
     const snap14m30s = await getCacheTimes();
     expect(snap14m30s.lastShortCacheRefreshAt).toBe(t14m30s);
     expect(snap14m30s.lastLongCacheRefreshAt).toBe(t0);
-    // Warm patch-by-ID preserves the exact same 6 document IDs without re-creating rows
-    expect(snap14m30s.docCount).toBe(6);
+    // Warm patch-by-ID preserves the exact same 7 document IDs without re-creating rows
+    expect(snap14m30s.docCount).toBe(7);
     expect(snap14m30s.docIds).toEqual(snap0.docIds);
     expect(snap14m30s.summaryCacheIds).toEqual(snap0.docIds);
     expect(snap14m30s.times).toEqual({
       "1h": t14m30s,
       "6h": t14m30s,
+      "12h": t14m30s,
       "24h": t14m30s,
       "7d": t0,
       "30d": t0,
       all: t0,
     });
 
-    // Short 24h cache now reflects both recent trades (200 + 300 = 500) without >30d ancient trade
+    // Short 24h cache now reflects both recent trades (200 + 300 = 500) with ZERO double-counting
     const ov24hAfterGate = await t.query(api.pythTrading.overview, {
       window: "24h",
       to: t14m30s + 4 * 60_000,
     });
     expect(ov24hAfterGate.summary.buyPyth).toBe(500);
 
-    // Long "all" cache stays served cleanly from 1-doc cache at +30m (within 70m long TTL)
+    // Long "all" cache stays at computedAt=t0 (within 70m long TTL), while live delta overlay immediately adds SigRecent2 -> 1500!
     const ovAllCached = await t.query(api.pythTrading.overview, {
       window: "all",
       to: t0 + 30 * 60_000,
     });
-    expect(ovAllCached.summary.buyPyth).toBe(1_200);
+    expect(ovAllCached.summary.buyPyth).toBe(1_500);
 
     // 5. +59m from t0 (within 2m hourly jitter tolerance) -> refreshes both short & long in-place by ID!
     const t59m = t0 + 59 * 60_000;
@@ -1906,13 +1909,14 @@ describe("pythTrading Convex backend", () => {
     expect(snap59m.times).toEqual({
       "1h": t59m,
       "6h": t59m,
+      "12h": t59m,
       "24h": t59m,
       "7d": t59m,
       "30d": t59m,
       all: t59m,
     });
 
-    // Long "all" cache now reflects both 40d-old trade (1000) + recent trades (200 + 300) = 1500
+    // Long "all" cache now reflects both 40d-old trade (1000) + recent trades (200 + 300) = 1500 (zero double-counting!)
     const ovAllUpdated = await t.query(api.pythTrading.overview, {
       window: "all",
       to: t59m,
@@ -1935,12 +1939,13 @@ describe("pythTrading Convex backend", () => {
     const snap60m = await getCacheTimes();
     expect(snap60m.lastShortCacheRefreshAt).toBe(t60m);
     expect(snap60m.lastLongCacheRefreshAt).toBe(t60m);
-    expect(snap60m.docCount).toBe(6);
+    expect(snap60m.docCount).toBe(7);
     expect(snap60m.summaryCacheIds?.["24h"]).not.toBe(deleted24hId);
     expect(snap60m.summaryCacheIds).toEqual(snap60m.docIds);
     expect(snap60m.times).toEqual({
       "1h": t60m,
       "6h": t60m,
+      "12h": t60m,
       "24h": t60m,
       "7d": t60m,
       "30d": t60m,
@@ -2581,7 +2586,7 @@ describe("pythTrading Convex backend", () => {
     const prevHeliusKey = process.env.HELIUS_API_KEY;
     const now = 1_776_000_000_000;
 
-    // Seed active pool and 1 webhook-seen non-swap signature
+    // Seed active pool (already anchored at an initial cursor) and 1 webhook-seen non-swap signature
     await t.mutation(internal.pythTrading.upsertPools, {
       discoveredAt: now - 60_000,
       pools: [
@@ -2596,6 +2601,19 @@ describe("pythTrading Convex backend", () => {
           volume24hUsd: 250_000,
         },
       ],
+    });
+    await t.mutation(internal.pythTrading.recordSyncBatch, {
+      trades: [],
+      poolCursors: [
+        {
+          poolAddress: "PoolReconcileNonSwap",
+          lastSignature: "InitialAnchoredSig",
+          lastSlot: 9_990,
+        },
+      ],
+      syncedAt: now - 45_000,
+      status: "ok",
+      error: null,
     });
     await t.mutation(internal.pythTrading.insertWebhookTrades, {
       trades: [],
@@ -3055,5 +3073,726 @@ describe("pythTrading Convex backend", () => {
     expect(megaSells.page.map((r) => r.signature)).toEqual(["TradeMega15000"]);
     expect(megaSells.isDone).toBe(true);
     expect(typeof megaSells.continueCursor).toBe("string");
+  });
+
+  it("anchors first-sync pools (lastSignature unset) with limit: 1 and zero getTransaction calls before reconciling incrementally", async () => {
+    const t = convexTest(schema, modules);
+    const prevToggle = process.env.PYTH_TRADING_SYNC_ENABLED;
+    const prevHeliusKey = process.env.HELIUS_API_KEY;
+    const now = 1_785_000_000_000;
+
+    await t.mutation(internal.pythTrading.upsertPools, {
+      discoveredAt: now - 60_000,
+      pools: [
+        {
+          poolAddress: "PoolQuietLaunch",
+          dex: "Orca",
+          poolType: "Whirlpool",
+          quoteMint: USDC_MINT,
+          quoteSymbol: "USDC",
+          pythVaults: ["VaultQuietLaunchPyth"],
+          liquidityUsd: 80_000,
+          volume24hUsd: 120_000,
+        },
+      ],
+    });
+
+    const sigRequests: Array<{ limit?: number; until?: string }> = [];
+    const getTxCalls: string[] = [];
+    let sigCallCount = 0;
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input, init) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("coins.llama.fi") || url.includes("coingecko")) {
+          return new Response(
+            JSON.stringify({
+              coins: {
+                "coingecko:solana": { price: 150 },
+                "coingecko:pyth-network": { price: 0.1 },
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+
+        if (Array.isArray(body)) {
+          const results = body.map(
+            (req: { id: number; method: string; params?: unknown[] }) => {
+              if (req.method === "getTransaction") {
+                const sig = String(req.params?.[0] ?? "");
+                getTxCalls.push(sig);
+                return {
+                  jsonrpc: "2.0",
+                  id: req.id,
+                  result: {
+                    slot: 12_001,
+                    blockTime: Math.floor(now / 1_000),
+                    transaction: {
+                      signatures: [sig],
+                      message: {
+                        accountKeys: [{ pubkey: "QuietFeePayer", signer: true }],
+                        instructions: [],
+                      },
+                    },
+                    meta: {
+                      err: null,
+                      fee: 5_000,
+                      preTokenBalances: [],
+                      postTokenBalances: [],
+                      innerInstructions: [],
+                    },
+                  },
+                };
+              }
+              return { jsonrpc: "2.0", id: req.id, result: null };
+            },
+          );
+          return new Response(JSON.stringify(results), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+
+        if (body?.method === "getSignaturesForAddress") {
+          sigCallCount += 1;
+          const opts = (body.params?.[1] ?? {}) as {
+            limit?: number;
+            until?: string;
+          };
+          sigRequests.push({ limit: opts.limit, until: opts.until });
+
+          const result =
+            sigCallCount === 1
+              ? [
+                  {
+                    signature: "AnchorHeadSig_PreLaunch",
+                    slot: 12_000,
+                    blockTime: Math.floor((now - 12 * HOUR_MS) / 1_000),
+                    err: null,
+                  },
+                ]
+              : [
+                  {
+                    signature: "PostLaunchNewSig1",
+                    slot: 12_001,
+                    blockTime: Math.floor(now / 1_000),
+                    err: null,
+                  },
+                ];
+
+          return new Response(
+            JSON.stringify({ jsonrpc: "2.0", id: body.id ?? 1, result }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: null }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      });
+
+    try {
+      process.env.PYTH_TRADING_SYNC_ENABLED = "true";
+      process.env.HELIUS_API_KEY = "dummy-helius-key";
+
+      // 1. First sync on unsynced pool: fetches limit=1, makes ZERO getTransaction calls, ingests 0 trades, anchors lastSignature
+      const firstSync = await t.action(internal.pythTradingSync.syncTrades, {
+        force: true,
+      });
+      expect(firstSync).toEqual({
+        poolsPolled: 1,
+        checkedSignatures: 0,
+        newTrades: 0,
+      });
+      expect(sigRequests[0]).toEqual({ limit: 1, until: undefined });
+      expect(getTxCalls).toEqual([]);
+
+      const poolsAfterAnchor = await t.query(
+        internal.pythTrading.listActivePools,
+        {},
+      );
+      expect(poolsAfterAnchor[0].lastSignature).toBe("AnchorHeadSig_PreLaunch");
+      const tradesAfterAnchor = await t.run(async (ctx) =>
+        ctx.db.query("pythDexTrades").collect(),
+      );
+      expect(tradesAfterAnchor).toHaveLength(0);
+
+      // 2. Subsequent sync uses until=AnchorHeadSig_PreLaunch and incrementally fetches PostLaunchNewSig1
+      const secondSync = await t.action(internal.pythTradingSync.syncTrades, {
+        force: true,
+      });
+      expect(secondSync).toEqual({
+        poolsPolled: 1,
+        checkedSignatures: 1,
+        newTrades: 0,
+      });
+      expect(sigRequests[1]).toEqual({
+        limit: 100,
+        until: "AnchorHeadSig_PreLaunch",
+      });
+      expect(getTxCalls).toEqual(["PostLaunchNewSig1"]);
+
+      const poolsAfterSecond = await t.query(
+        internal.pythTrading.listActivePools,
+        {},
+      );
+      expect(poolsAfterSecond[0].lastSignature).toBe("PostLaunchNewSig1");
+      expect(poolsAfterSecond[0].lastSlot).toBe(12_001);
+    } finally {
+      fetchSpy.mockRestore();
+      if (prevToggle === undefined) delete process.env.PYTH_TRADING_SYNC_ENABLED;
+      else process.env.PYTH_TRADING_SYNC_ENABLED = prevToggle;
+      if (prevHeliusKey === undefined) delete process.env.HELIUS_API_KEY;
+      else process.env.HELIUS_API_KEY = prevHeliusKey;
+    }
+  });
+
+  it("resets pre-cutoff trades, rollups, and summary caches in bounded batches via resetBeforeTimestamp and rebuilds clean trackingSince", async () => {
+    const t = convexTest(schema, modules);
+    const cutoffMs = Math.floor(1_790_000_000_000 / HOUR_MS) * HOUR_MS;
+
+    // Seed pool + lastGoodPrices so we verify they are preserved across reset
+    await t.mutation(internal.pythTrading.upsertPools, {
+      discoveredAt: cutoffMs - 5 * HOUR_MS,
+      pools: [
+        {
+          poolAddress: "PoolKeepCursor",
+          dex: "Orca",
+          poolType: "Whirlpool",
+          quoteMint: USDC_MINT,
+          quoteSymbol: "USDC",
+          pythVaults: ["VaultKeepCursor"],
+          liquidityUsd: 100_000,
+          volume24hUsd: 200_000,
+        },
+      ],
+    });
+    await t.mutation(internal.pythTrading.recordSyncBatch, {
+      trades: [],
+      poolCursors: [
+        {
+          poolAddress: "PoolKeepCursor",
+          lastSignature: "PreservedCursorSig",
+          lastSlot: 55_000,
+        },
+      ],
+      syncedAt: cutoffMs - HOUR_MS,
+      status: "ok",
+      error: null,
+      lastGoodPythPrice: 0.095,
+      lastGoodSolPrice: 148.5,
+    });
+
+    // Seed 3 pre-cutoff historical trades + 2 post-cutoff launch trades
+    await t.mutation(internal.pythTrading.insertWebhookTrades, {
+      trades: [
+        makeBaseTrade({
+          signature: "PreCutoff1",
+          blockTime: cutoffMs - 4 * HOUR_MS,
+          kind: "BUY",
+          pythAmount: 1_000,
+          usdValue: 100,
+          priceUsd: 0.1,
+          trader: "PreTrader1",
+        }),
+        makeBaseTrade({
+          signature: "PreCutoff2",
+          blockTime: cutoffMs - 2 * HOUR_MS,
+          kind: "SELL",
+          pythAmount: 500,
+          usdValue: 50,
+          priceUsd: 0.1,
+          trader: "PreTrader2",
+        }),
+        makeBaseTrade({
+          signature: "PreCutoff3",
+          blockTime: cutoffMs - 1_000,
+          kind: "BUY",
+          pythAmount: 250,
+          usdValue: 25,
+          priceUsd: 0.1,
+          trader: "PreTrader3",
+        }),
+        makeBaseTrade({
+          signature: "PostLaunch1",
+          blockTime: cutoffMs + 30_000,
+          kind: "BUY",
+          pythAmount: 400,
+          usdValue: 44,
+          priceUsd: 0.11,
+          trader: "LaunchBuyer",
+          dex: "Orca Whirlpool",
+          router: "Jupiter",
+        }),
+        makeBaseTrade({
+          signature: "PostLaunch2",
+          blockTime: cutoffMs + 90_000,
+          kind: "SELL",
+          pythAmount: 150,
+          usdValue: 18,
+          priceUsd: 0.12,
+          trader: "LaunchSeller",
+          dex: "Raydium CLMM",
+          router: "Direct",
+        }),
+      ],
+      source: "webhook",
+      receivedAt: cutoffMs + 100_000,
+    });
+
+    await t.mutation(internal.pythTrading.runIncrementalRollups, {
+      now: cutoffMs + 120_000,
+    });
+
+    const statusBefore = await t.query(api.pythTrading.status, {});
+    expect(statusBefore.state.trackingSince).toBe(cutoffMs - 4 * HOUR_MS);
+    expect(statusBefore.state.totalTradesStored).toBe(5);
+
+    // Run resetBeforeTimestamp with small batchSize=2 to exercise multi-pass pagination
+    let passes = 0;
+    let done = false;
+    while (!done) {
+      passes += 1;
+      const res = await t.mutation(internal.pythTrading.resetBeforeTimestamp, {
+        cutoffMs,
+        batchSize: 2,
+      });
+      done = res.done;
+      if (passes > 20) throw new Error("resetBeforeTimestamp did not converge");
+    }
+    expect(passes).toBeGreaterThan(1);
+
+    // Verify pre-cutoff trades and all rollup/cache tables are wiped, while post-cutoff trades & pool cursors survive
+    const afterReset = await t.run(async (ctx) => ({
+      tradeSigs: (await ctx.db.query("pythDexTrades").collect())
+        .map((r) => r.signature)
+        .sort(),
+      buckets: await ctx.db.query("pythDexBuckets").collect(),
+      venues: await ctx.db.query("pythDexVenueBuckets").collect(),
+      routers: await ctx.db.query("pythDexRouterBuckets").collect(),
+      traders: await ctx.db.query("pythDexTraderBuckets").collect(),
+      caches: await ctx.db.query("pythDexSummaryCache").collect(),
+      state: await ctx.db
+        .query("pythDexSyncState")
+        .withIndex("by_key", (q) => q.eq("key", "main"))
+        .unique(),
+      pool: await ctx.db
+        .query("pythDexPools")
+        .withIndex("by_poolAddress", (q) =>
+          q.eq("poolAddress", "PoolKeepCursor"),
+        )
+        .unique(),
+    }));
+    expect(afterReset.tradeSigs).toEqual(["PostLaunch1", "PostLaunch2"]);
+    expect(afterReset.buckets).toHaveLength(0);
+    expect(afterReset.venues).toHaveLength(0);
+    expect(afterReset.routers).toHaveLength(0);
+    expect(afterReset.traders).toHaveLength(0);
+    expect(afterReset.caches).toHaveLength(0);
+    expect(afterReset.state?.lastRolledUpCreationTime).toBeUndefined();
+    expect(afterReset.state?.trackingSince).toBeUndefined();
+    expect(afterReset.state?.lastShortCacheRefreshAt).toBeUndefined();
+    expect(afterReset.state?.lastLongCacheRefreshAt).toBeUndefined();
+    expect(afterReset.state?.summaryCacheIds).toBeUndefined();
+    expect(afterReset.state?.totalTradesStored).toBe(0);
+    expect(afterReset.state?.lastTradeAt).toBeUndefined();
+    expect(afterReset.state?.latestPriceUsd).toBeUndefined();
+    expect(afterReset.state?.lastGoodPythPrice).toBe(0.095);
+    expect(afterReset.pool?.lastSignature).toBe("PreservedCursorSig");
+
+    // Forced rollup cleanly rebuilds strictly from >= cutoffMs trades
+    const rebuildNow = cutoffMs + 180_000;
+    const rebuilt = await t.mutation(
+      internal.pythTrading.runIncrementalRollups,
+      { now: rebuildNow, force: true },
+    );
+    expect(rebuilt.processedCount).toBe(2);
+    expect(rebuilt.refreshedCache).toBe(true);
+
+    const statusAfter = await t.query(api.pythTrading.status, {});
+    expect(statusAfter.state.trackingSince).toBe(cutoffMs + 30_000);
+    expect(statusAfter.state.totalTradesStored).toBe(2);
+    expect(statusAfter.state.lastTradeAt).toBe(cutoffMs + 90_000);
+    expect(statusAfter.state.latestPriceUsd).toBe(0.12);
+
+    const ovAll = await t.query(api.pythTrading.overview, {
+      window: "all",
+      to: rebuildNow,
+    });
+    expect(ovAll.granularity).toBe("1h");
+    expect(ovAll.summary).toMatchObject({
+      buyPyth: 400,
+      sellPyth: 150,
+      netPyth: 250,
+      buyUsd: 44,
+      sellUsd: 18,
+      buyCount: 1,
+      sellCount: 1,
+    });
+  });
+
+  it("overlays live post-watermark trades onto cached overview and breakdown with zero double-counting before and after next rollup", async () => {
+    const t = convexTest(schema, modules);
+    const hour0 = Math.floor(1_792_000_000_000 / HOUR_MS) * HOUR_MS;
+    const tRollup = hour0 + 55 * 60_000;
+
+    // 1. Initial baseline trades + rollup to populate summary caches with watermarkCreationTime
+    await t.mutation(internal.pythTrading.insertWebhookTrades, {
+      trades: [
+        makeBaseTrade({
+          signature: "BaseBuy1",
+          blockTime: hour0 + 10 * 60_000,
+          kind: "BUY",
+          pythAmount: 500,
+          usdValue: 50,
+          trader: "ExistingBuyer",
+          dex: "Orca Whirlpool",
+          router: "Jupiter",
+        }),
+        makeBaseTrade({
+          signature: "BaseSell1",
+          blockTime: hour0 + 20 * 60_000,
+          kind: "SELL",
+          pythAmount: 200,
+          usdValue: 20,
+          trader: "ExistingSeller",
+          dex: "Raydium CLMM",
+          router: "Direct",
+        }),
+      ],
+      source: "webhook",
+      receivedAt: tRollup,
+    });
+
+    const r1 = await t.mutation(internal.pythTrading.runIncrementalRollups, {
+      now: tRollup,
+    });
+    expect(r1.processedCount).toBe(2);
+    expect(r1.refreshedCache).toBe(true);
+
+    const cacheBefore = await t.run(async (ctx) =>
+      ctx.db
+        .query("pythDexSummaryCache")
+        .withIndex("by_key", (q) => q.eq("key", "24h"))
+        .unique(),
+    );
+    expect(cacheBefore?.watermarkCreationTime).toBe(r1.watermark);
+    expect(cacheBefore?.watermarkBlockTime).toBe(hour0 + 20 * 60_000);
+
+    // 2. Insert 3 brand-new live trades AFTER rollup (without running another rollup!):
+    //    - ExistingBuyer buys +300 more in hour0 (same bucket, existing trader)
+    //    - NewWhaleSeller sells 900 in hour0 + 1h (brand new hourly bucket, new top seller, new venue/router)
+    //    - LiveArbBot executes 250 ARB in hour0 + 1h (non-directional)
+    const hour1 = hour0 + HOUR_MS;
+    const tLive1 = hour0 + 58 * 60_000;
+    const tLive2 = hour1 + 2 * 60_000;
+    const tLive3 = hour1 + 3 * 60_000;
+    const tQuery = hour1 + 5 * 60_000; // within 20m short cache TTL (10m after tRollup)
+
+    await t.mutation(internal.pythTrading.insertWebhookTrades, {
+      trades: [
+        makeBaseTrade({
+          signature: "LiveBuyExisting",
+          blockTime: tLive1,
+          kind: "BUY",
+          pythAmount: 300,
+          usdValue: 30,
+          trader: "ExistingBuyer",
+          dex: "Orca Whirlpool",
+          router: "Jupiter",
+        }),
+        makeBaseTrade({
+          signature: "LiveSellNewBucket",
+          blockTime: tLive2,
+          kind: "SELL",
+          pythAmount: 900,
+          usdValue: 90,
+          trader: "NewWhaleSeller",
+          dex: "Meteora DLMM",
+          router: "Titan",
+        }),
+        makeBaseTrade({
+          signature: "LiveArbNewBucket",
+          blockTime: tLive3,
+          kind: "ARB",
+          pythAmount: 250,
+          usdValue: 25,
+          trader: "LiveArbBot",
+          dex: "Phoenix",
+          router: "Bot / Custom",
+        }),
+      ],
+      source: "webhook",
+      receivedAt: tLive3 + 1_000,
+    });
+
+    // 3. Query overview & breakdown BEFORE next rollup -> all 3 live trades appear immediately!
+    const liveOv24h = await t.query(api.pythTrading.overview, {
+      window: "24h",
+      to: tQuery,
+    });
+    expect(liveOv24h.summary).toMatchObject({
+      buyPyth: 800,
+      sellPyth: 1_100,
+      netPyth: -300,
+      arbPyth: 250,
+      buyUsd: 80,
+      sellUsd: 110,
+      arbUsd: 25,
+      buyCount: 2,
+      sellCount: 2,
+      arbCount: 1,
+    });
+    expect(liveOv24h.to).toBe(tLive3);
+    expect(liveOv24h.series.map((p) => p.time)).toEqual([hour0, hour1]);
+    expect(liveOv24h.series[0]).toMatchObject({
+      time: hour0,
+      buyPyth: 800,
+      sellPyth: 200,
+      buyCount: 2,
+      sellCount: 1,
+    });
+    expect(liveOv24h.series[1]).toMatchObject({
+      time: hour1,
+      buyPyth: 0,
+      sellPyth: 900,
+      arbPyth: 250,
+      sellCount: 1,
+      arbCount: 1,
+    });
+
+    const liveBdDir = await t.query(api.pythTrading.breakdown, {
+      window: "24h",
+      to: tQuery,
+      includeNonDirectional: false,
+    });
+    expect(liveBdDir.buyers).toEqual([
+      {
+        trader: "ExistingBuyer",
+        buyPyth: 800,
+        sellPyth: 0,
+        netPyth: 800,
+        usdVolume: 80,
+        tradeCount: 2,
+      },
+    ]);
+    expect(liveBdDir.sellers.map((s) => [s.trader, s.netPyth])).toEqual([
+      ["NewWhaleSeller", -900],
+      ["ExistingSeller", -200],
+    ]);
+    expect(liveBdDir.venues).toEqual([
+      { name: "Meteora DLMM", tradeCount: 1, pythVolume: 900, usdVolume: 90 },
+      { name: "Orca Whirlpool", tradeCount: 2, pythVolume: 800, usdVolume: 80 },
+      { name: "Raydium CLMM", tradeCount: 1, pythVolume: 200, usdVolume: 20 },
+    ]);
+    expect(liveBdDir.routers).toEqual([
+      { name: "Titan", tradeCount: 1, pythVolume: 900, usdVolume: 90 },
+      { name: "Jupiter", tradeCount: 2, pythVolume: 800, usdVolume: 80 },
+      { name: "Direct", tradeCount: 1, pythVolume: 200, usdVolume: 20 },
+    ]);
+
+    const liveBdAll = await t.query(api.pythTrading.breakdown, {
+      window: "24h",
+      to: tQuery,
+      includeNonDirectional: true,
+    });
+    expect(liveBdAll.venues).toEqual([
+      { name: "Meteora DLMM", tradeCount: 1, pythVolume: 900, usdVolume: 90 },
+      { name: "Orca Whirlpool", tradeCount: 2, pythVolume: 800, usdVolume: 80 },
+      { name: "Phoenix", tradeCount: 1, pythVolume: 250, usdVolume: 25 },
+      { name: "Raydium CLMM", tradeCount: 1, pythVolume: 200, usdVolume: 20 },
+    ]);
+
+    // 4. Now run the next forced rollup (folds the 3 trades into buckets & refreshes cache watermark)
+    //    -> querying again MUST return IDENTICAL totals (ZERO double-counting!)
+    const r2 = await t.mutation(internal.pythTrading.runIncrementalRollups, {
+      now: tQuery,
+      force: true,
+    });
+    expect(r2.processedCount).toBe(3);
+    expect(r2.refreshedCache).toBe(true);
+
+    const postRollupOv24h = await t.query(api.pythTrading.overview, {
+      window: "24h",
+      to: tQuery + 60_000,
+    });
+    expect(postRollupOv24h.summary).toEqual(liveOv24h.summary);
+    expect(postRollupOv24h.series).toEqual(liveOv24h.series);
+
+    const postRollupBdDir = await t.query(api.pythTrading.breakdown, {
+      window: "24h",
+      to: tQuery + 60_000,
+      includeNonDirectional: false,
+    });
+    expect(postRollupBdDir.buyers).toEqual(liveBdDir.buyers);
+    expect(postRollupBdDir.sellers).toEqual(liveBdDir.sellers);
+    expect(postRollupBdDir.venues).toEqual(liveBdDir.venues);
+    expect(postRollupBdDir.routers).toEqual(liveBdDir.routers);
+
+    const postRollupBdAll = await t.query(api.pythTrading.breakdown, {
+      window: "24h",
+      to: tQuery + 60_000,
+      includeNonDirectional: true,
+    });
+    expect(postRollupBdAll.venues).toEqual(liveBdAll.venues);
+  });
+
+  it("supports 2h on-demand (5m) and 12h cached (1h) windows plus adaptive granularity on all (<7d => 1h, >=7d => 1d)", async () => {
+    const t = convexTest(schema, modules);
+    const DAY_MS = 24 * HOUR_MS;
+    const now = Math.floor(1_795_000_000_000 / HOUR_MS) * HOUR_MS + 30 * 60_000;
+
+    await t.mutation(internal.pythTrading.insertWebhookTrades, {
+      trades: [
+        // 15h ago: inside 24h & all, outside 12h & 2h
+        makeBaseTrade({
+          signature: "WinTrade15h",
+          blockTime: now - 15 * HOUR_MS,
+          kind: "BUY",
+          pythAmount: 1_000,
+          usdValue: 100,
+          trader: "Trader15h",
+          dex: "Phoenix",
+          router: "Direct",
+        }),
+        // 8h ago: inside 12h, 24h, all; outside 6h & 2h
+        makeBaseTrade({
+          signature: "WinTrade8h",
+          blockTime: now - 8 * HOUR_MS,
+          kind: "SELL",
+          pythAmount: 400,
+          usdValue: 40,
+          trader: "Trader8h",
+          dex: "Raydium CLMM",
+          router: "Titan",
+        }),
+        // 90m ago: inside 2h, 6h, 12h, 24h, all; outside 1h
+        makeBaseTrade({
+          signature: "WinTrade90m",
+          blockTime: now - 90 * 60_000,
+          kind: "BUY",
+          pythAmount: 250,
+          usdValue: 25,
+          trader: "Trader90m",
+          dex: "Orca Whirlpool",
+          router: "Jupiter",
+        }),
+        // 20m ago: inside all windows including 1h & 2h
+        makeBaseTrade({
+          signature: "WinTrade20m",
+          blockTime: now - 20 * 60_000,
+          kind: "BUY",
+          pythAmount: 150,
+          usdValue: 15,
+          trader: "Trader20m",
+          dex: "Orca Whirlpool",
+          router: "Jupiter",
+        }),
+      ],
+      source: "webhook",
+      receivedAt: now,
+    });
+
+    await t.mutation(internal.pythTrading.runIncrementalRollups, { now });
+
+    // Confirm 12h IS cached while 2h is NOT cached in pythDexSummaryCache
+    const cacheKeys = await t.run(async (ctx) =>
+      (await ctx.db.query("pythDexSummaryCache").collect())
+        .map((d) => d.key)
+        .sort(),
+    );
+    expect(cacheKeys).toContain("12h");
+    expect(cacheKeys).not.toContain("2h");
+
+    // 2h window: computed on-demand with 5m granularity, includes 90m + 20m trades (250 + 150 = 400)
+    const ov2h = await t.query(api.pythTrading.overview, {
+      window: "2h",
+      to: now,
+    });
+    expect(ov2h.granularity).toBe("5m");
+    expect(ov2h.summary).toMatchObject({
+      buyPyth: 400,
+      sellPyth: 0,
+      netPyth: 400,
+      buyCount: 2,
+    });
+
+    const bd2h = await t.query(api.pythTrading.breakdown, {
+      window: "2h",
+      to: now,
+      includeNonDirectional: false,
+    });
+    expect(bd2h.buyers.map((b) => b.trader).sort()).toEqual([
+      "Trader20m",
+      "Trader90m",
+    ]);
+    expect(bd2h.venues).toEqual([
+      { name: "Orca Whirlpool", tradeCount: 2, pythVolume: 400, usdVolume: 40 },
+    ]);
+
+    // 12h window: cached with 1h granularity, includes 8h + 90m + 20m trades (excludes 15h)
+    const ov12h = await t.query(api.pythTrading.overview, {
+      window: "12h",
+      to: now,
+    });
+    expect(ov12h.granularity).toBe("1h");
+    expect(ov12h.summary).toMatchObject({
+      buyPyth: 400,
+      sellPyth: 400,
+      netPyth: 0,
+      buyCount: 2,
+      sellCount: 1,
+    });
+
+    const bd12h = await t.query(api.pythTrading.breakdown, {
+      window: "12h",
+      to: now,
+      includeNonDirectional: false,
+    });
+    expect(bd12h.venues).toEqual([
+      { name: "Orca Whirlpool", tradeCount: 2, pythVolume: 400, usdVolume: 40 },
+      { name: "Raydium CLMM", tradeCount: 1, pythVolume: 400, usdVolume: 40 },
+    ]);
+
+    // "all" window when actual span is 15h (< 7d) -> uses crisp "1h" granularity!
+    const ovAllShortSpan = await t.query(api.pythTrading.overview, {
+      window: "all",
+      to: now,
+    });
+    expect(ovAllShortSpan.granularity).toBe("1h");
+    expect(ovAllShortSpan.summary.buyPyth).toBe(1_400);
+    expect(ovAllShortSpan.summary.sellPyth).toBe(400);
+
+    // Add a trade 10 days ago (>= 7d span) and rebuild -> "all" switches to "1d" granularity!
+    await t.mutation(internal.pythTrading.insertWebhookTrades, {
+      trades: [
+        makeBaseTrade({
+          signature: "WinTrade10d",
+          blockTime: now - 10 * DAY_MS,
+          kind: "BUY",
+          pythAmount: 5_000,
+          usdValue: 500,
+          trader: "Trader10d",
+        }),
+      ],
+      source: "reconcile",
+      receivedAt: now + 10_000,
+    });
+    await t.mutation(internal.pythTrading.runIncrementalRollups, {
+      now: now + 20_000,
+      force: true,
+    });
+
+    const ovAllLongSpan = await t.query(api.pythTrading.overview, {
+      window: "all",
+      to: now + 20_000,
+    });
+    expect(ovAllLongSpan.granularity).toBe("1d");
+    expect(ovAllLongSpan.summary.buyPyth).toBe(6_400);
   });
 });
