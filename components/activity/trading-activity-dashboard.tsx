@@ -548,6 +548,19 @@ export function TradingActivityDashboard() {
     });
   })();
 
+  const flowMax = chartData.reduce(
+    (acc, d) => Math.max(acc, d.buy, Math.abs(d.sell), d.nonDirectional),
+    0,
+  );
+  const flowDomain: [number, number] =
+    flowMax > 0 ? [-flowMax * 1.12, flowMax * 1.12] : [-1, 1];
+  const cumMax = chartData.reduce(
+    (acc, d) => Math.max(acc, Math.abs(d.cumulativeNet)),
+    0,
+  );
+  const cumDomain: [number, number] =
+    cumMax > 0 ? [-cumMax * 1.15, cumMax * 1.15] : [-1, 1];
+
   const availableDexOptions = Array.from(
     new Set([
       ...(breakdown?.venues.map((v) => v.name) ?? []),
@@ -562,7 +575,7 @@ export function TradingActivityDashboard() {
       label: "PYTH Bought",
       value: summary ? `${compactFmt.format(summary.buyPyth)}` : "—",
       sub: summary
-        ? `${formatSmartUsd(summary.buyUsd)} · ${numFmt.format(summary.buyCount)} buys`
+        ? `${formatSmartUsd(summary.buyUsd)} · ${numFmt.format(summary.buyCount)} ${summary.buyCount === 1 ? "buy" : "buys"}`
         : "Loading…",
       icon: ArrowDownLeft,
       color: "text-cyan-200",
@@ -571,7 +584,7 @@ export function TradingActivityDashboard() {
       label: "PYTH Sold",
       value: summary ? `${compactFmt.format(summary.sellPyth)}` : "—",
       sub: summary
-        ? `${formatSmartUsd(summary.sellUsd)} · ${numFmt.format(summary.sellCount)} sells`
+        ? `${formatSmartUsd(summary.sellUsd)} · ${numFmt.format(summary.sellCount)} ${summary.sellCount === 1 ? "sell" : "sells"}`
         : "Loading…",
       icon: ArrowUpRight,
       color: "text-rose-300",
@@ -596,7 +609,7 @@ export function TradingActivityDashboard() {
         : "Directional USD Volume",
       value: summary ? formatSmartUsd(displayedUsd) : "—",
       sub: summary
-        ? `${numFmt.format(displayedCount)} trades${
+        ? `${numFmt.format(displayedCount)} ${displayedCount === 1 ? "trade" : "trades"}${
             !includeNonDirectional && nonDirectionalCount > 0
               ? ` · ${numFmt.format(nonDirectionalCount)} arb/hop hidden`
               : ""
@@ -666,7 +679,7 @@ export function TradingActivityDashboard() {
       {/* Live Market Pulse Strip & Controls */}
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2.5 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-xs text-white/75 sm:px-5">
-          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <span
               title={statusTooltip}
               className="inline-flex items-center gap-2 font-medium"
@@ -706,7 +719,7 @@ export function TradingActivityDashboard() {
 
             {latestPriceUsd !== null && (
               <>
-                <span aria-hidden className="text-white/25">
+                <span aria-hidden className="hidden text-white/25 sm:inline">
                   ·
                 </span>
                 <span
@@ -723,7 +736,7 @@ export function TradingActivityDashboard() {
 
             {trackingSince !== null && (
               <>
-                <span aria-hidden className="text-white/25">
+                <span aria-hidden className="hidden text-white/25 sm:inline">
                   ·
                 </span>
                 <span
@@ -738,7 +751,7 @@ export function TradingActivityDashboard() {
               </>
             )}
 
-            <span aria-hidden className="text-white/25">
+            <span aria-hidden className="hidden text-white/25 sm:inline">
               ·
             </span>
             <span
@@ -888,7 +901,8 @@ export function TradingActivityDashboard() {
               </span>
               {summary && (
                 <span className="text-[11px] text-white/50">
-                  {numFmt.format(summary.buyCount)} buys
+                  {numFmt.format(summary.buyCount)}{" "}
+                  {summary.buyCount === 1 ? "buy" : "buys"}
                 </span>
               )}
             </div>
@@ -897,10 +911,11 @@ export function TradingActivityDashboard() {
               Buy vs Sell Pressure
             </span>
 
-            <div className="flex items-center gap-2">
+            <div className="ml-auto flex items-center gap-2 sm:ml-0">
               {summary && (
                 <span className="text-[11px] text-white/50">
-                  {numFmt.format(summary.sellCount)} sells
+                  {numFmt.format(summary.sellCount)}{" "}
+                  {summary.sellCount === 1 ? "sell" : "sells"}
                 </span>
               )}
               <span className="font-medium tabular-nums text-rose-300">
@@ -913,7 +928,7 @@ export function TradingActivityDashboard() {
           </div>
 
           <div
-            className="flex h-2 w-full overflow-hidden rounded-full bg-white/10"
+            className="flex h-2.5 w-full overflow-hidden rounded-full bg-white/10"
             role="img"
             aria-label={
               hasDirectionalFlow
@@ -924,15 +939,21 @@ export function TradingActivityDashboard() {
             {hasDirectionalFlow && (
               <>
                 <div
-                  className="h-full bg-gradient-to-r from-cyan-400 to-cyan-300 transition-all duration-300"
-                  style={{ width: `${buyPressurePct}%` }}
+                  className="h-full bg-cyan-300 transition-all duration-300"
+                  style={{
+                    width: `${buyPressurePct}%`,
+                    background: "linear-gradient(90deg, #22d3ee, #67e8f9)",
+                  }}
                 />
                 {buyPressurePct > 0 && sellPressurePct > 0 && (
-                  <div className="h-full w-0.5 shrink-0 bg-[#181226]" />
+                  <div className="h-full w-[2px] shrink-0 bg-[#181226]" />
                 )}
                 <div
-                  className="h-full bg-gradient-to-r from-rose-300 to-rose-400 transition-all duration-300"
-                  style={{ width: `${sellPressurePct}%` }}
+                  className="h-full bg-rose-300 transition-all duration-300"
+                  style={{
+                    width: `${sellPressurePct}%`,
+                    background: "linear-gradient(90deg, #fda4af, #fb7185)",
+                  }}
                 />
               </>
             )}
@@ -964,7 +985,7 @@ export function TradingActivityDashboard() {
             </p>
 
             <div className="flex flex-wrap items-center gap-4">
-              <div className="flex flex-wrap items-center gap-3.5 text-xs text-white/75">
+              <div className="flex flex-wrap items-center gap-4 text-xs text-white/75">
                 <span className="flex items-center gap-1.5 text-cyan-200">
                   <span className="h-2 w-2 rounded-full bg-cyan-300" />
                   Buys
@@ -974,7 +995,11 @@ export function TradingActivityDashboard() {
                   Sells
                 </span>
                 <span className="flex items-center gap-1.5 text-[#e9d5ff]">
-                  <span className="h-0.5 w-3 rounded-full bg-[#e9d5ff]" />
+                  <span
+                    className="inline-block h-[2px] w-3.5 rounded-full"
+                    style={{ backgroundColor: "#e9d5ff" }}
+                    aria-hidden
+                  />
                   Cumulative Net
                 </span>
                 {includeNonDirectional && (
@@ -1043,6 +1068,7 @@ export function TradingActivityDashboard() {
                   />
                   <YAxis
                     yAxisId="flow"
+                    domain={flowDomain}
                     tickFormatter={(v) =>
                       formatChartAxisValue(Number(v), chartUnit)
                     }
@@ -1052,6 +1078,7 @@ export function TradingActivityDashboard() {
                   <YAxis
                     yAxisId="cumulative"
                     orientation="right"
+                    domain={cumDomain}
                     tickFormatter={(v) =>
                       formatChartAxisValue(Number(v), chartUnit)
                     }
@@ -1217,8 +1244,9 @@ export function TradingActivityDashboard() {
                         </div>
                         <p className="mt-1 font-data text-[11px] text-white/50">
                           Bought {compactFmt.format(row.buyPyth)} · Sold{" "}
-                          {compactFmt.format(row.sellPyth)} · {row.tradeCount}{" "}
-                          trades
+                          {compactFmt.format(row.sellPyth)} ·{" "}
+                          {numFmt.format(row.tradeCount)}{" "}
+                          {row.tradeCount === 1 ? "trade" : "trades"}
                         </p>
                       </div>
                       <div className="shrink-0 text-right font-data">
@@ -1277,7 +1305,8 @@ export function TradingActivityDashboard() {
                           {venue.name}
                         </span>
                         <span className="ml-2 font-data text-white/50">
-                          {venue.tradeCount} trades
+                          {numFmt.format(venue.tradeCount)}{" "}
+                          {venue.tradeCount === 1 ? "trade" : "trades"}
                         </span>
                       </div>
                       <div className="text-right font-data">
@@ -1451,7 +1480,7 @@ export function TradingActivityDashboard() {
                 aria-label="Filter by DEX"
                 value={dexFilter}
                 onChange={(e) => setDexFilter(e.target.value)}
-                className="h-9 rounded-lg border border-white/15 bg-[#241b35] px-3 text-xs text-white"
+                className="h-9 rounded-lg border border-white/15 bg-[#241b35] px-3 py-0 text-xs leading-none text-white"
               >
                 <option value="">All venues</option>
                 {availableDexOptions.map((dexName) => (
@@ -1485,15 +1514,33 @@ export function TradingActivityDashboard() {
               <table className="w-full whitespace-nowrap text-left text-xs">
                 <thead className="border-b border-white/15 text-white/55">
                   <tr>
-                    <th className="px-3 py-3 font-normal">Time</th>
-                    <th className="px-3 py-3 font-normal">Type</th>
-                    <th className="px-3 py-3 font-normal">PYTH</th>
-                    <th className="px-3 py-3 font-normal">Counter Asset</th>
-                    <th className="px-3 py-3 font-normal">Price</th>
-                    <th className="px-3 py-3 font-normal">USD</th>
-                    <th className="px-3 py-3 font-normal">Venue &amp; Router</th>
-                    <th className="px-3 py-3 font-normal">Trader</th>
-                    <th className="px-3 py-3 font-normal">Tx</th>
+                    <th className="px-2 py-3 font-normal first:pl-3 last:pr-3">
+                      Time
+                    </th>
+                    <th className="px-2 py-3 font-normal first:pl-3 last:pr-3">
+                      Type
+                    </th>
+                    <th className="px-2 py-3 font-normal first:pl-3 last:pr-3">
+                      PYTH
+                    </th>
+                    <th className="px-2 py-3 font-normal first:pl-3 last:pr-3">
+                      Counter Asset
+                    </th>
+                    <th className="px-2 py-3 font-normal first:pl-3 last:pr-3">
+                      Price
+                    </th>
+                    <th className="px-2 py-3 font-normal first:pl-3 last:pr-3">
+                      USD
+                    </th>
+                    <th className="px-2 py-3 font-normal first:pl-3 last:pr-3">
+                      Venue &amp; Router
+                    </th>
+                    <th className="px-2 py-3 font-normal first:pl-3 last:pr-3">
+                      Trader
+                    </th>
+                    <th className="px-2 py-3 font-normal first:pl-3 last:pr-3">
+                      Tx
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/10">
@@ -1504,21 +1551,22 @@ export function TradingActivityDashboard() {
                     return (
                       <tr
                         key={trade._id}
+                        onClick={() => setSelectedTrade(trade)}
                         className={
                           isWhale
-                            ? "bg-amber-300/[0.045] transition-colors hover:bg-amber-300/[0.08]"
-                            : "transition-colors hover:bg-white/[0.02]"
+                            ? "cursor-pointer bg-amber-300/[0.045] transition-colors hover:bg-amber-300/[0.08]"
+                            : "cursor-pointer transition-colors hover:bg-white/[0.02]"
                         }
                       >
                         <td
-                          className={`px-3 py-3.5 font-data tabular-nums text-white/65 ${
+                          className={`px-2 py-3.5 font-data tabular-nums text-white/65 first:pl-3 last:pr-3 ${
                             isWhale ? "border-l-2 border-l-amber-300/75" : ""
                           }`}
                           title={`${formatUtcFull(trade.blockTime)} UTC`}
                         >
                           {formatRelativeTime(trade.blockTime, nowMs)}
                         </td>
-                        <td className="px-3 py-3.5">
+                        <td className="px-2 py-3.5 first:pl-3 last:pr-3">
                           <span
                             className={`inline-block rounded-md border px-2 py-0.5 font-data text-[10px] font-medium ${kindBadgeClass(
                               trade.kind,
@@ -1527,20 +1575,20 @@ export function TradingActivityDashboard() {
                             {trade.kind}
                           </span>
                         </td>
-                        <td className="px-3 py-3.5 font-data tabular-nums text-white">
+                        <td className="px-2 py-3.5 font-data tabular-nums text-white first:pl-3 last:pr-3">
                           {formatTokenAmount(trade.pythAmount)}
                         </td>
-                        <td className="px-3 py-3.5 font-data tabular-nums text-white/80">
+                        <td className="px-2 py-3.5 font-data tabular-nums text-white/80 first:pl-3 last:pr-3">
                           {trade.counterAmount > 0
                             ? `${formatTokenAmount(trade.counterAmount)} ${trade.counterSymbol}`
                             : trade.counterSymbol}
                         </td>
-                        <td className="px-3 py-3.5 font-data tabular-nums text-white/65">
+                        <td className="px-2 py-3.5 font-data tabular-nums text-white/65 first:pl-3 last:pr-3">
                           {trade.priceUsd !== null
                             ? `$${priceFmt.format(trade.priceUsd)}`
                             : "—"}
                         </td>
-                        <td className="px-3 py-3.5 font-data tabular-nums">
+                        <td className="px-2 py-3.5 font-data tabular-nums first:pl-3 last:pr-3">
                           <div className="inline-flex items-center gap-1.5">
                             <span
                               className={
@@ -1563,18 +1611,19 @@ export function TradingActivityDashboard() {
                             )}
                           </div>
                         </td>
-                        <td className="px-3 py-3.5 text-white/80">
+                        <td className="px-2 py-3.5 text-white/80 first:pl-3 last:pr-3">
                           <span>{trade.dex}</span>
                           <span className="ml-1.5 text-white/45">
                             · {trade.router}
                           </span>
                         </td>
-                        <td className="px-3 py-3.5 font-data">
+                        <td className="px-2 py-3.5 font-data first:pl-3 last:pr-3">
                           <div className="inline-flex items-center gap-1.5">
                             <a
                               href={`https://solscan.io/account/${trade.trader}`}
                               target="_blank"
                               rel="noreferrer"
+                              onClick={(e) => e.stopPropagation()}
                               className="text-cyan-200 hover:underline"
                             >
                               {shortAddr(trade.trader)}
@@ -1582,12 +1631,13 @@ export function TradingActivityDashboard() {
                             <KnownWalletBadge address={trade.trader} />
                           </div>
                         </td>
-                        <td className="px-3 py-3.5 font-data">
-                          <div className="flex items-center gap-3">
+                        <td className="px-2 py-3.5 font-data first:pl-3 last:pr-3">
+                          <div className="flex items-center gap-2">
                             <a
                               href={`https://solscan.io/tx/${trade.signature}`}
                               target="_blank"
                               rel="noreferrer"
+                              onClick={(e) => e.stopPropagation()}
                               className="inline-flex items-center gap-1 text-white/65 hover:text-cyan-200"
                               title="View on Solscan"
                             >
@@ -1596,7 +1646,10 @@ export function TradingActivityDashboard() {
                             </a>
                             <button
                               type="button"
-                              onClick={() => setSelectedTrade(trade)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedTrade(trade);
+                              }}
                               className="text-cyan-200 underline underline-offset-4"
                             >
                               Inspect
