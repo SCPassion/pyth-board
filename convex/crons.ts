@@ -46,7 +46,7 @@ crons.interval(
 
 crons.interval(
   "rollup pyth dex summaries",
-  { minutes: 2 },
+  { minutes: 15 },
   internal.pythTrading.runIncrementalRollups,
   {}
 );

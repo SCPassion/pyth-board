@@ -609,10 +609,26 @@ describe("pythTrading Convex backend", () => {
       { name: "Raydium CLMM", tradeCount: 1, pythVolume: 300, usdVolume: 30 },
     ]);
 
-    // Stale request (>10m from computedAt) -> bypasses cache and falls back cleanly to live tables (now empty)
+    // Fresh request (within 20m short cache TTL) -> served directly from cache!
+    const fresh19mTo = now + 19 * 60_000;
+    const cachedAt19m = await t.query(api.pythTrading.overview, {
+      window: "24h",
+      to: fresh19mTo,
+    });
+    expect(cachedAt19m.summary.buyPyth).toBe(750);
+
+    const fresh20mTo = now + 20 * 60_000;
+    const cachedAt20m = await t.query(api.pythTrading.breakdown, {
+      window: "24h",
+      to: fresh20mTo,
+      includeNonDirectional: false,
+    });
+    expect(cachedAt20m.buyers.map((b) => b.trader)).toEqual(["CachedBuyer"]);
+
+    // Stale request (>20m from computedAt) -> bypasses cache and falls back cleanly to live tables (now empty)
     const staleOverview = await t.query(api.pythTrading.overview, {
       window: "24h",
-      to: now + 15 * 60_000,
+      to: now + 21 * 60_000,
     });
     expect(staleOverview.summary.buyPyth).toBe(0);
     expect(staleOverview.summary.buyCount).toBe(0);
@@ -796,14 +812,36 @@ describe("pythTrading Convex backend", () => {
     expect(afterRegressionAttempt[0].lastSyncedAt).toBe(5_000);
   });
 
-  it("queries recentTrades with 3 lean indexes and serves exact venue/router rollups with edge alignment", async () => {
+  it("queries recentTrades with 3 lean indexes and serves exact hourly-bucket venue/router rollups for 6h", async () => {
     const t = convexTest(schema, modules);
     const hour0 = Math.floor(1_750_000_000_000 / HOUR_MS) * HOUR_MS;
+    const hourPrev = hour0 - HOUR_MS;
     const hour1 = hour0 + HOUR_MS;
     const hour6 = hour0 + 6 * HOUR_MS;
 
     const trades = [
-      // Inside hour0, BEFORE the 6h window start (hour0 + 30m)
+      // Inside prior hourly bucket (hour0 - 1h): excluded from 6h hourly-bucket window
+      {
+        signature: "SigPriorHourExcluded",
+        slot: 99,
+        blockTime: hourPrev + 45 * 60_000,
+        kind: "BUY" as const,
+        pythAmountRaw: "777000000",
+        pythAmount: 777,
+        counterMint: USDC_MINT,
+        counterSymbol: "USDC",
+        counterAmountRaw: "77700000",
+        counterAmount: 77.7,
+        counterDecimals: 6,
+        usdValue: 77.7,
+        priceUsd: 0.1,
+        trader: "WalletPriorHour",
+        feePayer: "WalletPriorHour",
+        dex: "Phoenix",
+        router: "Direct",
+        poolAddress: "PoolP",
+      },
+      // Inside starting hourly bucket hour0 (included via hourly bucket boundaries without raw edge scans)
       {
         signature: "SigEdgeBefore",
         slot: 100,
@@ -824,7 +862,7 @@ describe("pythTrading Convex backend", () => {
         router: "Direct",
         poolAddress: "PoolM",
       },
-      // Inside 6h window [hour0 + 30m, hour6 + 30m]
+      // Inside 6h window [hour0, hour6]
       {
         signature: "SigOrcaBuy",
         slot: 200,
@@ -913,23 +951,23 @@ describe("pythTrading Convex backend", () => {
     });
     expect(orcaSells.page.map((p) => p.signature)).toEqual(["SigOrcaSell"]);
 
-    // overview("6h") ending at hour6 + 30m must exclude SigEdgeBefore (at hour0 + 10m)
+    // overview("6h") uses hourly bucket boundaries [hour0..hour6]: excludes SigPriorHourExcluded, includes hour0..hour6
     const overview6h = await t.query(api.pythTrading.overview, {
       window: "6h",
       to,
     });
     expect(overview6h.truncated).toBe(false);
     expect(overview6h.summary).toMatchObject({
-      buyPyth: 400,
+      buyPyth: 1_399,
       sellPyth: 150,
-      netPyth: 250,
+      netPyth: 1_249,
       arbPyth: 300,
-      buyCount: 1,
+      buyCount: 2,
       sellCount: 1,
       arbCount: 1,
     });
 
-    // breakdown("6h") directional-only uses venue/router rollups and excludes edge trade + ARB
+    // breakdown("6h") directional-only uses hourly venue/router rollups (excludes prior hour + ARB)
     const dirBreakdown = await t.query(api.pythTrading.breakdown, {
       window: "6h",
       to,
@@ -938,6 +976,12 @@ describe("pythTrading Convex backend", () => {
     expect(dirBreakdown.venuesExact).toBe(true);
     expect(dirBreakdown.venues).toEqual([
       {
+        name: "Meteora DLMM",
+        tradeCount: 1,
+        pythVolume: 999,
+        usdVolume: 99.9,
+      },
+      {
         name: "Orca Whirlpool",
         tradeCount: 2,
         pythVolume: 550,
@@ -945,6 +989,7 @@ describe("pythTrading Convex backend", () => {
       },
     ]);
     expect(dirBreakdown.routers).toEqual([
+      { name: "Direct", tradeCount: 1, pythVolume: 999, usdVolume: 99.9 },
       { name: "Jupiter", tradeCount: 1, pythVolume: 400, usdVolume: 40 },
       { name: "Titan", tradeCount: 1, pythVolume: 150, usdVolume: 15 },
     ]);
@@ -957,6 +1002,12 @@ describe("pythTrading Convex backend", () => {
     });
     expect(allBreakdown.venuesExact).toBe(true);
     expect(allBreakdown.venues).toEqual([
+      {
+        name: "Meteora DLMM",
+        tradeCount: 1,
+        pythVolume: 999,
+        usdVolume: 99.9,
+      },
       {
         name: "Orca Whirlpool",
         tradeCount: 2,
@@ -971,13 +1022,14 @@ describe("pythTrading Convex backend", () => {
       },
     ]);
 
-    // Verify 1h overview returns truncated: false
+    // Verify 1h overview still uses raw 1h trades (truncated: false)
     const overview1h = await t.query(api.pythTrading.overview, {
       window: "1h",
       to,
     });
     expect(overview1h.truncated).toBe(false);
     expect(overview1h.summary.arbPyth).toBe(300);
+    expect(overview1h.summary.buyPyth).toBe(0);
   });
 
   it("falls back to trade scan in breakdown when historical venue/router rollup buckets are absent", async () => {
@@ -1667,7 +1719,7 @@ describe("pythTrading Convex backend", () => {
     }
   });
 
-  it("decouples short-window (1h/6h/24h) and hourly long-window (7d/30d/all) cache refreshes with no-op skip and force override", async () => {
+  it("gates short-window (1h/6h/24h) caches to 15m (14m jitter tolerance) and long-window (7d/30d/all) caches to 60m with patch-by-ID summaryCacheIds", async () => {
     const t = convexTest(schema, modules);
     const DAY_MS = 24 * HOUR_MS;
     const t0 = Math.floor(1_770_000_000_000 / HOUR_MS) * HOUR_MS + 20 * 60_000;
@@ -1698,7 +1750,7 @@ describe("pythTrading Convex backend", () => {
       receivedAt: t0,
     });
 
-    // 1. Initial rollup: lastLongCacheRefreshAt missing -> builds ALL 6 windows
+    // 1. Initial rollup: lastShortCacheRefreshAt & lastLongCacheRefreshAt undefined -> builds ALL 6 windows & caches summaryCacheIds
     const r0 = await t.mutation(internal.pythTrading.runIncrementalRollups, {
       now: t0,
     });
@@ -1714,12 +1766,19 @@ describe("pythTrading Convex backend", () => {
           .unique();
         return {
           times: Object.fromEntries(docs.map((d) => [d.key, d.computedAt])),
+          docIds: Object.fromEntries(docs.map((d) => [d.key, d._id])),
+          docCount: docs.length,
+          lastShortCacheRefreshAt: state?.lastShortCacheRefreshAt,
           lastLongCacheRefreshAt: state?.lastLongCacheRefreshAt,
+          summaryCacheIds: state?.summaryCacheIds,
         };
       });
 
     const snap0 = await getCacheTimes();
+    expect(snap0.lastShortCacheRefreshAt).toBe(t0);
     expect(snap0.lastLongCacheRefreshAt).toBe(t0);
+    expect(snap0.docCount).toBe(6);
+    expect(snap0.summaryCacheIds).toEqual(snap0.docIds);
     expect(snap0.times).toEqual({
       "1h": t0,
       "6h": t0,
@@ -1729,7 +1788,7 @@ describe("pythTrading Convex backend", () => {
       all: t0,
     });
 
-    // 2. +2m with 0 new trades -> short (<10m) & long (<60m) both fresh -> complete no-op skip!
+    // 2. +2m with 0 new trades -> short (<14m) & long (<58m) both gated -> complete no-op skip!
     const t2m = t0 + 2 * 60_000;
     const rNoop = await t.mutation(internal.pythTrading.runIncrementalRollups, {
       now: t2m,
@@ -1738,14 +1797,15 @@ describe("pythTrading Convex backend", () => {
     expect(rNoop.refreshedCache).toBe(false);
     expect((await getCacheTimes()).times).toEqual(snap0.times);
 
-    // 3. +4m with 1 new trade -> refreshes ONLY short windows (1h/6h/24h); long windows stay at t0!
-    const t4m = t0 + 4 * 60_000;
+    // 3. +13m with 1 new trade -> folds into incremental buckets (watermark advances!),
+    //    but skips summary cache rebuild because <14m since lastShortCacheRefreshAt!
+    const t13m = t0 + 13 * 60_000;
     await t.mutation(internal.pythTrading.insertWebhookTrades, {
       trades: [
         makeBaseTrade({
           signature: "SigRecent2",
           slot: 21,
-          blockTime: t4m - 30_000,
+          blockTime: t13m - 30_000,
           kind: "BUY",
           pythAmount: 300,
           usdValue: 30,
@@ -1753,32 +1813,68 @@ describe("pythTrading Convex backend", () => {
         }),
       ],
       source: "webhook",
-      receivedAt: t4m,
+      receivedAt: t13m,
     });
     const rShortTrade = await t.mutation(
       internal.pythTrading.runIncrementalRollups,
-      { now: t4m },
+      { now: t13m },
     );
     expect(rShortTrade.processedCount).toBe(1);
-    expect(rShortTrade.refreshedCache).toBe(true);
+    expect(rShortTrade.refreshedCache).toBe(false);
 
-    const snap4m = await getCacheTimes();
-    expect(snap4m.lastLongCacheRefreshAt).toBe(t0);
-    expect(snap4m.times).toEqual({
-      "1h": t4m,
-      "6h": t4m,
-      "24h": t4m,
+    const snap13m = await getCacheTimes();
+    expect(snap13m.lastShortCacheRefreshAt).toBe(t0);
+    expect(snap13m.lastLongCacheRefreshAt).toBe(t0);
+    expect(snap13m.times).toEqual(snap0.times);
+
+    // Verify incremental rollup bucket already includes the new trade (200 + 300 = 500)
+    const currentHourStart = Math.floor(t0 / HOUR_MS) * HOUR_MS;
+    const bucketAt13m = await t.run(async (ctx) =>
+      ctx.db
+        .query("pythDexBuckets")
+        .withIndex("by_bucketStart", (q) => q.eq("bucketStart", currentHourStart))
+        .unique(),
+    );
+    expect(bucketAt13m?.buyPyth).toBe(500);
+    expect(bucketAt13m?.buyCount).toBe(2);
+
+    // Cached 24h stays served cleanly from 1-doc cache (still at t0 = 200) until 15m/14m gate opens
+    const ov24hBeforeGate = await t.query(api.pythTrading.overview, {
+      window: "24h",
+      to: t13m,
+    });
+    expect(ov24hBeforeGate.summary.buyPyth).toBe(200);
+
+    // 4. +14m30s from t0 (15m cron with 30s early jitter) -> short gate opens -> patches ONLY short docs in-place by ID!
+    const t14m30s = t0 + 14 * 60_000 + 30_000;
+    const rShortDue = await t.mutation(
+      internal.pythTrading.runIncrementalRollups,
+      { now: t14m30s },
+    );
+    expect(rShortDue.processedCount).toBe(0);
+    expect(rShortDue.refreshedCache).toBe(true);
+    const snap14m30s = await getCacheTimes();
+    expect(snap14m30s.lastShortCacheRefreshAt).toBe(t14m30s);
+    expect(snap14m30s.lastLongCacheRefreshAt).toBe(t0);
+    // Warm patch-by-ID preserves the exact same 6 document IDs without re-creating rows
+    expect(snap14m30s.docCount).toBe(6);
+    expect(snap14m30s.docIds).toEqual(snap0.docIds);
+    expect(snap14m30s.summaryCacheIds).toEqual(snap0.docIds);
+    expect(snap14m30s.times).toEqual({
+      "1h": t14m30s,
+      "6h": t14m30s,
+      "24h": t14m30s,
       "7d": t0,
       "30d": t0,
       all: t0,
     });
 
-    // Short 24h cache reflects the new trade (200 + 300 = 500) without >30d ancient trade
-    const ov24h = await t.query(api.pythTrading.overview, {
+    // Short 24h cache now reflects both recent trades (200 + 300 = 500) without >30d ancient trade
+    const ov24hAfterGate = await t.query(api.pythTrading.overview, {
       window: "24h",
-      to: t4m,
+      to: t14m30s + 4 * 60_000,
     });
-    expect(ov24h.summary.buyPyth).toBe(500);
+    expect(ov24hAfterGate.summary.buyPyth).toBe(500);
 
     // Long "all" cache stays served cleanly from 1-doc cache at +30m (within 70m long TTL)
     const ovAllCached = await t.query(api.pythTrading.overview, {
@@ -1787,35 +1883,53 @@ describe("pythTrading Convex backend", () => {
     });
     expect(ovAllCached.summary.buyPyth).toBe(1_200);
 
-    // 4. +14m (10m after t4m) with 0 new trades -> short caches stale (>=10m), refreshes ONLY short!
-    const t14m = t4m + 10 * 60_000;
-    const rShortStale = await t.mutation(
-      internal.pythTrading.runIncrementalRollups,
-      { now: t14m },
-    );
-    expect(rShortStale.processedCount).toBe(0);
-    expect(rShortStale.refreshedCache).toBe(true);
-    const snap14m = await getCacheTimes();
-    expect(snap14m.lastLongCacheRefreshAt).toBe(t0);
-    expect(snap14m.times).toEqual({
-      "1h": t14m,
-      "6h": t14m,
-      "24h": t14m,
-      "7d": t0,
-      "30d": t0,
-      all: t0,
-    });
-
-    // 5. +60m from t0 with 0 new trades -> long caches stale (>=60m) -> refreshes long & updates lastLongCacheRefreshAt!
-    const t60m = t0 + 60 * 60_000;
+    // 5. +59m from t0 (within 2m hourly jitter tolerance) -> refreshes both short & long in-place by ID!
+    const t59m = t0 + 59 * 60_000;
     const rHourly = await t.mutation(
       internal.pythTrading.runIncrementalRollups,
-      { now: t60m },
+      { now: t59m },
     );
     expect(rHourly.processedCount).toBe(0);
     expect(rHourly.refreshedCache).toBe(true);
+    const snap59m = await getCacheTimes();
+    expect(snap59m.lastShortCacheRefreshAt).toBe(t59m);
+    expect(snap59m.lastLongCacheRefreshAt).toBe(t59m);
+    expect(snap59m.docIds).toEqual(snap0.docIds);
+    expect(snap59m.times).toEqual({
+      "1h": t59m,
+      "6h": t59m,
+      "24h": t59m,
+      "7d": t59m,
+      "30d": t59m,
+      all: t59m,
+    });
+
+    // Long "all" cache now reflects both 40d-old trade (1000) + recent trades (200 + 300) = 1500
+    const ovAllUpdated = await t.query(api.pythTrading.overview, {
+      window: "all",
+      to: t59m,
+    });
+    expect(ovAllUpdated.summary.buyPyth).toBe(1_500);
+
+    // 6. Out-of-band deletion of 1 cached doc self-heals on next refresh & updates summaryCacheIds["24h"]
+    const deleted24hId = snap59m.docIds["24h"];
+    await t.run(async (ctx) => {
+      await ctx.db.delete(deleted24hId);
+    });
+
+    const t60m = t59m + 60_000;
+    const rForced = await t.mutation(
+      internal.pythTrading.runIncrementalRollups,
+      { now: t60m, force: true },
+    );
+    expect(rForced.processedCount).toBe(0);
+    expect(rForced.refreshedCache).toBe(true);
     const snap60m = await getCacheTimes();
+    expect(snap60m.lastShortCacheRefreshAt).toBe(t60m);
     expect(snap60m.lastLongCacheRefreshAt).toBe(t60m);
+    expect(snap60m.docCount).toBe(6);
+    expect(snap60m.summaryCacheIds?.["24h"]).not.toBe(deleted24hId);
+    expect(snap60m.summaryCacheIds).toEqual(snap60m.docIds);
     expect(snap60m.times).toEqual({
       "1h": t60m,
       "6h": t60m,
@@ -1823,32 +1937,6 @@ describe("pythTrading Convex backend", () => {
       "7d": t60m,
       "30d": t60m,
       all: t60m,
-    });
-
-    // Long "all" cache now reflects both 40d-old trade (1000) + recent trades (200 + 300) = 1500
-    const ovAllUpdated = await t.query(api.pythTrading.overview, {
-      window: "all",
-      to: t60m,
-    });
-    expect(ovAllUpdated.summary.buyPyth).toBe(1_500);
-
-    // 6. +61m with force: true and 0 new trades -> bypasses both short & long TTL gates!
-    const t61m = t60m + 60_000;
-    const rForced = await t.mutation(
-      internal.pythTrading.runIncrementalRollups,
-      { now: t61m, force: true },
-    );
-    expect(rForced.processedCount).toBe(0);
-    expect(rForced.refreshedCache).toBe(true);
-    const snap61m = await getCacheTimes();
-    expect(snap61m.lastLongCacheRefreshAt).toBe(t61m);
-    expect(snap61m.times).toEqual({
-      "1h": t61m,
-      "6h": t61m,
-      "24h": t61m,
-      "7d": t61m,
-      "30d": t61m,
-      all: t61m,
     });
   });
 
@@ -2151,6 +2239,491 @@ describe("pythTrading Convex backend", () => {
       fetchSpy.mockRestore();
       if (prevToggle === undefined) delete process.env.PYTH_TRADING_SYNC_ENABLED;
       else process.env.PYTH_TRADING_SYNC_ENABLED = prevToggle;
+    }
+  });
+
+  it("computes 6h and 24h summary caches purely from hourly/daily buckets without scanning raw boundary trades", async () => {
+    const t = convexTest(schema, modules);
+    // Align inside a single UTC day (18:35 UTC -> 6h starts at 12:35, 24h starts prev day 18:35)
+    const DAY_MS = 24 * HOUR_MS;
+    const dayStart = Math.floor(1_772_000_000_000 / DAY_MS) * DAY_MS;
+    const now = dayStart + 18 * HOUR_MS + 35 * 60_000;
+
+    await t.mutation(internal.pythTrading.insertWebhookTrades, {
+      trades: [
+        // Outside 24h window (26h ago)
+        makeBaseTrade({
+          signature: "SigBucket26h",
+          slot: 1,
+          blockTime: now - 26 * HOUR_MS,
+          kind: "BUY",
+          pythAmount: 1_000,
+          usdValue: 100,
+          trader: "TraderOld26h",
+          dex: "Phoenix",
+          router: "Direct",
+        }),
+        // Inside 24h window, outside 6h window (20h ago)
+        makeBaseTrade({
+          signature: "SigBucket20h",
+          slot: 2,
+          blockTime: now - 20 * HOUR_MS,
+          kind: "SELL",
+          pythAmount: 300,
+          usdValue: 30,
+          trader: "Trader20h",
+          dex: "Raydium CLMM",
+          router: "Titan",
+        }),
+        // Inside 6h & 24h window, inside starting hour boundary (6h20m ago -> same hourStart as now - 6h)
+        makeBaseTrade({
+          signature: "SigBucket6hBoundary",
+          slot: 3,
+          blockTime: dayStart + 12 * HOUR_MS + 5 * 60_000,
+          kind: "BUY",
+          pythAmount: 400,
+          usdValue: 40,
+          trader: "Trader6h",
+          dex: "Orca Whirlpool",
+          router: "Jupiter",
+        }),
+        // Inside 1h, 6h, 24h window (20m ago)
+        makeBaseTrade({
+          signature: "SigBucket20m",
+          slot: 4,
+          blockTime: now - 20 * 60_000,
+          kind: "BUY",
+          pythAmount: 250,
+          usdValue: 25,
+          trader: "Trader1h",
+          dex: "Orca Whirlpool",
+          router: "Jupiter",
+        }),
+      ],
+      source: "webhook",
+      receivedAt: now,
+    });
+
+    // Fold all trades into hourly & daily rollup buckets
+    await t.mutation(internal.pythTrading.runIncrementalRollups, { now });
+
+    // Wipe ALL raw pythDexTrades and existing summary caches, then force a rebuild.
+    // 6h & 24h MUST rebuild identically purely from hourly/daily rollup buckets!
+    await t.run(async (ctx) => {
+      for (const row of await ctx.db.query("pythDexTrades").collect()) {
+        await ctx.db.delete(row._id);
+      }
+      for (const row of await ctx.db.query("pythDexSummaryCache").collect()) {
+        await ctx.db.delete(row._id);
+      }
+    });
+
+    const rebuildNow = now + 60_000;
+    const rebuilt = await t.mutation(internal.pythTrading.runIncrementalRollups, {
+      now: rebuildNow,
+      force: true,
+    });
+    expect(rebuilt.refreshedCache).toBe(true);
+
+    // 1h uses raw trades1h -> empty after raw trade wipe
+    const ov1h = await t.query(api.pythTrading.overview, {
+      window: "1h",
+      to: rebuildNow,
+    });
+    expect(ov1h.summary.buyPyth).toBe(0);
+
+    // 6h computed purely from hourly buckets [12:00..18:00] = 400 + 250 = 650 PYTH
+    const ov6h = await t.query(api.pythTrading.overview, {
+      window: "6h",
+      to: rebuildNow,
+    });
+    expect(ov6h.truncated).toBe(false);
+    expect(ov6h.summary).toMatchObject({
+      buyPyth: 650,
+      sellPyth: 0,
+      netPyth: 650,
+      buyCount: 2,
+      sellCount: 0,
+    });
+
+    const bd6h = await t.query(api.pythTrading.breakdown, {
+      window: "6h",
+      to: rebuildNow,
+      includeNonDirectional: false,
+    });
+    expect(bd6h.venuesExact).toBe(true);
+    expect(bd6h.tradersExact).toBe(true);
+    expect(bd6h.venues).toEqual([
+      { name: "Orca Whirlpool", tradeCount: 2, pythVolume: 650, usdVolume: 65 },
+    ]);
+
+    // 24h computed purely from hourly buckets = 650 buy + 300 sell
+    const ov24h = await t.query(api.pythTrading.overview, {
+      window: "24h",
+      to: rebuildNow,
+    });
+    expect(ov24h.truncated).toBe(false);
+    expect(ov24h.summary).toMatchObject({
+      buyPyth: 650,
+      sellPyth: 300,
+      netPyth: 350,
+      buyCount: 2,
+      sellCount: 1,
+    });
+
+    const bd24h = await t.query(api.pythTrading.breakdown, {
+      window: "24h",
+      to: rebuildNow,
+      includeNonDirectional: false,
+    });
+    expect(bd24h.venuesExact).toBe(true);
+    expect(bd24h.tradersExact).toBe(true);
+    expect(bd24h.venues).toEqual([
+      { name: "Orca Whirlpool", tradeCount: 2, pythVolume: 650, usdVolume: 65 },
+      { name: "Raydium CLMM", tradeCount: 1, pythVolume: 300, usdVolume: 30 },
+    ]);
+
+    // Live uncached fallback (past 20m TTL) matches cached bucket-only results identically
+    const fallback6h = await t.query(api.pythTrading.overview, {
+      window: "6h",
+      to: rebuildNow + 21 * 60_000,
+    });
+    expect(fallback6h.summary).toEqual(ov6h.summary);
+  });
+
+  it("records pythSeenNonSwapSigs from webhook & insertWebhookTrades, skips them in filterExistingSignatures, and prunes >48h in bounded 500-row batches", async () => {
+    const t = convexTest(schema, modules);
+    const now = 1_775_000_000_000;
+
+    // 1. insertWebhookTrades deduplicates nonSwapSignatures, ignores trade sigs, and caps per call at 200
+    const tradeSig = "SwapSigPrimary1";
+    const bulkNonSwaps = [
+      tradeSig,
+      "NonSwapDedupA",
+      "NonSwapDedupA",
+      "",
+      ...Array.from({ length: 210 }, (_, i) => `NonSwapCapped_${i}`),
+    ];
+    await t.mutation(internal.pythTrading.insertWebhookTrades, {
+      trades: [
+        makeBaseTrade({
+          signature: tradeSig,
+          blockTime: now - 10_000,
+        }),
+      ],
+      nonSwapSignatures: bulkNonSwaps,
+      source: "webhook",
+      receivedAt: now,
+    });
+
+    const seenRowsAfterBulk = await t.run(async (ctx) =>
+      ctx.db.query("pythSeenNonSwapSigs").collect(),
+    );
+    expect(seenRowsAfterBulk).toHaveLength(200);
+    expect(seenRowsAfterBulk.some((r) => r.signature === tradeSig)).toBe(false);
+    expect(seenRowsAfterBulk.some((r) => r.signature === "NonSwapDedupA")).toBe(
+      true,
+    );
+
+    // Re-inserting an existing non-swap sig is a no-op (no duplicate row)
+    await t.mutation(internal.pythTrading.insertWebhookTrades, {
+      trades: [],
+      nonSwapSignatures: ["NonSwapDedupA"],
+      source: "webhook",
+      receivedAt: now + 1_000,
+    });
+    const seenRowsAfterDup = await t.run(async (ctx) =>
+      ctx.db.query("pythSeenNonSwapSigs").collect(),
+    );
+    expect(seenRowsAfterDup).toHaveLength(200);
+
+    // 2. filterExistingSignatures checks BOTH pythDexTrades AND pythSeenNonSwapSigs in input order
+    const filtered = await t.query(internal.pythTrading.filterExistingSignatures, {
+      signatures: [
+        "BrandNewUnseenSig",
+        "NonSwapDedupA",
+        tradeSig,
+        "NonSwapCapped_0",
+        "AnotherUnseenSig",
+      ],
+    });
+    expect(filtered).toEqual(["NonSwapDedupA", tradeSig, "NonSwapCapped_0"]);
+
+    // 3. POST /helius/pyth-trades records succeeded non-swap tx signatures even when trades=0 & newOwners=0
+    const prevSecret = process.env.HELIUS_WEBHOOK_SECRET;
+    const prevToggle = process.env.PYTH_TRADING_SYNC_ENABLED;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          coins: {
+            "coingecko:solana": { price: 150 },
+            "coingecko:pyth-network": { price: 0.1 },
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    try {
+      process.env.HELIUS_WEBHOOK_SECRET = "nonswap-webhook-secret";
+      process.env.PYTH_TRADING_SYNC_ENABLED = "true";
+
+      const nonSwapWebhookPayload = [
+        {
+          slot: 12_345,
+          blockTime: Math.floor(now / 1_000),
+          transaction: {
+            signatures: ["WebhookMevNonSwapSig1"],
+            message: {
+              header: { numRequiredSignatures: 1 },
+              accountKeys: ["MevSearcherFeePayer", "SomeProgram"],
+              instructions: [{ programIdIndex: 1 }],
+            },
+          },
+          meta: {
+            err: null,
+            fee: 5_000,
+            preTokenBalances: [],
+            postTokenBalances: [],
+            innerInstructions: [],
+          },
+        },
+      ];
+
+      const webhookRes = await t.fetch("/helius/pyth-trades", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "nonswap-webhook-secret",
+        },
+        body: JSON.stringify(nonSwapWebhookPayload),
+      });
+      expect(webhookRes.status).toBe(200);
+
+      const postWebhookFilter = await t.query(
+        internal.pythTrading.filterExistingSignatures,
+        { signatures: ["WebhookMevNonSwapSig1", "UnknownSig"] },
+      );
+      expect(postWebhookFilter).toEqual(["WebhookMevNonSwapSig1"]);
+    } finally {
+      fetchSpy.mockRestore();
+      if (prevSecret === undefined) delete process.env.HELIUS_WEBHOOK_SECRET;
+      else process.env.HELIUS_WEBHOOK_SECRET = prevSecret;
+      if (prevToggle === undefined) delete process.env.PYTH_TRADING_SYNC_ENABLED;
+      else process.env.PYTH_TRADING_SYNC_ENABLED = prevToggle;
+    }
+
+    // 4. pruneOldTrades prunes pythSeenNonSwapSigs older than 48h in bounded 500-row batches
+    await t.run(async (ctx) => {
+      for (const row of await ctx.db.query("pythSeenNonSwapSigs").collect()) {
+        await ctx.db.delete(row._id);
+      }
+      const expiredSeenAt = now - 49 * HOUR_MS;
+      for (let i = 0; i < 505; i++) {
+        await ctx.db.insert("pythSeenNonSwapSigs", {
+          signature: `ExpiredNonSwap_${i}`,
+          seenAt: expiredSeenAt - i,
+        });
+      }
+      await ctx.db.insert("pythSeenNonSwapSigs", {
+        signature: "FreshNonSwap_47h",
+        seenAt: now - 47 * HOUR_MS,
+      });
+      await ctx.db.insert("pythSeenNonSwapSigs", {
+        signature: "FreshNonSwap_1h",
+        seenAt: now - HOUR_MS,
+      });
+    });
+
+    vi.useFakeTimers();
+    try {
+      const pass1 = await t.mutation(internal.pythTrading.pruneOldTrades, {
+        now,
+      });
+      expect(pass1).toEqual({ deletedCount: 0, hasMore: true });
+      vi.clearAllTimers();
+
+      const midCount = await t.run(async (ctx) =>
+        (await ctx.db.query("pythSeenNonSwapSigs").collect()).length,
+      );
+      // 505 expired - 500 deleted + 2 fresh = 7 remaining
+      expect(midCount).toBe(7);
+
+      const pass2 = await t.mutation(internal.pythTrading.pruneOldTrades, {
+        now,
+      });
+      expect(pass2).toEqual({ deletedCount: 0, hasMore: false });
+      vi.clearAllTimers();
+
+      const remainingSigs = await t.run(async (ctx) =>
+        (await ctx.db.query("pythSeenNonSwapSigs").collect())
+          .map((r) => r.signature)
+          .sort(),
+      );
+      expect(remainingSigs).toEqual(["FreshNonSwap_1h", "FreshNonSwap_47h"]);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+  it("skips webhook-seen non-swaps during syncTrades reconciliation and persists newly fetched non-swaps to pythSeenNonSwapSigs", async () => {
+    const t = convexTest(schema, modules);
+    const prevToggle = process.env.PYTH_TRADING_SYNC_ENABLED;
+    const prevHeliusKey = process.env.HELIUS_API_KEY;
+    const now = 1_776_000_000_000;
+
+    // Seed active pool and 1 webhook-seen non-swap signature
+    await t.mutation(internal.pythTrading.upsertPools, {
+      discoveredAt: now - 60_000,
+      pools: [
+        {
+          poolAddress: "PoolReconcileNonSwap",
+          dex: "Orca",
+          poolType: "Whirlpool",
+          quoteMint: USDC_MINT,
+          quoteSymbol: "USDC",
+          pythVaults: ["VaultReconcilePyth"],
+          liquidityUsd: 100_000,
+          volume24hUsd: 250_000,
+        },
+      ],
+    });
+    await t.mutation(internal.pythTrading.insertWebhookTrades, {
+      trades: [],
+      nonSwapSignatures: ["WebhookAlreadySeenNonSwap"],
+      source: "webhook",
+      receivedAt: now - 30_000,
+    });
+
+    const fetchedGetTransactionSigs: string[] = [];
+    let rpcCycle = 0;
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input, init) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("coins.llama.fi") || url.includes("coingecko")) {
+          return new Response(
+            JSON.stringify({
+              coins: {
+                "coingecko:solana": { price: 150 },
+                "coingecko:pyth-network": { price: 0.1 },
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+
+        // Batch getTransaction calls arrive as JSON-RPC array
+        if (Array.isArray(body)) {
+          const results = body.map((req: { id: number; method: string; params?: unknown[] }) => {
+            if (req.method === "getTransaction") {
+              const sig = String(req.params?.[0] ?? "");
+              fetchedGetTransactionSigs.push(sig);
+              return {
+                jsonrpc: "2.0",
+                id: req.id,
+                result: {
+                  slot: 9_999,
+                  blockTime: Math.floor(now / 1_000),
+                  transaction: {
+                    signatures: [sig],
+                    message: {
+                      accountKeys: [{ pubkey: "MevFeePayer", signer: true }],
+                      instructions: [],
+                    },
+                  },
+                  meta: {
+                    err: null,
+                    fee: 5_000,
+                    preTokenBalances: [],
+                    postTokenBalances: [],
+                    innerInstructions: [],
+                  },
+                },
+              };
+            }
+            return { jsonrpc: "2.0", id: req.id, result: null };
+          });
+          return new Response(JSON.stringify(results), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+
+        if (body?.method === "getSignaturesForAddress") {
+          rpcCycle += 1;
+          const sigEntries =
+            rpcCycle === 1
+              ? [
+                  { signature: "ReconcileDiscoveredNonSwap", err: null, slot: 9_999 },
+                  { signature: "WebhookAlreadySeenNonSwap", err: null, slot: 9_998 },
+                ]
+              : [
+                  { signature: "ReconcileDiscoveredNonSwap", err: null, slot: 9_999 },
+                ];
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: body.id ?? 1,
+              result: sigEntries,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: null }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      });
+
+    try {
+      process.env.PYTH_TRADING_SYNC_ENABLED = "true";
+      process.env.HELIUS_API_KEY = "dummy-helius-key";
+
+      // Cycle 1: skips WebhookAlreadySeenNonSwap, fetches ONLY ReconcileDiscoveredNonSwap,
+      // classifies it to null, and persists it into pythSeenNonSwapSigs.
+      const res1 = await t.action(internal.pythTradingSync.syncTrades, {
+        force: true,
+      });
+      expect(res1).toEqual({
+        poolsPolled: 1,
+        checkedSignatures: 1,
+        newTrades: 0,
+      });
+      expect(fetchedGetTransactionSigs).toEqual(["ReconcileDiscoveredNonSwap"]);
+
+      const storedNonSwaps = await t.run(async (ctx) =>
+        (await ctx.db.query("pythSeenNonSwapSigs").collect())
+          .map((r) => r.signature)
+          .sort(),
+      );
+      expect(storedNonSwaps).toEqual([
+        "ReconcileDiscoveredNonSwap",
+        "WebhookAlreadySeenNonSwap",
+      ]);
+
+      // Cycle 2: even if ReconcileDiscoveredNonSwap appears again, filterExistingSignatures
+      // skips it so ZERO getTransaction RPC calls are made!
+      const res2 = await t.action(internal.pythTradingSync.syncTrades, {
+        force: true,
+      });
+      expect(res2).toEqual({
+        poolsPolled: 1,
+        checkedSignatures: 0,
+        newTrades: 0,
+      });
+      expect(fetchedGetTransactionSigs).toEqual(["ReconcileDiscoveredNonSwap"]);
+    } finally {
+      fetchSpy.mockRestore();
+      if (prevToggle === undefined) delete process.env.PYTH_TRADING_SYNC_ENABLED;
+      else process.env.PYTH_TRADING_SYNC_ENABLED = prevToggle;
+      if (prevHeliusKey === undefined) delete process.env.HELIUS_API_KEY;
+      else process.env.HELIUS_API_KEY = prevHeliusKey;
     }
   });
 });

@@ -279,6 +279,8 @@ http.route({
     }
 
     const trades: ClassifiedTrade[] = [];
+    const tradeSignatures = new Set<string>();
+    const nonSwapCandidates: string[] = [];
     for (const tx of txs) {
       const fallbackPoolAddress = resolveFallbackPoolAddress(tx, context);
       const trade = classifyPythTransaction(tx, {
@@ -291,16 +293,31 @@ http.route({
       });
       if (trade) {
         trades.push(trade);
+        tradeSignatures.add(trade.signature);
+      } else {
+        const sig = tx.transaction.signatures[0];
+        if (sig) {
+          nonSwapCandidates.push(sig);
+        }
       }
     }
 
-    if (trades.length === 0 && newOwners.length === 0) {
+    const nonSwapSignatures = Array.from(
+      new Set(nonSwapCandidates.filter((sig) => !tradeSignatures.has(sig))),
+    );
+
+    if (
+      trades.length === 0 &&
+      newOwners.length === 0 &&
+      nonSwapSignatures.length === 0
+    ) {
       return new Response("OK", { status: 200 });
     }
 
     await ctx.runMutation(internal.pythTrading.insertWebhookTrades, {
       trades,
       newOwners,
+      ...(nonSwapSignatures.length > 0 ? { nonSwapSignatures } : {}),
       source: "webhook",
       receivedAt: Date.now(),
     });

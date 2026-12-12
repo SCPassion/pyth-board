@@ -557,6 +557,7 @@ async function runTradeSync(
     }
 
     const classified: ClassifiedTrade[] = [];
+    const nonSwapSignatures: string[] = [];
     for (const signature of toFetch) {
       const tx = parsedTxs.get(signature);
       if (!tx) continue;
@@ -569,14 +570,19 @@ async function runTradeSync(
         accountOwnerPrograms: knownOwnersMap,
         prices,
       });
-      if (trade) classified.push(trade);
+      if (trade) {
+        classified.push(trade);
+      } else {
+        nonSwapSignatures.push(signature);
+      }
     }
 
     let insertedTotal = 0;
     const syncedAt = Date.now();
 
-    // Write recovered trades & newly resolved owners via insertWebhookTrades so
-    // runIncrementalRollups remains the single rollup writer (zero double-counting).
+    // Write recovered trades, newly resolved owners, & non-swap signatures via
+    // insertWebhookTrades so runIncrementalRollups remains the single rollup
+    // writer (zero double-counting).
     if (classified.length > 0) {
       for (
         let offset = 0;
@@ -589,16 +595,20 @@ async function runTradeSync(
           {
             trades: chunk,
             newOwners: offset === 0 ? newOwners : [],
+            ...(offset === 0 && nonSwapSignatures.length > 0
+              ? { nonSwapSignatures }
+              : {}),
             source: "reconcile",
             receivedAt: syncedAt,
           },
         );
         insertedTotal += res.insertedCount;
       }
-    } else if (newOwners.length > 0) {
+    } else if (newOwners.length > 0 || nonSwapSignatures.length > 0) {
       await ctx.runMutation(internal.pythTrading.insertWebhookTrades, {
         trades: [],
         newOwners,
+        ...(nonSwapSignatures.length > 0 ? { nonSwapSignatures } : {}),
         source: "reconcile",
         receivedAt: syncedAt,
       });

@@ -7,7 +7,7 @@ import {
   query,
 } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import type { Doc } from "./_generated/dataModel";
+import type { Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { tradeKindValidator } from "./schema";
 import {
@@ -35,21 +35,23 @@ const FILTER_SIGNATURES_CHUNK_SIZE = 100;
 const DEFAULT_TRADE_RETENTION_DAYS = 7;
 const DEFAULT_PRUNE_BATCH_SIZE = 500;
 const LEGACY_EOA_PRUNE_BATCH_SIZE = 200;
+const NON_SWAP_SIG_RETENTION_MS = 48 * HOUR_MS;
+const NON_SWAP_SIG_PRUNE_BATCH_SIZE = 500;
+const MAX_NON_SWAP_SIGNATURES_PER_CALL = 200;
 const HYSTERESIS_EXIT_CYCLES = 4;
 const ROLLUP_BATCH_SIZE = 500;
 const MAX_KNOWN_OWNERS = 2_000;
 const SYSTEM_PROGRAM_ID = "11111111111111111111111111111111";
-const SHORT_CACHE_FRESH_MS = 12 * 60_000;
-const SHORT_CACHE_NOOP_REFRESH_MS = 10 * 60_000;
+const SHORT_CACHE_FRESH_MS = 20 * 60_000;
+const SHORT_CACHE_REFRESH_MS = 15 * 60_000;
+// Jitter tolerance so 15m cron scheduling jitter never skips a short (15m) or long (60m) refresh tick.
+const SHORT_CACHE_JITTER_MS = 60_000;
 const LONG_CACHE_REFRESH_MS = 60 * 60_000;
+const LONG_CACHE_JITTER_MS = 2 * 60_000;
 const LONG_CACHE_FRESH_MS = 70 * 60_000;
 
 const SHORT_WINDOWS = ["1h", "6h", "24h"] as const;
 const LONG_WINDOWS = ["7d", "30d", "all"] as const;
-const ALL_WINDOWS: readonly TradeWindow[] = [
-  ...SHORT_WINDOWS,
-  ...LONG_WINDOWS,
-];
 
 function isLongWindow(window: TradeWindow): boolean {
   return window === "7d" || window === "30d" || window === "all";
@@ -239,47 +241,6 @@ function mergeBucketTotals(target: BucketTotals, source: BucketTotals): void {
   target.sellCount += source.sellCount;
   target.arbCount += source.arbCount;
   target.intermediateCount += source.intermediateCount;
-}
-
-function subtractTradeFromBucket(
-  target: BucketTotals,
-  trade: Pick<ClassifiedTrade, "kind" | "pythAmount" | "usdValue">,
-): void {
-  const usd = trade.usdValue ?? 0;
-  switch (trade.kind) {
-    case "BUY":
-      target.buyPyth = Math.max(0, target.buyPyth - trade.pythAmount);
-      target.buyUsd = Math.max(0, target.buyUsd - usd);
-      target.buyCount = Math.max(0, target.buyCount - 1);
-      break;
-    case "SELL":
-      target.sellPyth = Math.max(0, target.sellPyth - trade.pythAmount);
-      target.sellUsd = Math.max(0, target.sellUsd - usd);
-      target.sellCount = Math.max(0, target.sellCount - 1);
-      break;
-    case "ARB":
-      target.arbPyth = Math.max(0, target.arbPyth - trade.pythAmount);
-      target.arbUsd = Math.max(0, target.arbUsd - usd);
-      target.arbCount = Math.max(0, target.arbCount - 1);
-      break;
-    case "INTERMEDIATE":
-      target.intermediatePyth = Math.max(
-        0,
-        target.intermediatePyth - trade.pythAmount,
-      );
-      target.intermediateUsd = Math.max(0, target.intermediateUsd - usd);
-      target.intermediateCount = Math.max(0, target.intermediateCount - 1);
-      break;
-  }
-}
-
-function isBucketEmpty(bucket: BucketTotals): boolean {
-  return (
-    bucket.buyCount === 0 &&
-    bucket.sellCount === 0 &&
-    bucket.arbCount === 0 &&
-    bucket.intermediateCount === 0
-  );
 }
 
 interface NamedBucketTotals {
@@ -558,8 +519,6 @@ function buildOverviewFromBuckets(
   to: number,
   buckets: FlowBucketDoc[],
   bucketsHitCap: boolean,
-  edgeTrades: TradeSliceDoc[],
-  edgeTruncated: boolean,
 ): OverviewResult {
   const summary = emptyBucketTotals();
   const seriesMap = new Map<number, BucketTotals>();
@@ -589,18 +548,6 @@ function buildOverviewFromBuckets(
     seriesMap.set(slot, point);
   }
 
-  for (const trade of edgeTrades) {
-    subtractTradeFromBucket(summary, trade);
-    const slot = Math.floor(hourStart(trade.blockTime) / stepMs) * stepMs;
-    const point = seriesMap.get(slot);
-    if (point) {
-      subtractTradeFromBucket(point, trade);
-      if (isBucketEmpty(point)) {
-        seriesMap.delete(slot);
-      }
-    }
-  }
-
   return {
     summary: {
       ...summary,
@@ -612,7 +559,7 @@ function buildOverviewFromBuckets(
     from,
     to,
     granularity,
-    truncated: bucketsHitCap || edgeTruncated,
+    truncated: bucketsHitCap,
   };
 }
 
@@ -676,47 +623,12 @@ async function computeOverview(
     .order("desc")
     .take(MAX_OVERVIEW_BUCKETS);
 
-  const loadedBucketStarts = new Set(buckets.map((b) => b.bucketStart));
-  const edgeTrades: TradeSliceDoc[] = [];
-  let edgeTruncated = false;
-
-  if (window === "6h" || window === "24h") {
-    if (from > startBucket && loadedBucketStarts.has(startBucket)) {
-      const preWindowTrades = await ctx.db
-        .query("pythDexTrades")
-        .withIndex("by_blockTime", (q) =>
-          q.gte("blockTime", startBucket).lt("blockTime", from),
-        )
-        .take(MAX_OVERVIEW_TRADES);
-      if (preWindowTrades.length === MAX_OVERVIEW_TRADES) {
-        edgeTruncated = true;
-      }
-      edgeTrades.push(...preWindowTrades);
-    }
-
-    const endBucketExclusive = endBucket + HOUR_MS;
-    if (to + 1 < endBucketExclusive && loadedBucketStarts.has(endBucket)) {
-      const postWindowTrades = await ctx.db
-        .query("pythDexTrades")
-        .withIndex("by_blockTime", (q) =>
-          q.gt("blockTime", to).lt("blockTime", endBucketExclusive),
-        )
-        .take(MAX_OVERVIEW_TRADES);
-      if (postWindowTrades.length === MAX_OVERVIEW_TRADES) {
-        edgeTruncated = true;
-      }
-      edgeTrades.push(...postWindowTrades);
-    }
-  }
-
   return buildOverviewFromBuckets(
     window,
     from,
     to,
     buckets,
     buckets.length === MAX_OVERVIEW_BUCKETS,
-    edgeTrades,
-    edgeTruncated,
   );
 }
 
@@ -785,7 +697,6 @@ function computeBreakdownFromLoadedData(params: {
   routerBucketsComplete: boolean;
   traderBuckets: TraderBucketDoc[];
   traderBucketsComplete: boolean;
-  edgeTrades: TradeSliceDoc[];
   scannedTrades: TradeSliceDoc[] | null;
 }): BreakdownResult {
   const {
@@ -801,7 +712,6 @@ function computeBreakdownFromLoadedData(params: {
     routerBucketsComplete,
     traderBuckets,
     traderBucketsComplete,
-    edgeTrades,
     scannedTrades,
   } = params;
 
@@ -881,12 +791,8 @@ function computeBreakdownFromLoadedData(params: {
           expectedDayNonDirectionalTrades > 0 &&
           traderBuckets.length === 0));
 
-    const venueBucketHours = new Set<number>();
-    const routerBucketHours = new Set<number>();
-
     if (useVenueRollup) {
       for (const bucket of venueBuckets) {
-        venueBucketHours.add(bucket.bucketStart);
         const count =
           bucket.directionalCount +
           (includeNonDirectional ? bucket.nonDirectionalCount : 0);
@@ -911,7 +817,6 @@ function computeBreakdownFromLoadedData(params: {
 
     if (useRouterRollup) {
       for (const bucket of routerBuckets) {
-        routerBucketHours.add(bucket.bucketStart);
         const count =
           bucket.directionalCount +
           (includeNonDirectional ? bucket.nonDirectionalCount : 0);
@@ -949,37 +854,6 @@ function computeBreakdownFromLoadedData(params: {
         byTrader.set(bucket.trader, stat);
       }
       tradersExact = true;
-    }
-
-    if (
-      (window === "6h" || window === "24h") &&
-      (useVenueRollup || useRouterRollup)
-    ) {
-      for (const trade of edgeTrades) {
-        const isDirectional = trade.kind === "BUY" || trade.kind === "SELL";
-        if (!isDirectional && !includeNonDirectional) continue;
-        const usd = trade.usdValue ?? 0;
-        const bStart = hourStart(trade.blockTime);
-
-        if (useVenueRollup && venueBucketHours.has(bStart)) {
-          const stat = byVenue.get(trade.dex);
-          if (stat) {
-            stat.tradeCount = Math.max(0, stat.tradeCount - 1);
-            stat.pythVolume = Math.max(0, stat.pythVolume - trade.pythAmount);
-            stat.usdVolume = Math.max(0, stat.usdVolume - usd);
-            if (stat.tradeCount === 0) byVenue.delete(trade.dex);
-          }
-        }
-        if (useRouterRollup && routerBucketHours.has(bStart)) {
-          const stat = byRouter.get(trade.router);
-          if (stat) {
-            stat.tradeCount = Math.max(0, stat.tradeCount - 1);
-            stat.pythVolume = Math.max(0, stat.pythVolume - trade.pythAmount);
-            stat.usdVolume = Math.max(0, stat.usdVolume - usd);
-            if (stat.tradeCount === 0) byRouter.delete(trade.router);
-          }
-        }
-      }
     }
 
     if (useVenueRollup && useRouterRollup) {
@@ -1090,7 +964,6 @@ async function computeBreakdown(
   let venueBuckets: NamedBucketDoc[] = [];
   let routerBuckets: NamedBucketDoc[] = [];
   let traderBuckets: TraderBucketDoc[] = [];
-  const edgeTrades: TradeSliceDoc[] = [];
 
   const flowLimit = isLongWindow(window)
     ? MAX_LONG_FLOW_BUCKETS
@@ -1140,37 +1013,6 @@ async function computeBreakdown(
           .order("desc")
           .take(traderLimit),
       ]);
-
-    const venueHours = new Set(venueBuckets.map((b) => b.bucketStart));
-    const routerHours = new Set(routerBuckets.map((b) => b.bucketStart));
-
-    if (window === "6h" || window === "24h") {
-      if (
-        from > startBucket &&
-        (venueHours.has(startBucket) || routerHours.has(startBucket))
-      ) {
-        const preTrades = await ctx.db
-          .query("pythDexTrades")
-          .withIndex("by_blockTime", (q) =>
-            q.gte("blockTime", startBucket).lt("blockTime", from),
-          )
-          .take(MAX_OVERVIEW_TRADES);
-        edgeTrades.push(...preTrades);
-      }
-      const endBucketExclusive = endBucket + HOUR_MS;
-      if (
-        to + 1 < endBucketExclusive &&
-        (venueHours.has(endBucket) || routerHours.has(endBucket))
-      ) {
-        const postTrades = await ctx.db
-          .query("pythDexTrades")
-          .withIndex("by_blockTime", (q) =>
-            q.gt("blockTime", to).lt("blockTime", endBucketExclusive),
-          )
-          .take(MAX_OVERVIEW_TRADES);
-        edgeTrades.push(...postTrades);
-      }
-    }
   }
 
   // First check whether rollups alone suffice so we avoid scanning raw trades unless needed.
@@ -1187,7 +1029,6 @@ async function computeBreakdown(
     routerBucketsComplete: routerBuckets.length < namedLimit,
     traderBuckets,
     traderBucketsComplete: traderBuckets.length < traderLimit,
-    edgeTrades,
     scannedTrades: null,
   });
 
@@ -1216,7 +1057,6 @@ async function computeBreakdown(
     routerBucketsComplete: routerBuckets.length < namedLimit,
     traderBuckets,
     traderBucketsComplete: traderBuckets.length < traderLimit,
-    edgeTrades,
     scannedTrades,
   });
 }
@@ -1227,15 +1067,24 @@ async function refreshSummaryCaches(
   options: {
     refreshShort: boolean;
     refreshLong: boolean;
-    cacheByKey: Map<string, Doc<"pythDexSummaryCache">>;
+    summaryCacheIds: Record<string, Id<"pythDexSummaryCache">>;
   },
-): Promise<void> {
-  const { refreshShort, refreshLong, cacheByKey } = options;
+): Promise<{
+  summaryCacheIds: Record<string, Id<"pythDexSummaryCache">>;
+  cacheIdsChanged: boolean;
+}> {
+  const { refreshShort, refreshLong } = options;
+  const nextCacheIds: Record<string, Id<"pythDexSummaryCache">> = {
+    ...options.summaryCacheIds,
+  };
+  let cacheIdsChanged = false;
   const windowsToRefresh: TradeWindow[] = [
     ...(refreshShort ? SHORT_WINDOWS : []),
     ...(refreshLong ? LONG_WINDOWS : []),
   ];
-  if (windowsToRefresh.length === 0) return;
+  if (windowsToRefresh.length === 0) {
+    return { summaryCacheIds: nextCacheIds, cacheIdsChanged: false };
+  }
 
   const endBucket = hourStart(now);
   const endDay = dayStart(now);
@@ -1251,7 +1100,7 @@ async function refreshSummaryCaches(
 
   if (!refreshLong) {
     // Short-window-only refresh: read ONLY indexed recent buckets (24h/48h) so
-    // the 2m rollup cron never scans full historical rollup tables.
+    // the 15m rollup cron never scans full historical rollup tables.
     const from24h = resolveFrom("24h", now);
     const shortBucketStart = hourStart(from24h);
     const shortDayStart = dayStart(from24h);
@@ -1390,20 +1239,9 @@ async function refreshSummaryCaches(
     traderCompleteAll = loadedTraderBuckets.length < MAX_LONG_TRADER_BUCKETS;
   }
 
-  const flowBucketStarts = new Set(loadedFlowBuckets.map((b) => b.bucketStart));
-
+  // Read raw trades ONLY for the 1h (5m-granularity) window; 6h and 24h are
+  // computed purely from indexed hourly/daily rollup buckets without raw edge scans.
   let trades1h: TradeSliceDoc[] = [];
-  let postEdgeTrades: TradeSliceDoc[] = [];
-  let postEdgeTruncated = false;
-  let preEdge6h: { trades: TradeSliceDoc[]; truncated: boolean } = {
-    trades: [],
-    truncated: false,
-  };
-  let preEdge24h: { trades: TradeSliceDoc[]; truncated: boolean } = {
-    trades: [],
-    truncated: false,
-  };
-
   if (refreshShort) {
     const from1h = resolveFrom("1h", now);
     trades1h = await ctx.db
@@ -1413,38 +1251,6 @@ async function refreshSummaryCaches(
       )
       .order("desc")
       .take(MAX_OVERVIEW_TRADES);
-
-    const endBucketExclusive = endBucket + HOUR_MS;
-    if (now + 1 < endBucketExclusive && flowBucketStarts.has(endBucket)) {
-      postEdgeTrades = await ctx.db
-        .query("pythDexTrades")
-        .withIndex("by_blockTime", (q) =>
-          q.gt("blockTime", now).lt("blockTime", endBucketExclusive),
-        )
-        .take(MAX_OVERVIEW_TRADES);
-      postEdgeTruncated = postEdgeTrades.length === MAX_OVERVIEW_TRADES;
-    }
-
-    const fetchPreEdge = async (
-      fromMs: number,
-    ): Promise<{ trades: TradeSliceDoc[]; truncated: boolean }> => {
-      const startBucket = hourStart(fromMs);
-      if (fromMs <= startBucket || !flowBucketStarts.has(startBucket)) {
-        return { trades: [], truncated: false };
-      }
-      const rows = await ctx.db
-        .query("pythDexTrades")
-        .withIndex("by_blockTime", (q) =>
-          q.gte("blockTime", startBucket).lt("blockTime", fromMs),
-        )
-        .take(MAX_OVERVIEW_TRADES);
-      return { trades: rows, truncated: rows.length === MAX_OVERVIEW_TRADES };
-    };
-
-    [preEdge6h, preEdge24h] = await Promise.all([
-      fetchPreEdge(resolveFrom("6h", now)),
-      fetchPreEdge(resolveFrom("24h", now)),
-    ]);
   }
 
   // Lazy shared fallback trade scan (at most 1 read of MAX_BREAKDOWN_TRADES across
@@ -1488,7 +1294,6 @@ async function refreshSummaryCaches(
         routerBucketsComplete: true,
         traderBuckets: [],
         traderBucketsComplete: true,
-        edgeTrades: [],
         scannedTrades: trades1h,
       });
       breakdownAllResult = computeBreakdownFromLoadedData({
@@ -1504,7 +1309,6 @@ async function refreshSummaryCaches(
         routerBucketsComplete: true,
         traderBuckets: [],
         traderBucketsComplete: true,
-        edgeTrades: [],
         scannedTrades: trades1h,
       });
     } else {
@@ -1527,21 +1331,6 @@ async function refreshSummaryCaches(
       const traderBuckets = loadedTraderBuckets.filter(
         (b) => b.dayStart >= startDay && b.dayStart <= endDay,
       );
-
-      const preEdge =
-        win === "6h"
-          ? preEdge6h
-          : win === "24h"
-            ? preEdge24h
-            : { trades: [], truncated: false };
-      const edgeTrades =
-        win === "6h" || win === "24h"
-          ? [...preEdge.trades, ...postEdgeTrades]
-          : [];
-      const edgeTruncated =
-        win === "6h" || win === "24h"
-          ? preEdge.truncated || postEdgeTruncated
-          : false;
 
       const oldestFlow =
         loadedFlowBuckets.length > 0
@@ -1579,8 +1368,6 @@ async function refreshSummaryCaches(
         now,
         winBuckets,
         bucketsHitCap,
-        edgeTrades,
-        edgeTruncated,
       );
 
       const preDir = computeBreakdownFromLoadedData({
@@ -1596,7 +1383,6 @@ async function refreshSummaryCaches(
         routerBucketsComplete,
         traderBuckets,
         traderBucketsComplete,
-        edgeTrades,
         scannedTrades: null,
       });
 
@@ -1621,7 +1407,6 @@ async function refreshSummaryCaches(
               routerBucketsComplete,
               traderBuckets,
               traderBucketsComplete,
-              edgeTrades,
               scannedTrades,
             });
 
@@ -1638,7 +1423,6 @@ async function refreshSummaryCaches(
         routerBucketsComplete,
         traderBuckets,
         traderBucketsComplete,
-        edgeTrades,
         scannedTrades,
       });
     }
@@ -1651,13 +1435,35 @@ async function refreshSummaryCaches(
       breakdownAllJson: JSON.stringify(breakdownAllResult),
     };
 
-    const existing = cacheByKey.get(win);
-    if (existing) {
-      await ctx.db.patch(existing._id, payload);
-    } else {
-      await ctx.db.insert("pythDexSummaryCache", payload);
+    // Patch directly by cached document ID (0 KB read bandwidth on warm refreshes);
+    // fall back to by_key lookup only if ID is missing or deleted out-of-band.
+    const knownId = nextCacheIds[win];
+    let patched = false;
+    if (knownId) {
+      try {
+        await ctx.db.patch(knownId, payload);
+        patched = true;
+      } catch {
+        // Cached doc was deleted out-of-band; fall through to by_key self-heal.
+      }
+    }
+    if (!patched) {
+      const existing = await ctx.db
+        .query("pythDexSummaryCache")
+        .withIndex("by_key", (q) => q.eq("key", win))
+        .unique();
+      if (existing) {
+        await ctx.db.patch(existing._id, payload);
+        nextCacheIds[win] = existing._id;
+      } else {
+        const insertedId = await ctx.db.insert("pythDexSummaryCache", payload);
+        nextCacheIds[win] = insertedId;
+      }
+      cacheIdsChanged = true;
     }
   }
+
+  return { summaryCacheIds: nextCacheIds, cacheIdsChanged };
 }
 
 export const acquireSyncLock = internalMutation({
@@ -1770,14 +1576,17 @@ export const insertWebhookTrades = internalMutation({
   args: {
     trades: v.array(tradeInputValidator),
     newOwners: v.optional(v.array(knownOwnerInputValidator)),
+    nonSwapSignatures: v.optional(v.array(v.string())),
     source: v.optional(v.union(v.literal("webhook"), v.literal("reconcile"))),
     receivedAt: v.optional(v.number()),
   },
   returns: v.object({ insertedCount: v.number() }),
   handler: async (ctx, args) => {
     let insertedCount = 0;
+    const tradeSignatures = new Set<string>();
 
     for (const trade of args.trades) {
+      tradeSignatures.add(trade.signature);
       const duplicate = await ctx.db
         .query("pythDexTrades")
         .withIndex("by_signature", (q) => q.eq("signature", trade.signature))
@@ -1817,6 +1626,30 @@ export const insertWebhookTrades = internalMutation({
             updatedAt,
           });
         }
+      }
+    }
+
+    if (args.nonSwapSignatures && args.nonSwapSignatures.length > 0) {
+      const seenAt = args.receivedAt ?? Date.now();
+      const uniqueNonSwaps: string[] = [];
+      const seenInBatch = new Set<string>();
+      for (const sig of args.nonSwapSignatures) {
+        if (!sig || tradeSignatures.has(sig) || seenInBatch.has(sig)) continue;
+        seenInBatch.add(sig);
+        uniqueNonSwaps.push(sig);
+        if (uniqueNonSwaps.length >= MAX_NON_SWAP_SIGNATURES_PER_CALL) break;
+      }
+
+      for (const signature of uniqueNonSwaps) {
+        const existing = await ctx.db
+          .query("pythSeenNonSwapSigs")
+          .withIndex("by_signature", (q) => q.eq("signature", signature))
+          .first();
+        if (existing) continue;
+        await ctx.db.insert("pythSeenNonSwapSigs", {
+          signature,
+          seenAt,
+        });
       }
     }
 
@@ -1953,47 +1786,50 @@ export const runIncrementalRollups = internalMutation({
       );
     }
 
-    const existingCaches = await ctx.db
-      .query("pythDexSummaryCache")
-      .take(ALL_WINDOWS.length + 10);
-    const cacheByKey = new Map(existingCaches.map((doc) => [doc.key, doc]));
-
-    const missingShortCache = SHORT_WINDOWS.some((w) => !cacheByKey.has(w));
-    const missingLongCache = LONG_WINDOWS.some((w) => !cacheByKey.has(w));
-
-    const oldestShortComputedAt = SHORT_WINDOWS.reduce((min, w) => {
-      const doc = cacheByKey.get(w);
-      return doc ? Math.min(min, doc.computedAt) : -Infinity;
-    }, Infinity);
-    const shortCacheStale =
-      missingShortCache ||
-      now - oldestShortComputedAt >= SHORT_CACHE_NOOP_REFRESH_MS;
-
+    const lastShortRefreshAt = state.lastShortCacheRefreshAt;
     const lastLongRefreshAt = state.lastLongCacheRefreshAt;
-    const longCacheStale =
-      missingLongCache ||
+
+    const shortCacheDue =
+      lastShortRefreshAt === undefined ||
+      now - lastShortRefreshAt >= SHORT_CACHE_REFRESH_MS - SHORT_CACHE_JITTER_MS;
+    const longCacheDue =
       lastLongRefreshAt === undefined ||
-      now - lastLongRefreshAt >= LONG_CACHE_REFRESH_MS;
+      now - lastLongRefreshAt >= LONG_CACHE_REFRESH_MS - LONG_CACHE_JITTER_MS;
 
     const shouldRefreshShort = hasMore
-      ? missingShortCache
-      : Boolean(args.force) || trades.length > 0 || shortCacheStale;
+      ? lastShortRefreshAt === undefined
+      : Boolean(args.force) || shortCacheDue;
     const shouldRefreshLong = hasMore
-      ? missingLongCache
-      : Boolean(args.force) || longCacheStale;
+      ? lastLongRefreshAt === undefined
+      : Boolean(args.force) || longCacheDue;
 
     const refreshedCache = shouldRefreshShort || shouldRefreshLong;
     if (refreshedCache) {
-      await refreshSummaryCaches(ctx, now, {
-        refreshShort: shouldRefreshShort,
-        refreshLong: shouldRefreshLong,
-        cacheByKey,
-      });
-      if (shouldRefreshLong) {
-        await ctx.db.patch(state._id, {
-          lastLongCacheRefreshAt: now,
-        });
+      const { summaryCacheIds, cacheIdsChanged } = await refreshSummaryCaches(
+        ctx,
+        now,
+        {
+          refreshShort: shouldRefreshShort,
+          refreshLong: shouldRefreshLong,
+          summaryCacheIds: state.summaryCacheIds ?? {},
+        },
+      );
+
+      const refreshPatch: {
+        lastShortCacheRefreshAt?: number;
+        lastLongCacheRefreshAt?: number;
+        summaryCacheIds?: Record<string, Id<"pythDexSummaryCache">>;
+      } = {};
+      if (shouldRefreshShort) {
+        refreshPatch.lastShortCacheRefreshAt = now;
       }
+      if (shouldRefreshLong) {
+        refreshPatch.lastLongCacheRefreshAt = now;
+      }
+      if (cacheIdsChanged) {
+        refreshPatch.summaryCacheIds = summaryCacheIds;
+      }
+      await ctx.db.patch(state._id, refreshPatch);
     }
 
     return {
@@ -2137,7 +1973,7 @@ export const filterExistingSignatures = internalQuery({
       offset += FILTER_SIGNATURES_CHUNK_SIZE
     ) {
       const chunk = slice.slice(offset, offset + FILTER_SIGNATURES_CHUNK_SIZE);
-      const matches = await Promise.all(
+      const tradeMatches = await Promise.all(
         chunk.map((signature) =>
           ctx.db
             .query("pythDexTrades")
@@ -2145,8 +1981,32 @@ export const filterExistingSignatures = internalQuery({
             .first(),
         ),
       );
+      const matched = new Array<boolean>(chunk.length).fill(false);
+      const missingIndices: number[] = [];
       for (let i = 0; i < chunk.length; i++) {
-        if (matches[i]) existing.push(chunk[i]);
+        if (tradeMatches[i]) {
+          matched[i] = true;
+        } else {
+          missingIndices.push(i);
+        }
+      }
+      if (missingIndices.length > 0) {
+        const nonSwapMatches = await Promise.all(
+          missingIndices.map((idx) =>
+            ctx.db
+              .query("pythSeenNonSwapSigs")
+              .withIndex("by_signature", (q) => q.eq("signature", chunk[idx]))
+              .first(),
+          ),
+        );
+        for (let j = 0; j < missingIndices.length; j++) {
+          if (nonSwapMatches[j]) {
+            matched[missingIndices[j]] = true;
+          }
+        }
+      }
+      for (let i = 0; i < chunk.length; i++) {
+        if (matched[i]) existing.push(chunk[i]);
       }
     }
     return existing;
@@ -2292,9 +2152,22 @@ export const pruneOldTrades = internalMutation({
       await ctx.db.delete(legacy._id);
     }
 
+    // Bounded cleanup of seen non-swap signatures older than 48 hours.
+    const nonSwapBatchSize = Math.min(NON_SWAP_SIG_PRUNE_BATCH_SIZE, batchSize);
+    const nonSwapCutoff = now - NON_SWAP_SIG_RETENTION_MS;
+    const expiredNonSwaps = await ctx.db
+      .query("pythSeenNonSwapSigs")
+      .withIndex("by_seenAt", (q) => q.lt("seenAt", nonSwapCutoff))
+      .take(nonSwapBatchSize);
+
+    for (const sigRow of expiredNonSwaps) {
+      await ctx.db.delete(sigRow._id);
+    }
+
     const hasMore =
       rows.length === batchSize ||
-      legacyEoas.length === LEGACY_EOA_PRUNE_BATCH_SIZE;
+      legacyEoas.length === LEGACY_EOA_PRUNE_BATCH_SIZE ||
+      expiredNonSwaps.length === nonSwapBatchSize;
     if (hasMore) {
       await ctx.scheduler.runAfter(0, internal.pythTrading.pruneOldTrades, {
         retentionDays,

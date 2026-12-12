@@ -63,6 +63,13 @@ export default defineSchema({
     .index("by_address", ["address"])
     .index("by_ownerProgram", ["ownerProgram"]),
 
+  pythSeenNonSwapSigs: defineTable({
+    signature: v.string(),
+    seenAt: v.number(),
+  })
+    .index("by_signature", ["signature"])
+    .index("by_seenAt", ["seenAt"]),
+
   pythDexSummaryCache: defineTable({
     key: v.string(),
     computedAt: v.number(),
@@ -141,7 +148,11 @@ export default defineSchema({
     webhookLastSyncedAt: v.optional(v.number()),
     lastWebhookReceivedAt: v.optional(v.number()),
     webhookTradeCount: v.optional(v.number()),
+    lastShortCacheRefreshAt: v.optional(v.number()),
     lastLongCacheRefreshAt: v.optional(v.number()),
+    summaryCacheIds: v.optional(
+      v.record(v.string(), v.id("pythDexSummaryCache")),
+    ),
   }).index("by_key", ["key"]),
 
   pythPriceFeedSnapshots: defineTable({

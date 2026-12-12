@@ -430,7 +430,7 @@ export function TradingActivityDashboard() {
               {syncState === undefined
                 ? "Connecting to Convex…"
                 : syncHealthy
-                  ? "Helius live webhook + 60m reconciliation active"
+                  ? "Helius live webhook + 60m/120m reconciliation active"
                   : syncState.lastSyncStatus === "error"
                     ? `Sync warning: ${syncState.lastSyncError ?? "retrying"}`
                     : syncStale && syncAgeMs !== null
@@ -498,7 +498,10 @@ export function TradingActivityDashboard() {
                 : overview?.granularity === "1d"
                   ? "Daily"
                   : "Hourly"}{" "}
-              · UTC
+              · UTC ·{" "}
+              {window === "1h" || window === "6h" || window === "24h"
+                ? "15m summary cache"
+                : "Hourly summary cache"}
               {overview?.truncated ? " · bounded to latest 2,000 trades" : ""}
             </p>
             <div className="flex flex-wrap gap-4 text-xs text-white/75">
@@ -856,7 +859,7 @@ export function TradingActivityDashboard() {
         <SectionRule
           index="03"
           title="Live trade tape"
-          description="7-day rolling live feed of individual verified swaps, arbitrage cycles, and intermediate routed hops (independent of the time window above)."
+          description="Real-time (~1–2s via Helius Raw Webhook) 7-day rolling feed of individual verified swaps, arbitrage cycles, and intermediate routed hops (independent of the time window above)."
         />
         <div className={panelClass}>
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">

@@ -1,3 +1,14 @@
+const inlineCodeClass =
+  "rounded border border-white/10 bg-white/[0.06] px-1.5 py-0.5 font-data text-[11px] text-white/90";
+
+const kindCodeClass = {
+  BUY: "rounded border border-cyan-300/35 bg-cyan-300/15 px-1.5 py-0.5 font-data text-[10px] font-medium text-cyan-200",
+  SELL: "rounded border border-rose-300/35 bg-rose-300/15 px-1.5 py-0.5 font-data text-[10px] font-medium text-rose-200",
+  ARB: "rounded border border-amber-300/35 bg-amber-300/15 px-1.5 py-0.5 font-data text-[10px] font-medium text-amber-200",
+  INTERMEDIATE:
+    "rounded border border-violet-300/35 bg-violet-300/15 px-1.5 py-0.5 font-data text-[10px] font-medium text-violet-200",
+} as const;
+
 export function TradingMethodology() {
   return (
     <details
@@ -44,12 +55,14 @@ export function TradingMethodology() {
             </h3>
             <p>
               Successful transactions touching any tracked PYTH vault are pushed
-              by Helius Raw Webhooks to Convex within ~2–5 seconds, normalized
+              by Helius Raw Webhooks to Convex in real time (~1–2 seconds),
+              updating the live trade tape immediately. Each event is normalized
               in-memory (flattening lookup-table addresses and instruction
-              program IDs), and classified from actual SPL token and native SOL
-              balance deltas without extra `getTransaction` RPC calls. As a
-              completeness safety net, Convex reconciles Tier-1 pools (top 3)
-              every 60 minutes (hourly) and Tier-2 pools (#4–#30) every 120
+              program IDs) and classified from actual SPL token and native SOL
+              balance deltas without extra{" "}
+              <code className={inlineCodeClass}>getTransaction</code> RPC calls.
+              As a completeness safety net, Convex reconciles Tier-1 pools (top
+              3) every 60 minutes (hourly) and Tier-2 pools (#4–#30) every 120
               minutes (2-hour cadence), fetching only signatures missed by
               webhook delivery.
             </p>
@@ -58,28 +71,33 @@ export function TradingMethodology() {
         <div className="grid gap-4 border-t border-white/10 pt-4 text-xs leading-relaxed text-white/60 md:grid-cols-2">
           <p>
             <strong className="text-white/85">Directional vs. Arb/Routed:</strong>{" "}
-            `BUY` and `SELL` require a non-pool wallet to exchange PYTH against an
-            opposing asset, including Jupiter DCA, Recurring, Limit, and Trigger
-            fills attributed to the user wallet rather than the keeper or order
-            PDA. Same-direction LP deposits/withdrawals and plain wallet
-            transfers are ignored. Atomic arbitrage (`ARB`) and multi-hop
-            intermediate routing through PYTH (`INTERMEDIATE`) are tagged
-            separately so directional buy/sell totals stay clean.
+            <code className={kindCodeClass.BUY}>BUY</code> and{" "}
+            <code className={kindCodeClass.SELL}>SELL</code> require a non-pool
+            wallet to exchange PYTH against an opposing asset, including Jupiter
+            DCA, Recurring, Limit, and Trigger fills attributed to the user
+            wallet rather than the keeper or order PDA. Same-direction LP
+            deposits/withdrawals and plain wallet transfers are ignored. Atomic
+            arbitrage (<code className={kindCodeClass.ARB}>ARB</code>) and
+            multi-hop intermediate routing through PYTH (
+            <code className={kindCodeClass.INTERMEDIATE}>INTERMEDIATE</code>)
+            are tagged separately so directional buy/sell totals stay clean.
           </p>
           <p>
             <strong className="text-white/85">
-              USD Valuation, 2m Rollups &amp; 7-Day Retention:
+              USD Valuation, Summary Caches &amp; 7-Day Retention:
             </strong>{" "}
             Trades against USDC, USDT, PYUSD, or USDG are valued directly from
             the stablecoin leg; SOL pairs use live SOL spot pricing; other SPL
             pairs fall back to live PYTH spot pricing at ingestion time, with a
             cached last-known-good spot price fallback if live feeds are briefly
-            unavailable. A decoupled 2-minute incremental rollup job aggregates
-            new trades into hourly volume/venue/router buckets, daily trader
-            buckets, and precomputed single-document summary cache snapshots for
-            fast dashboard reads. Rollups are retained indefinitely while
-            individual raw trade rows are kept for 7 days via a daily pruning
-            job.
+            unavailable. While the live trade tape updates in real time (~1–2s
+            via Helius Raw Webhook), a 15-minute incremental rollup job
+            aggregates new trades into hourly volume/venue/router buckets and
+            daily trader buckets, refreshing short-window (1h/6h/24h) summary
+            caches every 15 minutes and long-window (7d/30d/all) summary caches
+            hourly, alongside the 60m/120m reconciliation safety net. Rollups
+            are retained indefinitely while individual raw trade rows are kept
+            for 7 days via a daily pruning job.
           </p>
         </div>
       </div>
