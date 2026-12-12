@@ -59,7 +59,9 @@ export default defineSchema({
     address: v.string(),
     ownerProgram: v.string(),
     updatedAt: v.number(),
-  }).index("by_address", ["address"]),
+  })
+    .index("by_address", ["address"])
+    .index("by_ownerProgram", ["ownerProgram"]),
 
   pythDexSummaryCache: defineTable({
     key: v.string(),
@@ -139,6 +141,7 @@ export default defineSchema({
     webhookLastSyncedAt: v.optional(v.number()),
     lastWebhookReceivedAt: v.optional(v.number()),
     webhookTradeCount: v.optional(v.number()),
+    lastLongCacheRefreshAt: v.optional(v.number()),
   }).index("by_key", ["key"]),
 
   pythPriceFeedSnapshots: defineTable({

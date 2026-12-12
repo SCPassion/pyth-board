@@ -1,4 +1,5 @@
 import {
+  DEX_PROGRAMS,
   KNOWN_TOKENS,
   METEORA_DYNAMIC_VAULT_PROGRAM,
   PYTH_DECIMALS,
@@ -258,7 +259,12 @@ function passesPoolEnterFilter(pool: {
 type PoolCandidate = Omit<DiscoveredPool, "pythVaults">;
 
 function isGenericPoolType(poolType: string): boolean {
-  return poolType === "" || poolType === "Pool";
+  return (
+    poolType === "" ||
+    poolType === "Pool" ||
+    poolType === "Pools" ||
+    poolType === "AMM"
+  );
 }
 
 function mergePoolCandidates(candidates: PoolCandidate[]): PoolCandidate[] {
@@ -279,7 +285,9 @@ function mergePoolCandidates(candidates: PoolCandidate[]): PoolCandidate[] {
         : existing.txns24h ?? candidate.txns24h;
 
     const preferCandidateMeta =
-      (isGenericPoolType(existing.poolType) && !isGenericPoolType(candidate.poolType)) ||
+      (candidate.dex !== "Solana DEX" &&
+        isGenericPoolType(existing.poolType) &&
+        !isGenericPoolType(candidate.poolType)) ||
       (existing.dex === "Solana DEX" && candidate.dex !== "Solana DEX");
 
     const dex = preferCandidateMeta ? candidate.dex : existing.dex;
@@ -575,6 +583,48 @@ interface PoolVaultLayout {
   isDynamicVault?: boolean;
 }
 
+/**
+ * Authoritative on-chain DEX / poolType labels keyed by pool account owner
+ * program ID. Kept aligned with `DEX_PROGRAMS` so `[dex, poolType].join(" ")`
+ * matches classifier venue labels.
+ */
+export const ON_CHAIN_DEX_POOL_LABELS: Record<
+  string,
+  { dex: string; poolType: string }
+> = {
+  whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: { dex: "Orca", poolType: "Whirlpool" },
+  CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK: { dex: "Raydium", poolType: "CLMM" },
+  CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C: { dex: "Raydium", poolType: "CPMM" },
+  "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8": { dex: "Raydium", poolType: "AMM" },
+  LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj: { dex: "Raydium", poolType: "LaunchLab" },
+  LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo: { dex: "Meteora", poolType: "DLMM" },
+  Eo7WjKq67rjJQSZxS6z3YkapzY3eMj6Xy8X5EQVn5UaB: { dex: "Meteora", poolType: "Pools" },
+  cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG: { dex: "Meteora", poolType: "DAMM v2" },
+};
+
+/**
+ * Resolves the authoritative `{ dex, poolType }` label from an on-chain pool
+ * account's owner program ID. Returns `null` when the program is unrecognized
+ * so callers preserve discovery metadata.
+ */
+export function resolveDexAndPoolTypeFromOwnerProgram(
+  ownerProgram: string | undefined,
+): { dex: string; poolType: string } | null {
+  if (!ownerProgram) return null;
+  const direct = ON_CHAIN_DEX_POOL_LABELS[ownerProgram];
+  if (direct) return direct;
+  const programLabel = DEX_PROGRAMS[ownerProgram];
+  if (!programLabel) return null;
+  const spaceIdx = programLabel.indexOf(" ");
+  if (spaceIdx === -1) {
+    return { dex: programLabel, poolType: "" };
+  }
+  return {
+    dex: programLabel.slice(0, spaceIdx),
+    poolType: programLabel.slice(spaceIdx + 1),
+  };
+}
+
 const POOL_VAULT_LAYOUTS: Record<string, PoolVaultLayout> = {
   // Orca Whirlpool (653B)
   whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: {
@@ -807,10 +857,21 @@ function extractParsedVaultBalance(value: RawParsedVaultAccountValue | null | un
   return { valid: true, balance: null };
 }
 
+export interface ResolvedPoolVaults {
+  vaults: string[];
+  balance: number | null;
+  dex?: string;
+  poolType?: string;
+}
+
 /**
- * Resolves PYTH SPL vaults and live vault balances for up to 100 pools in
- * 2–3 batched `getMultipleAccounts` calls:
- * 1. `getMultipleAccounts(pools, base64)` -> fixed-offset decode across 7 DEXes
+ * Resolves PYTH SPL vaults, live vault balances, and authoritative on-chain
+ * `{ dex, poolType }` labels (derived from each pool account's on-chain
+ * `owner` program) for up to 100 pools in 2–3 batched `getMultipleAccounts`
+ * calls:
+ * 1. `getMultipleAccounts(pools, base64)` -> authoritative owner program label
+ *    + fixed-offset decode across 7 DEXes (also normalizes `dex`/`poolType` on
+ *    passed-in pool objects when present)
  * 2. Optional `getMultipleAccounts(dynVaultPdas, base64)` for Meteora DYN pools
  * 3. `resolvePoolPythVaults` fallback for any pool on an unknown DEX program
  * 4. `getMultipleAccounts(vaults, jsonParsed)` to confirm `mint === PYTH_MINT`
@@ -818,10 +879,10 @@ function extractParsedVaultBalance(value: RawParsedVaultAccountValue | null | un
  */
 export async function resolvePoolsPythVaultsBatch(
   endpoint: string,
-  pools: Array<{ poolAddress: string }>,
+  pools: Array<{ poolAddress: string; dex?: string; poolType?: string }>,
   fetcher: typeof fetch = fetch,
   options?: { baseDelayMs?: number },
-): Promise<Map<string, { vaults: string[]; balance: number | null }>> {
+): Promise<Map<string, ResolvedPoolVaults>> {
   const uniquePools = [
     ...new Set(
       pools
@@ -830,17 +891,19 @@ export async function resolvePoolsPythVaultsBatch(
     ),
   ];
 
-  const output = new Map<string, { vaults: string[]; balance: number | null }>();
+  const output = new Map<string, ResolvedPoolVaults>();
   for (const poolAddress of uniquePools) {
     output.set(poolAddress, { vaults: [], balance: null });
   }
   if (uniquePools.length === 0) return output;
 
+  const ownerLabelByPool = new Map<string, { dex: string; poolType: string }>();
   const candidateVaultsByPool = new Map<string, string[]>();
   const dynVaultPdaByPool = new Map<string, string>();
   const fallbackPools: string[] = [];
 
-  // Step 1: Fetch pool state accounts (base64) and decode known 7-DEX layouts.
+  // Step 1: Fetch pool state accounts (base64), derive authoritative DEX/type
+  // from on-chain account owner, and decode known 7-DEX vault layouts.
   try {
     const poolAccounts = await fetchMultipleAccountsChunked<RawBase64AccountValue>(
       endpoint,
@@ -852,6 +915,17 @@ export async function resolvePoolsPythVaultsBatch(
 
     for (const poolAddress of uniquePools) {
       const account = poolAccounts.get(poolAddress);
+      const ownerLabel = resolveDexAndPoolTypeFromOwnerProgram(account?.owner);
+      if (ownerLabel) {
+        ownerLabelByPool.set(poolAddress, ownerLabel);
+        output.set(poolAddress, {
+          vaults: [],
+          balance: null,
+          dex: ownerLabel.dex,
+          poolType: ownerLabel.poolType,
+        });
+      }
+
       const b64 = extractBase64Data(account);
       if (account?.owner && b64) {
         let decoded: { vaultAddress?: string; dynamicVaultPda?: string } | null = null;
@@ -870,6 +944,21 @@ export async function resolvePoolsPythVaultsBatch(
         }
       }
       fallbackPools.push(poolAddress);
+    }
+
+    // Apply authoritative on-chain DEX/poolType to passed-in pool objects so
+    // discovery callers automatically persist corrected labels.
+    for (const pool of pools) {
+      const addr = pool?.poolAddress?.trim();
+      if (!addr) continue;
+      const ownerLabel = ownerLabelByPool.get(addr);
+      if (!ownerLabel) continue;
+      if (typeof pool.dex === "string") {
+        pool.dex = ownerLabel.dex;
+      }
+      if (typeof pool.poolType === "string") {
+        pool.poolType = ownerLabel.poolType;
+      }
     }
   } catch {
     return output;
@@ -963,9 +1052,11 @@ export async function resolvePoolsPythVaultsBatch(
         }
       }
 
+      const ownerLabel = ownerLabelByPool.get(poolAddress);
       output.set(poolAddress, {
         vaults: [...new Set(verifiedVaults)],
         balance: verifiedVaults.length > 0 && hasBalance ? totalBalance : null,
+        ...(ownerLabel ? { dex: ownerLabel.dex, poolType: ownerLabel.poolType } : {}),
       });
     }
   } catch {

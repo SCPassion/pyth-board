@@ -39,7 +39,7 @@ export function Sidebar({
       {/* Sidebar */}
       <div
         className={cn(
-          "fixed md:relative inset-y-0 left-0 z-50 flex w-56 flex-col border-r border-white/8 bg-[#241b35] transition-transform duration-300",
+          "fixed md:relative inset-y-0 left-0 z-50 flex w-60 flex-col border-r border-white/8 bg-[#241b35] transition-transform duration-300",
           isMobileMenuOpen
             ? "translate-x-0"
             : "-translate-x-full md:translate-x-0",
@@ -68,15 +68,27 @@ export function Sidebar({
                   href={item.href}
                   onClick={() => onMobileMenuToggle()}
                   className={cn(
-                    "group flex h-[52px] w-full items-center justify-start gap-3 rounded-2xl px-4 text-sm font-medium text-[#978fb1] transition-colors",
+                    "group flex h-[52px] w-full items-center justify-start gap-2.5 rounded-2xl px-3.5 text-sm font-medium text-[#978fb1] transition-colors",
                     active
                       ? "bg-[#3a2d48] text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]"
                       : "hover:bg-white/5 hover:text-white",
                   )}
-                  title={item.label}
+                  title={item.badge ? `${item.label} (${item.badge})` : item.label}
                 >
                   <Icon className="h-5 w-5 shrink-0" />
-                  <span>{item.label}</span>
+                  <span className="min-w-0 truncate">{item.label}</span>
+                  {item.badge ? (
+                    <span
+                      className={cn(
+                        "ml-auto shrink-0 rounded-md border px-1.5 py-0.5 font-data text-[9px] font-medium uppercase tracking-[0.1em]",
+                        active
+                          ? "border-cyan-300/35 bg-cyan-300/15 text-cyan-100"
+                          : "border-cyan-300/25 bg-cyan-300/10 text-cyan-200/85",
+                      )}
+                    >
+                      {item.badge}
+                    </span>
+                  ) : null}
                 </Link>
               );
             })}

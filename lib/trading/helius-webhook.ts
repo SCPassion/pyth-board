@@ -1,4 +1,4 @@
-const HELIUS_WEBHOOKS_API_BASE = "https://api.helius.dev/v0/webhooks";
+const HELIUS_WEBHOOKS_API_BASE = "https://api.helius.xyz/v0/webhooks";
 const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_BASE_DELAY_MS = 1_000;
 

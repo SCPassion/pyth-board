@@ -1666,4 +1666,491 @@ describe("pythTrading Convex backend", () => {
       else process.env.PYTH_TRADING_SYNC_ENABLED = prevToggle;
     }
   });
+
+  it("decouples short-window (1h/6h/24h) and hourly long-window (7d/30d/all) cache refreshes with no-op skip and force override", async () => {
+    const t = convexTest(schema, modules);
+    const DAY_MS = 24 * HOUR_MS;
+    const t0 = Math.floor(1_770_000_000_000 / HOUR_MS) * HOUR_MS + 20 * 60_000;
+
+    // Seed an older >30d trade + recent trade to verify indexed short vs long windows
+    await t.mutation(internal.pythTrading.insertWebhookTrades, {
+      trades: [
+        makeBaseTrade({
+          signature: "SigOld40d",
+          slot: 10,
+          blockTime: t0 - 40 * DAY_MS,
+          kind: "BUY",
+          pythAmount: 1_000,
+          usdValue: 100,
+          trader: "AncientBuyer",
+        }),
+        makeBaseTrade({
+          signature: "SigRecent1",
+          slot: 20,
+          blockTime: t0 - 5 * 60_000,
+          kind: "BUY",
+          pythAmount: 200,
+          usdValue: 20,
+          trader: "RecentBuyer",
+        }),
+      ],
+      source: "webhook",
+      receivedAt: t0,
+    });
+
+    // 1. Initial rollup: lastLongCacheRefreshAt missing -> builds ALL 6 windows
+    const r0 = await t.mutation(internal.pythTrading.runIncrementalRollups, {
+      now: t0,
+    });
+    expect(r0.processedCount).toBe(2);
+    expect(r0.refreshedCache).toBe(true);
+
+    const getCacheTimes = async () =>
+      t.run(async (ctx) => {
+        const docs = await ctx.db.query("pythDexSummaryCache").collect();
+        const state = await ctx.db
+          .query("pythDexSyncState")
+          .withIndex("by_key", (q) => q.eq("key", "main"))
+          .unique();
+        return {
+          times: Object.fromEntries(docs.map((d) => [d.key, d.computedAt])),
+          lastLongCacheRefreshAt: state?.lastLongCacheRefreshAt,
+        };
+      });
+
+    const snap0 = await getCacheTimes();
+    expect(snap0.lastLongCacheRefreshAt).toBe(t0);
+    expect(snap0.times).toEqual({
+      "1h": t0,
+      "6h": t0,
+      "24h": t0,
+      "7d": t0,
+      "30d": t0,
+      all: t0,
+    });
+
+    // 2. +2m with 0 new trades -> short (<10m) & long (<60m) both fresh -> complete no-op skip!
+    const t2m = t0 + 2 * 60_000;
+    const rNoop = await t.mutation(internal.pythTrading.runIncrementalRollups, {
+      now: t2m,
+    });
+    expect(rNoop.processedCount).toBe(0);
+    expect(rNoop.refreshedCache).toBe(false);
+    expect((await getCacheTimes()).times).toEqual(snap0.times);
+
+    // 3. +4m with 1 new trade -> refreshes ONLY short windows (1h/6h/24h); long windows stay at t0!
+    const t4m = t0 + 4 * 60_000;
+    await t.mutation(internal.pythTrading.insertWebhookTrades, {
+      trades: [
+        makeBaseTrade({
+          signature: "SigRecent2",
+          slot: 21,
+          blockTime: t4m - 30_000,
+          kind: "BUY",
+          pythAmount: 300,
+          usdValue: 30,
+          trader: "RecentBuyer",
+        }),
+      ],
+      source: "webhook",
+      receivedAt: t4m,
+    });
+    const rShortTrade = await t.mutation(
+      internal.pythTrading.runIncrementalRollups,
+      { now: t4m },
+    );
+    expect(rShortTrade.processedCount).toBe(1);
+    expect(rShortTrade.refreshedCache).toBe(true);
+
+    const snap4m = await getCacheTimes();
+    expect(snap4m.lastLongCacheRefreshAt).toBe(t0);
+    expect(snap4m.times).toEqual({
+      "1h": t4m,
+      "6h": t4m,
+      "24h": t4m,
+      "7d": t0,
+      "30d": t0,
+      all: t0,
+    });
+
+    // Short 24h cache reflects the new trade (200 + 300 = 500) without >30d ancient trade
+    const ov24h = await t.query(api.pythTrading.overview, {
+      window: "24h",
+      to: t4m,
+    });
+    expect(ov24h.summary.buyPyth).toBe(500);
+
+    // Long "all" cache stays served cleanly from 1-doc cache at +30m (within 70m long TTL)
+    const ovAllCached = await t.query(api.pythTrading.overview, {
+      window: "all",
+      to: t0 + 30 * 60_000,
+    });
+    expect(ovAllCached.summary.buyPyth).toBe(1_200);
+
+    // 4. +14m (10m after t4m) with 0 new trades -> short caches stale (>=10m), refreshes ONLY short!
+    const t14m = t4m + 10 * 60_000;
+    const rShortStale = await t.mutation(
+      internal.pythTrading.runIncrementalRollups,
+      { now: t14m },
+    );
+    expect(rShortStale.processedCount).toBe(0);
+    expect(rShortStale.refreshedCache).toBe(true);
+    const snap14m = await getCacheTimes();
+    expect(snap14m.lastLongCacheRefreshAt).toBe(t0);
+    expect(snap14m.times).toEqual({
+      "1h": t14m,
+      "6h": t14m,
+      "24h": t14m,
+      "7d": t0,
+      "30d": t0,
+      all: t0,
+    });
+
+    // 5. +60m from t0 with 0 new trades -> long caches stale (>=60m) -> refreshes long & updates lastLongCacheRefreshAt!
+    const t60m = t0 + 60 * 60_000;
+    const rHourly = await t.mutation(
+      internal.pythTrading.runIncrementalRollups,
+      { now: t60m },
+    );
+    expect(rHourly.processedCount).toBe(0);
+    expect(rHourly.refreshedCache).toBe(true);
+    const snap60m = await getCacheTimes();
+    expect(snap60m.lastLongCacheRefreshAt).toBe(t60m);
+    expect(snap60m.times).toEqual({
+      "1h": t60m,
+      "6h": t60m,
+      "24h": t60m,
+      "7d": t60m,
+      "30d": t60m,
+      all: t60m,
+    });
+
+    // Long "all" cache now reflects both 40d-old trade (1000) + recent trades (200 + 300) = 1500
+    const ovAllUpdated = await t.query(api.pythTrading.overview, {
+      window: "all",
+      to: t60m,
+    });
+    expect(ovAllUpdated.summary.buyPyth).toBe(1_500);
+
+    // 6. +61m with force: true and 0 new trades -> bypasses both short & long TTL gates!
+    const t61m = t60m + 60_000;
+    const rForced = await t.mutation(
+      internal.pythTrading.runIncrementalRollups,
+      { now: t61m, force: true },
+    );
+    expect(rForced.processedCount).toBe(0);
+    expect(rForced.refreshedCache).toBe(true);
+    const snap61m = await getCacheTimes();
+    expect(snap61m.lastLongCacheRefreshAt).toBe(t61m);
+    expect(snap61m.times).toEqual({
+      "1h": t61m,
+      "6h": t61m,
+      "24h": t61m,
+      "7d": t61m,
+      "30d": t61m,
+      all: t61m,
+    });
+  });
+
+  it("never persists System-Program EOAs in pythKnownOwners, keeps them in webhook memory, and prunes legacy EOAs in bounded batches", async () => {
+    const SYSTEM_PROGRAM = "11111111111111111111111111111111";
+    const ORCA_PROGRAM = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc";
+    const t = convexTest(schema, modules);
+
+    // 1. insertWebhookTrades skips System-Program EOAs and persists only program PDAs
+    await t.mutation(internal.pythTrading.insertWebhookTrades, {
+      trades: [],
+      newOwners: [
+        { address: "DirectEoaWallet1", ownerProgram: SYSTEM_PROGRAM },
+        { address: "DirectPdaVault1", ownerProgram: ORCA_PROGRAM },
+      ],
+      source: "webhook",
+      receivedAt: 1_770_000_000_000,
+    });
+
+    const ownersAfterInsert = await t.run(async (ctx) =>
+      ctx.db.query("pythKnownOwners").collect(),
+    );
+    expect(
+      ownersAfterInsert.map((o) => ({
+        address: o.address,
+        ownerProgram: o.ownerProgram,
+      })),
+    ).toEqual([{ address: "DirectPdaVault1", ownerProgram: ORCA_PROGRAM }]);
+
+    // 2. pruneOldTrades cleans up legacy System-Program EOAs in bounded 200-row batches while preserving PDAs
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 205; i++) {
+        await ctx.db.insert("pythKnownOwners", {
+          address: `LegacyEoa_${i}`,
+          ownerProgram: SYSTEM_PROGRAM,
+          updatedAt: 1_760_000_000_000,
+        });
+      }
+    });
+
+    vi.useFakeTimers();
+    try {
+      const pruneNow = 1_770_000_000_000;
+      const pass1 = await t.mutation(internal.pythTrading.pruneOldTrades, {
+        now: pruneNow,
+      });
+      expect(pass1).toEqual({ deletedCount: 0, hasMore: true });
+      vi.clearAllTimers();
+
+      const midOwners = await t.run(async (ctx) =>
+        ctx.db.query("pythKnownOwners").collect(),
+      );
+      // 205 legacy EOAs - 200 deleted + 1 PDA = 6 remaining
+      expect(midOwners).toHaveLength(6);
+
+      const pass2 = await t.mutation(internal.pythTrading.pruneOldTrades, {
+        now: pruneNow,
+      });
+      expect(pass2).toEqual({ deletedCount: 0, hasMore: false });
+      vi.clearAllTimers();
+
+      const finalOwners = await t.run(async (ctx) =>
+        ctx.db.query("pythKnownOwners").collect(),
+      );
+      expect(
+        finalOwners.map((o) => ({
+          address: o.address,
+          ownerProgram: o.ownerProgram,
+        })),
+      ).toEqual([{ address: "DirectPdaVault1", ownerProgram: ORCA_PROGRAM }]);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+
+    // 3. POST /helius/pyth-trades caches System-Program EOAs in memory (no repeat RPC) without writing them to DB
+    const prevSecret = process.env.HELIUS_WEBHOOK_SECRET;
+    const prevToggle = process.env.PYTH_TRADING_SYNC_ENABLED;
+    const prevHeliusKey = process.env.HELIUS_API_KEY;
+    let getMultipleAccountsCalls = 0;
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input, init) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("coins.llama.fi") || url.includes("coingecko")) {
+          return new Response(
+            JSON.stringify({
+              coins: {
+                "coingecko:solana": { price: 150 },
+                "coingecko:pyth-network": { price: 0.1 },
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        if (body?.method === "getMultipleAccounts") {
+          getMultipleAccountsCalls += 1;
+          const addrs: string[] = body.params?.[0] ?? [];
+          const value = addrs.map((addr) => {
+            if (addr === "WebhookEoaTrader99") {
+              return { owner: SYSTEM_PROGRAM, data: ["", "base64"] };
+            }
+            if (addr === "WebhookBotPda99") {
+              return { owner: ORCA_PROGRAM, data: ["", "base64"] };
+            }
+            return null;
+          });
+          return new Response(
+            JSON.stringify({ jsonrpc: "2.0", id: body.id ?? 1, result: { value } }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      });
+
+    vi.useFakeTimers();
+    try {
+      // Advance fake clock well past 30m CONTEXT_CACHE_TTL_MS so http.ts reloads fresh context for this test
+      vi.setSystemTime(Date.now() + 45 * 60_000);
+      process.env.HELIUS_WEBHOOK_SECRET = "eoa-test-secret";
+      process.env.HELIUS_API_KEY = "dummy-helius-key";
+      process.env.PYTH_TRADING_SYNC_ENABLED = "true";
+
+      await t.mutation(internal.pythTrading.upsertPools, {
+        discoveredAt: 1_000,
+        pools: [
+          {
+            poolAddress: "PoolOrcaEoaTest",
+            dex: "Orca",
+            poolType: "Whirlpool",
+            quoteMint: USDC_MINT,
+            quoteSymbol: "USDC",
+            pythVaults: ["VaultOrcaEoaPyth"],
+            liquidityUsd: 100_000,
+            volume24hUsd: 250_000,
+          },
+        ],
+      });
+
+      const makeSponsoredSwap = (sig: string) => [
+        {
+          slot: 900,
+          blockTime: 1_770_000_020,
+          transaction: {
+            signatures: [sig],
+            message: {
+              header: { numRequiredSignatures: 1 },
+              accountKeys: [
+                "KeeperFeePayer99",
+                "TraderPythAta99",
+                "TraderUsdcAta99",
+                "VaultOrcaEoaPyth",
+                "VaultOrcaEoaUsdc",
+                "PoolOrcaEoaTest",
+                "WebhookBotPda99",
+              ],
+              instructions: [{ programIdIndex: 7 }],
+            },
+          },
+          meta: {
+            err: null,
+            fee: 5000,
+            loadedAddresses: {
+              writable: [],
+              readonly: [
+                "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
+                ORCA_PROGRAM,
+              ],
+            },
+            innerInstructions: [
+              { index: 0, instructions: [{ programIdIndex: 8 }] },
+            ],
+            preTokenBalances: [
+              {
+                accountIndex: 1,
+                mint: PYTH_MINT,
+                owner: "WebhookEoaTrader99",
+                uiTokenAmount: { amount: "0", decimals: 6 },
+              },
+              {
+                accountIndex: 2,
+                mint: USDC_MINT,
+                owner: "WebhookEoaTrader99",
+                uiTokenAmount: { amount: "10000000", decimals: 6 },
+              },
+              {
+                accountIndex: 3,
+                mint: PYTH_MINT,
+                owner: "WebhookBotPda99",
+                uiTokenAmount: { amount: "500000000", decimals: 6 },
+              },
+              {
+                accountIndex: 4,
+                mint: USDC_MINT,
+                owner: "WebhookBotPda99",
+                uiTokenAmount: { amount: "50000000", decimals: 6 },
+              },
+            ],
+            postTokenBalances: [
+              {
+                accountIndex: 1,
+                mint: PYTH_MINT,
+                owner: "WebhookEoaTrader99",
+                uiTokenAmount: { amount: "100000000", decimals: 6 },
+              },
+              {
+                accountIndex: 2,
+                mint: USDC_MINT,
+                owner: "WebhookEoaTrader99",
+                uiTokenAmount: { amount: "0", decimals: 6 },
+              },
+              {
+                accountIndex: 3,
+                mint: PYTH_MINT,
+                owner: "WebhookBotPda99",
+                uiTokenAmount: { amount: "400000000", decimals: 6 },
+              },
+              {
+                accountIndex: 4,
+                mint: USDC_MINT,
+                owner: "WebhookBotPda99",
+                uiTokenAmount: { amount: "60000000", decimals: 6 },
+              },
+            ],
+          },
+        },
+      ];
+
+      // First webhook resolves both WebhookEoaTrader99 (System Program) and WebhookBotPda99 (Orca PDA)
+      const res1 = await t.fetch("/helius/pyth-trades", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "eoa-test-secret",
+        },
+        body: JSON.stringify(makeSponsoredSwap("WebhookEoaSig1")),
+      });
+      expect(res1.status).toBe(200);
+      expect(getMultipleAccountsCalls).toBe(1);
+
+      // DB contains ONLY the PDA (WebhookBotPda99 + DirectPdaVault1), NEVER WebhookEoaTrader99
+      const dbOwners = await t.run(async (ctx) =>
+        ctx.db.query("pythKnownOwners").collect(),
+      );
+      expect(dbOwners.map((o) => o.address).sort()).toEqual([
+        "DirectPdaVault1",
+        "WebhookBotPda99",
+      ]);
+
+      // Second webhook with same EOA hits in-memory cache -> ZERO additional RPC calls!
+      const res2 = await t.fetch("/helius/pyth-trades", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "eoa-test-secret",
+        },
+        body: JSON.stringify(makeSponsoredSwap("WebhookEoaSig2")),
+      });
+      expect(res2.status).toBe(200);
+      expect(getMultipleAccountsCalls).toBe(1);
+    } finally {
+      fetchSpy.mockRestore();
+      if (prevSecret === undefined) delete process.env.HELIUS_WEBHOOK_SECRET;
+      else process.env.HELIUS_WEBHOOK_SECRET = prevSecret;
+      if (prevToggle === undefined) delete process.env.PYTH_TRADING_SYNC_ENABLED;
+      else process.env.PYTH_TRADING_SYNC_ENABLED = prevToggle;
+      if (prevHeliusKey === undefined) delete process.env.HELIUS_API_KEY;
+      else process.env.HELIUS_API_KEY = prevHeliusKey;
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves PYTH_TRADING_SYNC_ENABLED=false pause guards across discoverPools and syncTrades actions", async () => {
+    const t = convexTest(schema, modules);
+    const prevToggle = process.env.PYTH_TRADING_SYNC_ENABLED;
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+    try {
+      process.env.PYTH_TRADING_SYNC_ENABLED = "false";
+
+      const discovered = await t.action(
+        internal.pythTradingSync.discoverPools,
+        {},
+      );
+      expect(discovered).toEqual({ discoveredCount: 0 });
+
+      const synced = await t.action(internal.pythTradingSync.syncTrades, {});
+      expect(synced).toEqual({
+        poolsPolled: 0,
+        checkedSignatures: 0,
+        newTrades: 0,
+      });
+
+      // Zero outbound HTTP/RPC calls while paused
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+      if (prevToggle === undefined) delete process.env.PYTH_TRADING_SYNC_ENABLED;
+      else process.env.PYTH_TRADING_SYNC_ENABLED = prevToggle;
+    }
+  });
 });

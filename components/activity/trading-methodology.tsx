@@ -40,7 +40,7 @@ export function TradingMethodology() {
           </section>
           <section className="space-y-2">
             <h3 className="font-medium text-violet-200">
-              2. Live Helius Raw Webhook push &amp; 30m/60m reconciliation
+              2. Live Helius Raw Webhook push &amp; 60m/120m reconciliation
             </h3>
             <p>
               Successful transactions touching any tracked PYTH vault are pushed
@@ -49,8 +49,9 @@ export function TradingMethodology() {
               program IDs), and classified from actual SPL token and native SOL
               balance deltas without extra `getTransaction` RPC calls. As a
               completeness safety net, Convex reconciles Tier-1 pools (top 3)
-              every 30 minutes and Tier-2 pools (#4–#30) every 60 minutes,
-              fetching only signatures missed by webhook delivery.
+              every 60 minutes (hourly) and Tier-2 pools (#4–#30) every 120
+              minutes (2-hour cadence), fetching only signatures missed by
+              webhook delivery.
             </p>
           </section>
         </div>

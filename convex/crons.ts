@@ -53,7 +53,7 @@ crons.interval(
 
 crons.interval(
   "reconcile pyth dex trades",
-  { minutes: 30 },
+  { minutes: 60 },
   internal.pythTradingSync.syncTrades,
   {}
 );

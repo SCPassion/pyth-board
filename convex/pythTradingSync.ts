@@ -28,9 +28,10 @@ import type {
 const MAX_SIGNATURES_PER_SYNC = 100;
 const PER_POOL_SIGNATURE_BUDGET = 60;
 const TIER1_POOL_COUNT = 3;
-// Reconciliation safety net: Tier 1 (top 3) runs every 30m cron tick; Tier 2
-// (#4-#30) runs every 60m (58m threshold avoids jitter skipping a 30m tick).
-const TIER2_POLL_INTERVAL_MS = 58 * 60_000;
+// Reconciliation safety net: Tier 1 (top 3) runs every 60m cron tick; Tier 2
+// (#4-#30) runs every 120m (118m threshold avoids jitter skipping a 60m tick).
+const TIER2_POLL_INTERVAL_MS = 118 * 60_000;
+const SYSTEM_PROGRAM_ID = "11111111111111111111111111111111";
 const SIGNATURE_DEDUPE_CHUNK_SIZE = 500;
 const INITIAL_POOL_SIGNATURE_LIMIT = 15;
 const INCREMENTAL_POOL_SIGNATURE_LIMIT = 100;
@@ -205,8 +206,8 @@ async function runTradeSync(
     );
 
     // Assign reconciliation tiers by 24h volume descending:
-    // - Tier 1 (top 3 pools): reconciled every 30-minute tick (or forced)
-    // - Tier 2 (pools #4-#30): reconciled every 60 minutes (or never synced / forced)
+    // - Tier 1 (top 3 pools): reconciled every 60-minute tick (or forced)
+    // - Tier 2 (pools #4-#30): reconciled every 120 minutes (or never synced / forced)
     // Sort due pools least-recently-synced first to prevent starvation.
     const poolsByVolume = [...pools].sort(
       (a, b) => b.volume24hUsd - a.volume24hUsd,
@@ -492,7 +493,9 @@ async function runTradeSync(
       ]);
       for (const [address, ownerProgram] of fetchedOwners.entries()) {
         knownOwnersMap.set(address, ownerProgram);
-        newOwners.push({ address, ownerProgram });
+        if (ownerProgram !== SYSTEM_PROGRAM_ID) {
+          newOwners.push({ address, ownerProgram });
+        }
       }
     }
 

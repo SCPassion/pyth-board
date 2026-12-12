@@ -368,7 +368,7 @@ describe("helius-webhook helpers", () => {
     expect(fetcher).toHaveBeenCalledTimes(3);
 
     const [calledUrl, calledInit] = fetcher.mock.calls[2];
-    expect(calledUrl).toBe("https://api.helius.dev/v0/webhooks/wh-123?api-key=test-key");
+    expect(calledUrl).toBe("https://api.helius.xyz/v0/webhooks/wh-123?api-key=test-key");
     expect(calledInit?.method).toBe("PUT");
     expect(JSON.parse(String(calledInit?.body))).toEqual({
       webhookURL: "https://example.convex.site/helius/pyth-trades",

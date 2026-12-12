@@ -16,9 +16,11 @@ import type {
 } from "../lib/trading/types";
 
 const MAX_WEBHOOK_BODY_BYTES = 4 * 1024 * 1024; // 4 MiB
-const CONTEXT_CACHE_TTL_MS = 5 * 60_000;
+const CONTEXT_CACHE_TTL_MS = 30 * 60_000;
 const PRICE_FETCH_TIMEOUT_MS = 400;
 const OWNER_FETCH_TIMEOUT_MS = 450;
+const SYSTEM_PROGRAM_ID = "11111111111111111111111111111111";
+const MAX_IN_MEMORY_KNOWN_OWNERS = 5_000;
 
 interface WebhookContextCache {
   fetchedAt: number;
@@ -208,6 +210,16 @@ http.route({
       }
 
       const knownOwners = new Map<string, string>();
+      // Retain in-memory System-Program EOA lookups across 30m context refreshes
+      // so active EOAs never re-hit RPC while staying out of the DB table.
+      if (cachedContext) {
+        for (const [address, ownerProgram] of cachedContext.knownOwners.entries()) {
+          if (ownerProgram === SYSTEM_PROGRAM_ID) {
+            knownOwners.set(address, ownerProgram);
+            if (knownOwners.size >= MAX_IN_MEMORY_KNOWN_OWNERS) break;
+          }
+        }
+      }
       for (const item of dbContext.knownOwners) {
         knownOwners.set(item.address, item.ownerProgram);
       }
@@ -249,8 +261,17 @@ http.route({
           { baseDelayMs: 50 },
         );
         for (const [address, ownerProgram] of resolved.entries()) {
-          context.knownOwners.set(address, ownerProgram);
-          newOwners.push({ address, ownerProgram });
+          if (
+            ownerProgram !== SYSTEM_PROGRAM_ID ||
+            context.knownOwners.size < MAX_IN_MEMORY_KNOWN_OWNERS
+          ) {
+            context.knownOwners.set(address, ownerProgram);
+          }
+          // Only persist non-System-Program accounts (PDAs / program-owned) in
+          // pythKnownOwners DB table; EOAs stay in isolate memory only.
+          if (ownerProgram !== SYSTEM_PROGRAM_ID) {
+            newOwners.push({ address, ownerProgram });
+          }
         }
       } catch {
         // Stay well within Helius's 1s SLA; reconciliation safety net catches edge cases.

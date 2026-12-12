@@ -7,6 +7,7 @@ import {
   query,
 } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { tradeKindValidator } from "./schema";
 import {
@@ -23,24 +24,40 @@ const TRIGGER_SYNC_PRELOCK_MS = 30_000;
 const MAX_BREAKDOWN_TRADES = 2_000;
 const MAX_OVERVIEW_TRADES = 2_000;
 const MAX_OVERVIEW_BUCKETS = 9_000;
+const MAX_SHORT_FLOW_BUCKETS = 100;
+const MAX_SHORT_NAMED_BUCKETS = 1_000;
+const MAX_SHORT_TRADER_BUCKETS = 2_500;
+const MAX_LONG_FLOW_BUCKETS = 2_500;
+const MAX_LONG_NAMED_BUCKETS = 3_000;
+const MAX_LONG_TRADER_BUCKETS = 3_000;
 const MAX_FILTER_SIGNATURES = 500;
 const FILTER_SIGNATURES_CHUNK_SIZE = 100;
 const DEFAULT_TRADE_RETENTION_DAYS = 7;
 const DEFAULT_PRUNE_BATCH_SIZE = 500;
+const LEGACY_EOA_PRUNE_BATCH_SIZE = 200;
 const HYSTERESIS_EXIT_CYCLES = 4;
 const ROLLUP_BATCH_SIZE = 500;
 const MAX_KNOWN_OWNERS = 2_000;
-const SUMMARY_CACHE_FRESH_MS = 10 * 60_000;
-const SUMMARY_CACHE_REFRESH_MS = 2 * 60_000;
+const SYSTEM_PROGRAM_ID = "11111111111111111111111111111111";
+const SHORT_CACHE_FRESH_MS = 12 * 60_000;
+const SHORT_CACHE_NOOP_REFRESH_MS = 10 * 60_000;
+const LONG_CACHE_REFRESH_MS = 60 * 60_000;
+const LONG_CACHE_FRESH_MS = 70 * 60_000;
 
+const SHORT_WINDOWS = ["1h", "6h", "24h"] as const;
+const LONG_WINDOWS = ["7d", "30d", "all"] as const;
 const ALL_WINDOWS: readonly TradeWindow[] = [
-  "1h",
-  "6h",
-  "24h",
-  "7d",
-  "30d",
-  "all",
+  ...SHORT_WINDOWS,
+  ...LONG_WINDOWS,
 ];
+
+function isLongWindow(window: TradeWindow): boolean {
+  return window === "7d" || window === "30d" || window === "all";
+}
+
+function summaryCacheFreshMs(window: TradeWindow): number {
+  return isLongWindow(window) ? LONG_CACHE_FRESH_MS : SHORT_CACHE_FRESH_MS;
+}
 
 const windowValidator = v.union(
   v.literal("1h"),
@@ -1075,6 +1092,16 @@ async function computeBreakdown(
   let traderBuckets: TraderBucketDoc[] = [];
   const edgeTrades: TradeSliceDoc[] = [];
 
+  const flowLimit = isLongWindow(window)
+    ? MAX_LONG_FLOW_BUCKETS
+    : MAX_SHORT_FLOW_BUCKETS;
+  const namedLimit = isLongWindow(window)
+    ? MAX_LONG_NAMED_BUCKETS
+    : MAX_SHORT_NAMED_BUCKETS;
+  const traderLimit = isLongWindow(window)
+    ? MAX_LONG_TRADER_BUCKETS
+    : MAX_SHORT_TRADER_BUCKETS;
+
   if (window !== "1h") {
     const startBucket = window === "all" ? 0 : hourStart(from);
     const endBucket = hourStart(to);
@@ -1090,28 +1117,28 @@ async function computeBreakdown(
             q.gte("bucketStart", startDay).lt("bucketStart", endDayExclusive),
           )
           .order("desc")
-          .take(MAX_OVERVIEW_BUCKETS),
+          .take(flowLimit),
         ctx.db
           .query("pythDexVenueBuckets")
           .withIndex("by_bucketStart", (q) =>
             q.gte("bucketStart", startBucket).lte("bucketStart", endBucket),
           )
           .order("desc")
-          .take(MAX_OVERVIEW_BUCKETS),
+          .take(namedLimit),
         ctx.db
           .query("pythDexRouterBuckets")
           .withIndex("by_bucketStart", (q) =>
             q.gte("bucketStart", startBucket).lte("bucketStart", endBucket),
           )
           .order("desc")
-          .take(MAX_OVERVIEW_BUCKETS),
+          .take(namedLimit),
         ctx.db
           .query("pythDexTraderBuckets")
           .withIndex("by_dayStart", (q) =>
             q.gte("dayStart", startDay).lte("dayStart", endDay),
           )
           .order("desc")
-          .take(MAX_OVERVIEW_BUCKETS),
+          .take(traderLimit),
       ]);
 
     const venueHours = new Set(venueBuckets.map((b) => b.bucketStart));
@@ -1153,13 +1180,13 @@ async function computeBreakdown(
     to,
     includeNonDirectional,
     dayFlowBuckets,
-    dayFlowComplete: dayFlowBuckets.length < MAX_OVERVIEW_BUCKETS,
+    dayFlowComplete: dayFlowBuckets.length < flowLimit,
     venueBuckets,
-    venueBucketsComplete: venueBuckets.length < MAX_OVERVIEW_BUCKETS,
+    venueBucketsComplete: venueBuckets.length < namedLimit,
     routerBuckets,
-    routerBucketsComplete: routerBuckets.length < MAX_OVERVIEW_BUCKETS,
+    routerBucketsComplete: routerBuckets.length < namedLimit,
     traderBuckets,
-    traderBucketsComplete: traderBuckets.length < MAX_OVERVIEW_BUCKETS,
+    traderBucketsComplete: traderBuckets.length < traderLimit,
     edgeTrades,
     scannedTrades: null,
   });
@@ -1182,105 +1209,265 @@ async function computeBreakdown(
     to,
     includeNonDirectional,
     dayFlowBuckets,
-    dayFlowComplete: dayFlowBuckets.length < MAX_OVERVIEW_BUCKETS,
+    dayFlowComplete: dayFlowBuckets.length < flowLimit,
     venueBuckets,
-    venueBucketsComplete: venueBuckets.length < MAX_OVERVIEW_BUCKETS,
+    venueBucketsComplete: venueBuckets.length < namedLimit,
     routerBuckets,
-    routerBucketsComplete: routerBuckets.length < MAX_OVERVIEW_BUCKETS,
+    routerBucketsComplete: routerBuckets.length < namedLimit,
     traderBuckets,
-    traderBucketsComplete: traderBuckets.length < MAX_OVERVIEW_BUCKETS,
+    traderBucketsComplete: traderBuckets.length < traderLimit,
     edgeTrades,
     scannedTrades,
   });
 }
 
-async function refreshAllSummaryCaches(
+async function refreshSummaryCaches(
   ctx: MutationCtx,
   now: number,
+  options: {
+    refreshShort: boolean;
+    refreshLong: boolean;
+    cacheByKey: Map<string, Doc<"pythDexSummaryCache">>;
+  },
 ): Promise<void> {
-  // Single-pass reads across all rollup tables shared by all 6 window snapshots.
-  const [allFlowBuckets, allVenueBuckets, allRouterBuckets, allTraderBuckets] =
-    await Promise.all([
+  const { refreshShort, refreshLong, cacheByKey } = options;
+  const windowsToRefresh: TradeWindow[] = [
+    ...(refreshShort ? SHORT_WINDOWS : []),
+    ...(refreshLong ? LONG_WINDOWS : []),
+  ];
+  if (windowsToRefresh.length === 0) return;
+
+  const endBucket = hourStart(now);
+  const endDay = dayStart(now);
+
+  let loadedFlowBuckets: FlowBucketDoc[];
+  let loadedVenueBuckets: NamedBucketDoc[];
+  let loadedRouterBuckets: NamedBucketDoc[];
+  let loadedTraderBuckets: TraderBucketDoc[];
+  let flowCompleteAll: boolean;
+  let venueCompleteAll: boolean;
+  let routerCompleteAll: boolean;
+  let traderCompleteAll: boolean;
+
+  if (!refreshLong) {
+    // Short-window-only refresh: read ONLY indexed recent buckets (24h/48h) so
+    // the 2m rollup cron never scans full historical rollup tables.
+    const from24h = resolveFrom("24h", now);
+    const shortBucketStart = hourStart(from24h);
+    const shortDayStart = dayStart(from24h);
+
+    [
+      loadedFlowBuckets,
+      loadedVenueBuckets,
+      loadedRouterBuckets,
+      loadedTraderBuckets,
+    ] = await Promise.all([
       ctx.db
         .query("pythDexBuckets")
-        .withIndex("by_bucketStart")
+        .withIndex("by_bucketStart", (q) =>
+          q.gte("bucketStart", shortDayStart).lte("bucketStart", endBucket),
+        )
         .order("desc")
-        .take(MAX_OVERVIEW_BUCKETS),
+        .take(MAX_SHORT_FLOW_BUCKETS),
       ctx.db
         .query("pythDexVenueBuckets")
-        .withIndex("by_bucketStart")
+        .withIndex("by_bucketStart", (q) =>
+          q.gte("bucketStart", shortBucketStart).lte("bucketStart", endBucket),
+        )
         .order("desc")
-        .take(MAX_OVERVIEW_BUCKETS),
+        .take(MAX_SHORT_NAMED_BUCKETS),
       ctx.db
         .query("pythDexRouterBuckets")
-        .withIndex("by_bucketStart")
+        .withIndex("by_bucketStart", (q) =>
+          q.gte("bucketStart", shortBucketStart).lte("bucketStart", endBucket),
+        )
         .order("desc")
-        .take(MAX_OVERVIEW_BUCKETS),
+        .take(MAX_SHORT_NAMED_BUCKETS),
       ctx.db
         .query("pythDexTraderBuckets")
-        .withIndex("by_dayStart")
+        .withIndex("by_dayStart", (q) =>
+          q.gte("dayStart", shortDayStart).lte("dayStart", endDay),
+        )
         .order("desc")
-        .take(MAX_OVERVIEW_BUCKETS),
+        .take(MAX_SHORT_TRADER_BUCKETS),
     ]);
 
-  const flowCompleteAll = allFlowBuckets.length < MAX_OVERVIEW_BUCKETS;
-  const venueCompleteAll = allVenueBuckets.length < MAX_OVERVIEW_BUCKETS;
-  const routerCompleteAll = allRouterBuckets.length < MAX_OVERVIEW_BUCKETS;
-  const traderCompleteAll = allTraderBuckets.length < MAX_OVERVIEW_BUCKETS;
-  const flowBucketStarts = new Set(allFlowBuckets.map((b) => b.bucketStart));
+    flowCompleteAll = loadedFlowBuckets.length < MAX_SHORT_FLOW_BUCKETS;
+    venueCompleteAll = loadedVenueBuckets.length < MAX_SHORT_NAMED_BUCKETS;
+    routerCompleteAll = loadedRouterBuckets.length < MAX_SHORT_NAMED_BUCKETS;
+    traderCompleteAll = loadedTraderBuckets.length < MAX_SHORT_TRADER_BUCKETS;
+  } else {
+    // Long-window refresh (hourly / forced): read indexed 30d buckets first, then
+    // bound older-than-30d reads for "all" within remaining per-table budgets so
+    // a single mutation stays well below Convex's 16,384-doc transaction limit.
+    const from30d = resolveFrom("30d", now);
+    const startBucket30d = hourStart(from30d);
+    const startDay30d = dayStart(from30d);
 
-  const from1h = resolveFrom("1h", now);
-  const trades1h = await ctx.db
-    .query("pythDexTrades")
-    .withIndex("by_blockTime", (q) =>
-      q.gte("blockTime", from1h).lte("blockTime", now),
-    )
-    .order("desc")
-    .take(MAX_OVERVIEW_TRADES);
+    const [flow30d, venue30d, router30d, trader30d] = await Promise.all([
+      ctx.db
+        .query("pythDexBuckets")
+        .withIndex("by_bucketStart", (q) =>
+          q.gte("bucketStart", startDay30d).lte("bucketStart", endBucket),
+        )
+        .order("desc")
+        .take(MAX_LONG_FLOW_BUCKETS),
+      ctx.db
+        .query("pythDexVenueBuckets")
+        .withIndex("by_bucketStart", (q) =>
+          q.gte("bucketStart", startBucket30d).lte("bucketStart", endBucket),
+        )
+        .order("desc")
+        .take(MAX_LONG_NAMED_BUCKETS),
+      ctx.db
+        .query("pythDexRouterBuckets")
+        .withIndex("by_bucketStart", (q) =>
+          q.gte("bucketStart", startBucket30d).lte("bucketStart", endBucket),
+        )
+        .order("desc")
+        .take(MAX_LONG_NAMED_BUCKETS),
+      ctx.db
+        .query("pythDexTraderBuckets")
+        .withIndex("by_dayStart", (q) =>
+          q.gte("dayStart", startDay30d).lte("dayStart", endDay),
+        )
+        .order("desc")
+        .take(MAX_LONG_TRADER_BUCKETS),
+    ]);
 
-  // Pre-fetch edge trades for 6h and 24h partial boundary hours.
-  const endBucket = hourStart(now);
-  const endBucketExclusive = endBucket + HOUR_MS;
+    const remFlow = MAX_LONG_FLOW_BUCKETS - flow30d.length;
+    const remVenue = MAX_LONG_NAMED_BUCKETS - venue30d.length;
+    const remRouter = MAX_LONG_NAMED_BUCKETS - router30d.length;
+    const remTrader = MAX_LONG_TRADER_BUCKETS - trader30d.length;
+
+    const [flowOlder, venueOlder, routerOlder, traderOlder] = await Promise.all(
+      [
+        remFlow > 0
+          ? ctx.db
+              .query("pythDexBuckets")
+              .withIndex("by_bucketStart", (q) =>
+                q.lt("bucketStart", startDay30d),
+              )
+              .order("desc")
+              .take(remFlow)
+          : Promise.resolve([]),
+        remVenue > 0
+          ? ctx.db
+              .query("pythDexVenueBuckets")
+              .withIndex("by_bucketStart", (q) =>
+                q.lt("bucketStart", startBucket30d),
+              )
+              .order("desc")
+              .take(remVenue)
+          : Promise.resolve([]),
+        remRouter > 0
+          ? ctx.db
+              .query("pythDexRouterBuckets")
+              .withIndex("by_bucketStart", (q) =>
+                q.lt("bucketStart", startBucket30d),
+              )
+              .order("desc")
+              .take(remRouter)
+          : Promise.resolve([]),
+        remTrader > 0
+          ? ctx.db
+              .query("pythDexTraderBuckets")
+              .withIndex("by_dayStart", (q) => q.lt("dayStart", startDay30d))
+              .order("desc")
+              .take(remTrader)
+          : Promise.resolve([]),
+      ],
+    );
+
+    loadedFlowBuckets = [...flow30d, ...flowOlder];
+    loadedVenueBuckets = [...venue30d, ...venueOlder];
+    loadedRouterBuckets = [...router30d, ...routerOlder];
+    loadedTraderBuckets = [...trader30d, ...traderOlder];
+
+    flowCompleteAll = loadedFlowBuckets.length < MAX_LONG_FLOW_BUCKETS;
+    venueCompleteAll = loadedVenueBuckets.length < MAX_LONG_NAMED_BUCKETS;
+    routerCompleteAll = loadedRouterBuckets.length < MAX_LONG_NAMED_BUCKETS;
+    traderCompleteAll = loadedTraderBuckets.length < MAX_LONG_TRADER_BUCKETS;
+  }
+
+  const flowBucketStarts = new Set(loadedFlowBuckets.map((b) => b.bucketStart));
+
+  let trades1h: TradeSliceDoc[] = [];
   let postEdgeTrades: TradeSliceDoc[] = [];
   let postEdgeTruncated = false;
-  if (now + 1 < endBucketExclusive && flowBucketStarts.has(endBucket)) {
-    postEdgeTrades = await ctx.db
+  let preEdge6h: { trades: TradeSliceDoc[]; truncated: boolean } = {
+    trades: [],
+    truncated: false,
+  };
+  let preEdge24h: { trades: TradeSliceDoc[]; truncated: boolean } = {
+    trades: [],
+    truncated: false,
+  };
+
+  if (refreshShort) {
+    const from1h = resolveFrom("1h", now);
+    trades1h = await ctx.db
       .query("pythDexTrades")
       .withIndex("by_blockTime", (q) =>
-        q.gt("blockTime", now).lt("blockTime", endBucketExclusive),
+        q.gte("blockTime", from1h).lte("blockTime", now),
       )
+      .order("desc")
       .take(MAX_OVERVIEW_TRADES);
-    postEdgeTruncated = postEdgeTrades.length === MAX_OVERVIEW_TRADES;
-  }
 
-  async function fetchPreEdge(fromMs: number): Promise<{
-    trades: TradeSliceDoc[];
-    truncated: boolean;
-  }> {
-    const startBucket = hourStart(fromMs);
-    if (fromMs <= startBucket || !flowBucketStarts.has(startBucket)) {
-      return { trades: [], truncated: false };
+    const endBucketExclusive = endBucket + HOUR_MS;
+    if (now + 1 < endBucketExclusive && flowBucketStarts.has(endBucket)) {
+      postEdgeTrades = await ctx.db
+        .query("pythDexTrades")
+        .withIndex("by_blockTime", (q) =>
+          q.gt("blockTime", now).lt("blockTime", endBucketExclusive),
+        )
+        .take(MAX_OVERVIEW_TRADES);
+      postEdgeTruncated = postEdgeTrades.length === MAX_OVERVIEW_TRADES;
     }
-    const rows = await ctx.db
-      .query("pythDexTrades")
-      .withIndex("by_blockTime", (q) =>
-        q.gte("blockTime", startBucket).lt("blockTime", fromMs),
-      )
-      .take(MAX_OVERVIEW_TRADES);
-    return { trades: rows, truncated: rows.length === MAX_OVERVIEW_TRADES };
+
+    const fetchPreEdge = async (
+      fromMs: number,
+    ): Promise<{ trades: TradeSliceDoc[]; truncated: boolean }> => {
+      const startBucket = hourStart(fromMs);
+      if (fromMs <= startBucket || !flowBucketStarts.has(startBucket)) {
+        return { trades: [], truncated: false };
+      }
+      const rows = await ctx.db
+        .query("pythDexTrades")
+        .withIndex("by_blockTime", (q) =>
+          q.gte("blockTime", startBucket).lt("blockTime", fromMs),
+        )
+        .take(MAX_OVERVIEW_TRADES);
+      return { trades: rows, truncated: rows.length === MAX_OVERVIEW_TRADES };
+    };
+
+    [preEdge6h, preEdge24h] = await Promise.all([
+      fetchPreEdge(resolveFrom("6h", now)),
+      fetchPreEdge(resolveFrom("24h", now)),
+    ]);
   }
 
-  const [preEdge6h, preEdge24h] = await Promise.all([
-    fetchPreEdge(resolveFrom("6h", now)),
-    fetchPreEdge(resolveFrom("24h", now)),
-  ]);
+  // Lazy shared fallback trade scan (at most 1 read of MAX_BREAKDOWN_TRADES across
+  // all windows in this refresh) if any window has incomplete rollups.
+  let sharedFallbackTrades: TradeSliceDoc[] | null = null;
+  const fallbackFloor = refreshLong ? 0 : resolveFrom("24h", now);
+  const getFallbackTradesForWindow = async (
+    fromMs: number,
+  ): Promise<TradeSliceDoc[]> => {
+    if (sharedFallbackTrades === null) {
+      sharedFallbackTrades = await ctx.db
+        .query("pythDexTrades")
+        .withIndex("by_blockTime", (q) =>
+          q.gte("blockTime", fallbackFloor).lte("blockTime", now),
+        )
+        .order("desc")
+        .take(MAX_BREAKDOWN_TRADES);
+    }
+    if (fromMs <= fallbackFloor) return sharedFallbackTrades;
+    return sharedFallbackTrades.filter((t) => t.blockTime >= fromMs);
+  };
 
-  const existingCaches = await ctx.db
-    .query("pythDexSummaryCache")
-    .take(ALL_WINDOWS.length + 10);
-  const cacheByKey = new Map(existingCaches.map((doc) => [doc.key, doc]));
-
-  for (const win of ALL_WINDOWS) {
+  for (const win of windowsToRefresh) {
     const from = resolveFrom(win, now);
     let overviewResult: OverviewResult;
     let breakdownDirResult: BreakdownResult;
@@ -1323,22 +1510,21 @@ async function refreshAllSummaryCaches(
     } else {
       const startBucket = win === "all" ? 0 : hourStart(from);
       const startDay = win === "all" ? 0 : dayStart(from);
-      const endDay = dayStart(now);
       const endDayExclusive = endDay + DAY_MS;
 
-      const winBuckets = allFlowBuckets.filter(
+      const winBuckets = loadedFlowBuckets.filter(
         (b) => b.bucketStart >= startBucket && b.bucketStart <= endBucket,
       );
-      const dayFlowBuckets = allFlowBuckets.filter(
+      const dayFlowBuckets = loadedFlowBuckets.filter(
         (b) => b.bucketStart >= startDay && b.bucketStart < endDayExclusive,
       );
-      const venueBuckets = allVenueBuckets.filter(
+      const venueBuckets = loadedVenueBuckets.filter(
         (b) => b.bucketStart >= startBucket && b.bucketStart <= endBucket,
       );
-      const routerBuckets = allRouterBuckets.filter(
+      const routerBuckets = loadedRouterBuckets.filter(
         (b) => b.bucketStart >= startBucket && b.bucketStart <= endBucket,
       );
-      const traderBuckets = allTraderBuckets.filter(
+      const traderBuckets = loadedTraderBuckets.filter(
         (b) => b.dayStart >= startDay && b.dayStart <= endDay,
       );
 
@@ -1358,8 +1544,8 @@ async function refreshAllSummaryCaches(
           : false;
 
       const oldestFlow =
-        allFlowBuckets.length > 0
-          ? allFlowBuckets[allFlowBuckets.length - 1].bucketStart
+        loadedFlowBuckets.length > 0
+          ? loadedFlowBuckets[loadedFlowBuckets.length - 1].bucketStart
           : 0;
       const bucketsHitCap =
         !flowCompleteAll && (win === "all" || oldestFlow > startBucket);
@@ -1367,25 +1553,25 @@ async function refreshAllSummaryCaches(
         flowCompleteAll || (win !== "all" && oldestFlow <= startDay);
 
       const oldestVenue =
-        allVenueBuckets.length > 0
-          ? allVenueBuckets[allVenueBuckets.length - 1].bucketStart
+        loadedVenueBuckets.length > 0
+          ? loadedVenueBuckets[loadedVenueBuckets.length - 1].bucketStart
           : 0;
       const venueBucketsComplete =
-        venueCompleteAll || (win !== "all" && oldestVenue <= startBucket);
+        venueCompleteAll || (win !== "all" && oldestVenue < startBucket);
 
       const oldestRouter =
-        allRouterBuckets.length > 0
-          ? allRouterBuckets[allRouterBuckets.length - 1].bucketStart
+        loadedRouterBuckets.length > 0
+          ? loadedRouterBuckets[loadedRouterBuckets.length - 1].bucketStart
           : 0;
       const routerBucketsComplete =
-        routerCompleteAll || (win !== "all" && oldestRouter <= startBucket);
+        routerCompleteAll || (win !== "all" && oldestRouter < startBucket);
 
       const oldestTrader =
-        allTraderBuckets.length > 0
-          ? allTraderBuckets[allTraderBuckets.length - 1].dayStart
+        loadedTraderBuckets.length > 0
+          ? loadedTraderBuckets[loadedTraderBuckets.length - 1].dayStart
           : 0;
       const traderBucketsComplete =
-        traderCompleteAll || (win !== "all" && oldestTrader <= startDay);
+        traderCompleteAll || (win !== "all" && oldestTrader < startDay);
 
       overviewResult = buildOverviewFromBuckets(
         win,
@@ -1416,13 +1602,7 @@ async function refreshAllSummaryCaches(
 
       let scannedTrades: TradeSliceDoc[] | null = null;
       if (!preDir.venuesExact || !preDir.tradersExact) {
-        scannedTrades = await ctx.db
-          .query("pythDexTrades")
-          .withIndex("by_blockTime", (q) =>
-            q.gte("blockTime", from).lte("blockTime", now),
-          )
-          .order("desc")
-          .take(MAX_BREAKDOWN_TRADES);
+        scannedTrades = await getFallbackTradesForWindow(from);
       }
 
       breakdownDirResult =
@@ -1613,6 +1793,9 @@ export const insertWebhookTrades = internalMutation({
       const seenAddresses = new Set<string>();
       for (const owner of args.newOwners) {
         if (!owner.address || !owner.ownerProgram) continue;
+        // Only persist program-owned accounts (PDAs/pools); System-Program EOAs
+        // stay cached in isolate memory so pythKnownOwners stays tiny (<50 rows).
+        if (owner.ownerProgram === SYSTEM_PROGRAM_ID) continue;
         if (seenAddresses.has(owner.address)) continue;
         seenAddresses.add(owner.address);
 
@@ -1770,32 +1953,53 @@ export const runIncrementalRollups = internalMutation({
       );
     }
 
-    let shouldRefreshCache = trades.length > 0 && !hasMore;
-    if (!shouldRefreshCache) {
-      const existingCaches = await ctx.db
-        .query("pythDexSummaryCache")
-        .take(ALL_WINDOWS.length + 1);
-      if (existingCaches.length < ALL_WINDOWS.length) {
-        shouldRefreshCache = true;
-      } else if (!hasMore) {
-        const oldestComputedAt = existingCaches.reduce(
-          (min, doc) => Math.min(min, doc.computedAt),
-          Infinity,
-        );
-        if (now - oldestComputedAt >= SUMMARY_CACHE_REFRESH_MS) {
-          shouldRefreshCache = true;
-        }
-      }
-    }
+    const existingCaches = await ctx.db
+      .query("pythDexSummaryCache")
+      .take(ALL_WINDOWS.length + 10);
+    const cacheByKey = new Map(existingCaches.map((doc) => [doc.key, doc]));
 
-    if (shouldRefreshCache) {
-      await refreshAllSummaryCaches(ctx, now);
+    const missingShortCache = SHORT_WINDOWS.some((w) => !cacheByKey.has(w));
+    const missingLongCache = LONG_WINDOWS.some((w) => !cacheByKey.has(w));
+
+    const oldestShortComputedAt = SHORT_WINDOWS.reduce((min, w) => {
+      const doc = cacheByKey.get(w);
+      return doc ? Math.min(min, doc.computedAt) : -Infinity;
+    }, Infinity);
+    const shortCacheStale =
+      missingShortCache ||
+      now - oldestShortComputedAt >= SHORT_CACHE_NOOP_REFRESH_MS;
+
+    const lastLongRefreshAt = state.lastLongCacheRefreshAt;
+    const longCacheStale =
+      missingLongCache ||
+      lastLongRefreshAt === undefined ||
+      now - lastLongRefreshAt >= LONG_CACHE_REFRESH_MS;
+
+    const shouldRefreshShort = hasMore
+      ? missingShortCache
+      : Boolean(args.force) || trades.length > 0 || shortCacheStale;
+    const shouldRefreshLong = hasMore
+      ? missingLongCache
+      : Boolean(args.force) || longCacheStale;
+
+    const refreshedCache = shouldRefreshShort || shouldRefreshLong;
+    if (refreshedCache) {
+      await refreshSummaryCaches(ctx, now, {
+        refreshShort: shouldRefreshShort,
+        refreshLong: shouldRefreshLong,
+        cacheByKey,
+      });
+      if (shouldRefreshLong) {
+        await ctx.db.patch(state._id, {
+          lastLongCacheRefreshAt: now,
+        });
+      }
     }
 
     return {
       processedCount: trades.length,
       hasMore,
-      refreshedCache: shouldRefreshCache,
+      refreshedCache,
       watermark: newWatermark,
     };
   },
@@ -2076,7 +2280,21 @@ export const pruneOldTrades = internalMutation({
       await ctx.db.delete(row._id);
     }
 
-    const hasMore = rows.length === batchSize;
+    // Bounded cleanup of legacy System-Program EOA rows from pythKnownOwners.
+    const legacyEoas = await ctx.db
+      .query("pythKnownOwners")
+      .withIndex("by_ownerProgram", (q) =>
+        q.eq("ownerProgram", SYSTEM_PROGRAM_ID),
+      )
+      .take(LEGACY_EOA_PRUNE_BATCH_SIZE);
+
+    for (const legacy of legacyEoas) {
+      await ctx.db.delete(legacy._id);
+    }
+
+    const hasMore =
+      rows.length === batchSize ||
+      legacyEoas.length === LEGACY_EOA_PRUNE_BATCH_SIZE;
     if (hasMore) {
       await ctx.scheduler.runAfter(0, internal.pythTrading.pruneOldTrades, {
         retentionDays,
@@ -2187,7 +2405,7 @@ export const overview = query({
       .unique();
     if (
       cached &&
-      Math.abs(args.to - cached.computedAt) <= SUMMARY_CACHE_FRESH_MS
+      Math.abs(args.to - cached.computedAt) <= summaryCacheFreshMs(args.window)
     ) {
       try {
         return JSON.parse(cached.overviewJson) as OverviewResult;
@@ -2258,7 +2476,7 @@ export const breakdown = query({
       .unique();
     if (
       cached &&
-      Math.abs(args.to - cached.computedAt) <= SUMMARY_CACHE_FRESH_MS
+      Math.abs(args.to - cached.computedAt) <= summaryCacheFreshMs(args.window)
     ) {
       try {
         return JSON.parse(

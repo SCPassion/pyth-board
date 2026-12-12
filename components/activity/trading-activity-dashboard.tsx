@@ -43,7 +43,7 @@ const WINDOWS: Array<{ id: TradeWindow; label: string }> = [
   { id: "all", label: "All" },
 ];
 
-const STALE_SYNC_MS = 45 * 60_000;
+const STALE_SYNC_MS = 75 * 60_000;
 const TRADER_DEBOUNCE_MS = 300;
 
 const numFmt = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
@@ -430,7 +430,7 @@ export function TradingActivityDashboard() {
               {syncState === undefined
                 ? "Connecting to Convex…"
                 : syncHealthy
-                  ? "Helius live webhook + 30m reconciliation active"
+                  ? "Helius live webhook + 60m reconciliation active"
                   : syncState.lastSyncStatus === "error"
                     ? `Sync warning: ${syncState.lastSyncError ?? "retrying"}`
                     : syncStale && syncAgeMs !== null

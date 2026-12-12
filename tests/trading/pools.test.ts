@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   MAX_TRACKED_POOLS,
+  ON_CHAIN_DEX_POOL_LABELS,
   decodePoolPythVaultFromAccountData,
   encodeBase58,
   fetchMultiSourcePythPools,
   parseDexScreenerPythPools,
   parseGeckoTerminalPythPools,
+  resolveDexAndPoolTypeFromOwnerProgram,
   resolvePoolPythVaults,
   resolvePoolsPythVaultsBatch,
 } from "@/lib/trading/pools";
@@ -445,6 +447,128 @@ describe("parseGeckoTerminalPythPools & fetchMultiSourcePythPools", () => {
       "All pool discovery sources failed",
     );
   });
+
+  it("prefers specific DexScreener poolTypes (DLMM, CPMM) over generic GeckoTerminal Pools/AMM labels", async () => {
+    const meteoraDlmmPool = "6UJJapja111111111111111111111111111111111111";
+    const raydiumCpmmPool = "EAFMNQMH111111111111111111111111111111111111";
+
+    const fetcher = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("geckoterminal") && url.includes("page=1")) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                attributes: {
+                  address: meteoraDlmmPool,
+                  reserve_in_usd: "12000",
+                  volume_usd: { h24: "2500" },
+                  transactions: { h24: { buys: 20, sells: 18 } },
+                },
+                relationships: {
+                  base_token: { data: { id: `solana_${PYTH_MINT}` } },
+                  quote_token: { data: { id: `solana_${WSOL_MINT}` } },
+                  dex: { data: { id: "meteora" } }, // generic -> Meteora Pools
+                },
+              },
+              {
+                attributes: {
+                  address: raydiumCpmmPool,
+                  reserve_in_usd: "8000",
+                  volume_usd: { h24: "1200" },
+                  transactions: { h24: { buys: 15, sells: 10 } },
+                },
+                relationships: {
+                  base_token: { data: { id: `solana_${PYTH_MINT}` } },
+                  quote_token: { data: { id: `solana_${USDC_MINT}` } },
+                  dex: { data: { id: "raydium" } }, // generic -> Raydium AMM
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("geckoterminal") && url.includes("page=2")) {
+        return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify([
+          {
+            chainId: "solana",
+            dexId: "meteora",
+            labels: ["DLMM"],
+            pairAddress: meteoraDlmmPool,
+            baseToken: { address: PYTH_MINT, symbol: "PYTH" },
+            quoteToken: { address: WSOL_MINT, symbol: "SOL" },
+            liquidity: { usd: 11_000 },
+            volume: { h24: 2_000 },
+          },
+          {
+            chainId: "solana",
+            dexId: "raydium",
+            labels: ["CPMM"],
+            pairAddress: raydiumCpmmPool,
+            baseToken: { address: PYTH_MINT, symbol: "PYTH" },
+            quoteToken: { address: USDC_MINT, symbol: "USDC" },
+            liquidity: { usd: 7_500 },
+            volume: { h24: 1_000 },
+          },
+        ]),
+        { status: 200 },
+      );
+    });
+
+    const pools = await fetchMultiSourcePythPools(fetcher);
+    const byAddr = new Map(pools.map((p) => [p.poolAddress, p]));
+    expect(byAddr.get(meteoraDlmmPool)).toMatchObject({
+      dex: "Meteora",
+      poolType: "DLMM",
+    });
+    expect(byAddr.get(raydiumCpmmPool)).toMatchObject({
+      dex: "Raydium",
+      poolType: "CPMM",
+    });
+  });
+});
+
+describe("resolveDexAndPoolTypeFromOwnerProgram", () => {
+  it("maps every known on-chain DEX program ID cleanly and matches DEX_PROGRAMS", () => {
+    expect(
+      resolveDexAndPoolTypeFromOwnerProgram("whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc"),
+    ).toEqual({ dex: "Orca", poolType: "Whirlpool" });
+    expect(
+      resolveDexAndPoolTypeFromOwnerProgram("CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK"),
+    ).toEqual({ dex: "Raydium", poolType: "CLMM" });
+    expect(
+      resolveDexAndPoolTypeFromOwnerProgram("CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C"),
+    ).toEqual({ dex: "Raydium", poolType: "CPMM" });
+    expect(
+      resolveDexAndPoolTypeFromOwnerProgram("675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8"),
+    ).toEqual({ dex: "Raydium", poolType: "AMM" });
+    expect(
+      resolveDexAndPoolTypeFromOwnerProgram("LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo"),
+    ).toEqual({ dex: "Meteora", poolType: "DLMM" });
+    expect(
+      resolveDexAndPoolTypeFromOwnerProgram("Eo7WjKq67rjJQSZxS6z3YkapzY3eMj6Xy8X5EQVn5UaB"),
+    ).toEqual({ dex: "Meteora", poolType: "Pools" });
+    expect(
+      resolveDexAndPoolTypeFromOwnerProgram("cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG"),
+    ).toEqual({ dex: "Meteora", poolType: "DAMM v2" });
+
+    // Every explicit ON_CHAIN_DEX_POOL_LABELS entry and every DEX_PROGRAMS entry round-trips identically
+    for (const [programId, expectedFull] of Object.entries(DEX_PROGRAMS)) {
+      const resolved = resolveDexAndPoolTypeFromOwnerProgram(programId);
+      expect(resolved, programId).not.toBeNull();
+      expect([resolved!.dex, resolved!.poolType].filter(Boolean).join(" ")).toBe(expectedFull);
+    }
+    for (const [programId, label] of Object.entries(ON_CHAIN_DEX_POOL_LABELS)) {
+      expect([label.dex, label.poolType].filter(Boolean).join(" ")).toBe(DEX_PROGRAMS[programId]);
+    }
+
+    expect(resolveDexAndPoolTypeFromOwnerProgram("UnknownProg1111111111111111111111111111111")).toBeNull();
+    expect(resolveDexAndPoolTypeFromOwnerProgram(undefined)).toBeNull();
+  });
 });
 
 describe("encodeBase58 & decodePoolPythVaultFromAccountData", () => {
@@ -707,12 +831,136 @@ describe("resolvePoolsPythVaultsBatch", () => {
       { baseDelayMs: 1 },
     );
 
-    expect(resolved.get(orcaPool)).toEqual({ vaults: [orcaVault], balance: 1_250_000.5 });
-    expect(resolved.get(meteoraDynPool)).toEqual({ vaults: [meteoraSharedVault], balance: 85_000 });
+    expect(resolved.get(orcaPool)).toEqual({
+      vaults: [orcaVault],
+      balance: 1_250_000.5,
+      dex: "Orca",
+      poolType: "Whirlpool",
+    });
+    expect(resolved.get(meteoraDynPool)).toEqual({
+      vaults: [meteoraSharedVault],
+      balance: 85_000,
+      dex: "Meteora",
+      poolType: "Pools",
+    });
     expect(resolved.get(unknownDexPool)).toEqual({ vaults: [fallbackVault], balance: 4_200 });
-    expect(resolved.get(drainedPool)).toEqual({ vaults: [drainedVault], balance: 0 });
+    expect(resolved.get(drainedPool)).toEqual({
+      vaults: [drainedVault],
+      balance: 0,
+      dex: "Raydium",
+      poolType: "CPMM",
+    });
     // 1 base64 pools + 1 base64 dynVaultPda + 1 fallback getTokenAccountsByOwner + 1 jsonParsed verify = 4 calls
     expect(fetcher).toHaveBeenCalledTimes(4);
+  });
+
+  it("overrides mislabeled Meteora DLMM (GT Pools) and Raydium CPMM (GT AMM) pools via on-chain owner", async () => {
+    const meteoraDlmmPool = "6UJJapja111111111111111111111111111111111111";
+    const raydiumCpmmPool = "EAFMNQMH111111111111111111111111111111111111";
+    const unknownPool = "UnknownDexPool22222222222222222222222222222";
+
+    const dlmmVault = "9xE5nckYaxJ2Bq8gt7xcGRKcUMvHWpxUEAWh8ZU3bppQ";
+    const cpmmVault = "CKzYCVH5opbXrC9Zt2g4o8Pee1oaKGPbEDozhWdJqRdg";
+    const unknownVault = "CfeackFTVg5zE7MgckmYS6LhVcfEU27pt9UrTS8WZAK2";
+
+    const dlmmBuf = buildPoolBuffer(904, [
+      { offset: 88, pubkey: PYTH_MINT },
+      { offset: 120, pubkey: WSOL_MINT },
+      { offset: 152, pubkey: dlmmVault },
+    ]);
+    const cpmmBuf = buildPoolBuffer(637, [
+      { offset: 168, pubkey: PYTH_MINT },
+      { offset: 200, pubkey: USDC_MINT },
+      { offset: 72, pubkey: cpmmVault },
+    ]);
+
+    const fetcher = vi.fn().mockImplementation(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { method: string; params: unknown[] };
+      if (body.method === "getMultipleAccounts") {
+        const addrs = body.params[0] as string[];
+        const cfg = body.params[1] as { encoding: string };
+        if (cfg.encoding === "base64") {
+          return new Response(
+            JSON.stringify({
+              result: {
+                value: [
+                  {
+                    owner: "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo", // Meteora DLMM
+                    data: [toBase64(dlmmBuf), "base64"],
+                  },
+                  {
+                    owner: "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C", // Raydium CPMM
+                    data: [toBase64(cpmmBuf), "base64"],
+                  },
+                  {
+                    owner: "CustomDexProg111111111111111111111111111111",
+                    data: [toBase64(new Uint8Array(64)), "base64"],
+                  },
+                ],
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        if (cfg.encoding === "jsonParsed") {
+          const byVault: Record<string, unknown> = {
+            [dlmmVault]: {
+              data: { parsed: { info: { mint: PYTH_MINT, tokenAmount: { uiAmount: 25_000 } } } },
+            },
+            [cpmmVault]: {
+              data: { parsed: { info: { mint: PYTH_MINT, tokenAmount: { uiAmount: 12_500 } } } },
+            },
+            [unknownVault]: {
+              data: { parsed: { info: { mint: PYTH_MINT, tokenAmount: { uiAmount: 500 } } } },
+            },
+          };
+          return new Response(
+            JSON.stringify({ result: { value: addrs.map((a) => byVault[a] ?? null) } }),
+            { status: 200 },
+          );
+        }
+      }
+      if (body.method === "getTokenAccountsByOwner") {
+        return new Response(
+          JSON.stringify({ result: { value: [{ pubkey: unknownVault }] } }),
+          { status: 200 },
+        );
+      }
+      throw new Error(`Unexpected RPC call: ${body.method}`);
+    });
+
+    const pools = [
+      { poolAddress: meteoraDlmmPool, dex: "Meteora", poolType: "Pools" },
+      { poolAddress: raydiumCpmmPool, dex: "Raydium", poolType: "AMM" },
+      { poolAddress: unknownPool, dex: "CustomDEX", poolType: "Pool" },
+    ];
+
+    const resolved = await resolvePoolsPythVaultsBatch("https://rpc.example", pools, fetcher, {
+      baseDelayMs: 1,
+    });
+
+    // Returned map carries authoritative on-chain dex & poolType
+    expect(resolved.get(meteoraDlmmPool)).toEqual({
+      vaults: [dlmmVault],
+      balance: 25_000,
+      dex: "Meteora",
+      poolType: "DLMM",
+    });
+    expect(resolved.get(raydiumCpmmPool)).toEqual({
+      vaults: [cpmmVault],
+      balance: 12_500,
+      dex: "Raydium",
+      poolType: "CPMM",
+    });
+    expect(resolved.get(unknownPool)).toEqual({
+      vaults: [unknownVault],
+      balance: 500,
+    });
+
+    // Passed-in pool objects are normalized in-place while unknown owners keep discovery metadata
+    expect(pools[0]).toMatchObject({ dex: "Meteora", poolType: "DLMM" });
+    expect(pools[1]).toMatchObject({ dex: "Raydium", poolType: "CPMM" });
+    expect(pools[2]).toMatchObject({ dex: "CustomDEX", poolType: "Pool" });
   });
 });
 
