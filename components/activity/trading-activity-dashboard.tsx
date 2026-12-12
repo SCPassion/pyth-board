@@ -12,8 +12,9 @@ import {
 } from "lucide-react";
 import {
   Bar,
-  BarChart,
   CartesianGrid,
+  ComposedChart,
+  Line,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -30,7 +31,15 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { SectionRule } from "@/components/section-rule";
-import { rawToDecimal, type TradeWindow } from "@/lib/trading/constants";
+import {
+  rawToDecimal,
+  TRADE_WINDOWS,
+  type TradeWindow,
+} from "@/lib/trading/constants";
+import {
+  getKnownWallet,
+  type KnownWalletCategory,
+} from "@/lib/trading/known-wallets";
 import type { TradeKind } from "@/lib/trading/types";
 import { TradingMethodology } from "./trading-methodology";
 
@@ -43,10 +52,24 @@ const WINDOWS: Array<{ id: TradeWindow; label: string }> = [
   { id: "all", label: "All" },
 ];
 
+const MIN_USD_OPTIONS: Array<{ label: string; value: number | undefined }> = [
+  { label: "All", value: undefined },
+  { label: "$100+", value: 100 },
+  { label: "$1K+", value: 1_000 },
+  { label: "$10K+", value: 10_000 },
+];
+
+const WHALE_THRESHOLD_USD = 1_000;
 const STALE_SYNC_MS = 75 * 60_000;
 const TRADER_DEBOUNCE_MS = 300;
 
+type ChartUnit = "pyth" | "usd";
+
 const numFmt = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const usdFixedFmt = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
 const smallNumFmt = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 6,
   maximumSignificantDigits: 3,
@@ -76,8 +99,46 @@ function formatUsdAmount(value: number): string {
   const abs = Math.abs(value);
   if (abs === 0) return "$0";
   if (abs < 0.0001) return "<$0.0001";
-  if (abs < 0.01) return `$${subCentUsdFmt.format(value)}`;
-  return `$${numFmt.format(value)}`;
+  if (abs < 0.01) return `$${subCentUsdFmt.format(abs)}`;
+  return `$${usdFixedFmt.format(abs)}`;
+}
+
+function formatSmartUsd(value: number): string {
+  const abs = Math.abs(value);
+  if (abs === 0) return "$0";
+  if (abs < 0.0001) return "<$0.0001";
+  if (abs < 0.01) return `$${subCentUsdFmt.format(abs)}`;
+  if (abs < 1_000) return `$${usdFixedFmt.format(abs)}`;
+  return `$${compactFmt.format(abs)}`;
+}
+
+function formatSignedSmartUsd(value: number): string {
+  if (value === 0) return "$0";
+  const sign = value > 0 ? "+" : "-";
+  return `${sign}${formatSmartUsd(Math.abs(value))}`;
+}
+
+function formatChartAxisValue(value: number, unit: ChartUnit): string {
+  if (value === 0) return unit === "usd" ? "$0" : "0";
+  const sign = value < 0 ? "-" : "";
+  const formatted = compactFmt.format(Math.abs(value));
+  return unit === "usd" ? `${sign}$${formatted}` : `${sign}${formatted}`;
+}
+
+function formatChartTooltipValue(
+  value: number,
+  unit: ChartUnit,
+  signed = false,
+): string {
+  const sign = signed ? (value > 0 ? "+" : value < 0 ? "-" : "") : "";
+  const abs = Math.abs(value);
+  if (unit === "usd") {
+    if (abs === 0) return "$0";
+    if (abs < 0.0001) return `${sign}<$0.0001`;
+    if (abs < 0.01) return `${sign}$${subCentUsdFmt.format(abs)}`;
+    return `${sign}$${usdFixedFmt.format(abs)}`;
+  }
+  return `${sign}${formatTokenAmount(abs)} PYTH`;
 }
 
 function snapWindowEnd(nowMs: number, win: TradeWindow): number {
@@ -108,6 +169,37 @@ function formatUtcDay(ms: number): string {
   });
 }
 
+function formatUtcDateWithYear(ms: number): string {
+  return new Date(ms).toLocaleDateString("en-GB", {
+    timeZone: "UTC",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function formatUtcFull(ms: number): string {
+  return new Date(ms).toLocaleString("en-GB", {
+    timeZone: "UTC",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+function formatRelativeTime(ms: number, nowMs: number): string {
+  const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1000));
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return formatUtcTime(ms);
+}
+
 function kindBadgeClass(kind: TradeKind): string {
   switch (kind) {
     case "BUY":
@@ -119,6 +211,158 @@ function kindBadgeClass(kind: TradeKind): string {
     case "INTERMEDIATE":
       return "border-violet-300/35 bg-violet-300/15 text-violet-200";
   }
+}
+
+function knownWalletBadgeClass(category: KnownWalletCategory): string {
+  switch (category) {
+    case "pyth":
+      return "border-violet-300/45 bg-violet-400/20 text-violet-100";
+    case "market-maker":
+      return "border-amber-300/35 bg-amber-300/12 text-amber-200";
+    case "exchange":
+    case "custodian":
+      return "border-white/20 bg-white/[0.08] text-white/80";
+  }
+}
+
+function KnownWalletBadge({ address }: { address: string }) {
+  const tag = getKnownWallet(address);
+  if (!tag) return null;
+  return (
+    <span
+      title={tag.description}
+      className={`inline-flex items-center rounded-md border px-1.5 py-0.5 font-data text-[10px] font-medium leading-none ${knownWalletBadgeClass(
+        tag.category,
+      )}`}
+    >
+      {tag.label}
+    </span>
+  );
+}
+
+interface FlowChartPoint {
+  time: number;
+  buy: number;
+  sell: number;
+  nonDirectional: number;
+  periodNet: number;
+  cumulativeNet: number;
+}
+
+interface FlowTooltipProps {
+  active?: boolean;
+  payload?: Array<{ payload?: FlowChartPoint }>;
+  label?: number | string;
+  unit: ChartUnit;
+  granularity: "5m" | "1h" | "1d";
+  includeNonDirectional: boolean;
+}
+
+function FlowChartTooltip({
+  active,
+  payload,
+  label,
+  unit,
+  granularity,
+  includeNonDirectional,
+}: FlowTooltipProps) {
+  if (!active || !payload || payload.length === 0) return null;
+  const point = payload[0]?.payload;
+  if (!point) return null;
+
+  const ts = typeof label === "number" ? label : point.time;
+  const formattedTime =
+    granularity === "1d" ? formatUtcDay(ts) : formatUtcTime(ts);
+
+  return (
+    <div className="min-w-[200px] rounded-xl border border-white/20 bg-[#241b35]/95 px-3.5 py-2.5 font-data text-xs shadow-xl backdrop-blur">
+      <p className="mb-2 border-b border-white/10 pb-1.5 text-[11px] text-white/70">
+        {formattedTime} UTC
+      </p>
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-4">
+          <span className="flex items-center gap-1.5 text-cyan-200">
+            <span className="h-2 w-2 rounded-full bg-cyan-300" />
+            Buy
+          </span>
+          <span className="tabular-nums text-white">
+            {formatChartTooltipValue(point.buy, unit)}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="flex items-center gap-1.5 text-rose-300">
+            <span className="h-2 w-2 rounded-full bg-rose-300" />
+            Sell
+          </span>
+          <span className="tabular-nums text-white">
+            {formatChartTooltipValue(Math.abs(point.sell), unit)}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-4 border-t border-white/10 pt-1.5">
+          <span className="text-white/70">Period Net</span>
+          <span
+            className={`tabular-nums font-medium ${
+              point.periodNet >= 0 ? "text-cyan-200" : "text-rose-300"
+            }`}
+          >
+            {formatChartTooltipValue(point.periodNet, unit, true)}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="flex items-center gap-1.5 text-violet-100">
+            <span className="h-0.5 w-2.5 rounded-full bg-[#e9d5ff]" />
+            Cumulative Net
+          </span>
+          <span className="tabular-nums font-medium text-[#e9d5ff]">
+            {formatChartTooltipValue(point.cumulativeNet, unit, true)}
+          </span>
+        </div>
+        {includeNonDirectional && point.nonDirectional > 0 && (
+          <div className="flex items-center justify-between gap-4 border-t border-white/10 pt-1.5">
+            <span className="flex items-center gap-1.5 text-violet-200">
+              <span className="h-2 w-2 rounded-full bg-violet-300" />
+              Arb / Routed
+            </span>
+            <span className="tabular-nums text-white/85">
+              {formatChartTooltipValue(point.nonDirectional, unit)}
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function formatTraderUsdSub(row: {
+  buyPyth: number;
+  sellPyth: number;
+  netPyth: number;
+  usdVolume: number;
+}): { text: string; title: string } {
+  const totalPyth = row.buyPyth + row.sellPyth;
+  if (row.sellPyth === 0) {
+    return {
+      text: `+${formatSmartUsd(row.usdVolume)} net`,
+      title: `Net USD inflow (${formatUsdAmount(row.usdVolume)})`,
+    };
+  }
+  if (row.buyPyth === 0) {
+    return {
+      text: `-${formatSmartUsd(row.usdVolume)} net`,
+      title: `Net USD outflow (${formatUsdAmount(row.usdVolume)})`,
+    };
+  }
+  if (totalPyth > 0) {
+    const estNetUsd = (row.netPyth / totalPyth) * row.usdVolume;
+    return {
+      text: `~${formatSignedSmartUsd(estNetUsd)} net · ${formatSmartUsd(row.usdVolume)} vol`,
+      title: `Estimated net USD from avg execution price; total USD volume ${formatUsdAmount(row.usdVolume)}`,
+    };
+  }
+  return {
+    text: `${formatSmartUsd(row.usdVolume)} vol`,
+    title: `Total USD volume ${formatUsdAmount(row.usdVolume)}`,
+  };
 }
 
 interface TradeRow {
@@ -150,7 +394,11 @@ export function TradingActivityDashboard() {
   const [window, setWindow] = useState<TradeWindow>("24h");
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [includeNonDirectional, setIncludeNonDirectional] = useState(false);
+  const [chartUnit, setChartUnit] = useState<ChartUnit>("pyth");
   const [kindFilter, setKindFilter] = useState<TradeKind | "">("");
+  const [minUsdFilter, setMinUsdFilter] = useState<number | undefined>(
+    undefined,
+  );
   const [dexFilter, setDexFilter] = useState("");
   const [traderInput, setTraderInput] = useState("");
   const [debouncedTrader, setDebouncedTrader] = useState("");
@@ -180,7 +428,7 @@ export function TradingActivityDashboard() {
     if (!isTabVisible) return;
     const interval = setInterval(() => {
       setNowMs(Date.now());
-    }, 30_000);
+    }, 15_000);
     return () => clearInterval(interval);
   }, [isTabVisible]);
 
@@ -230,6 +478,7 @@ export function TradingActivityDashboard() {
           ...(kindFilter ? { kind: kindFilter } : {}),
           ...(dexFilter ? { dex: dexFilter } : {}),
           ...(debouncedTrader ? { trader: debouncedTrader } : {}),
+          ...(minUsdFilter !== undefined ? { minUsd: minUsdFilter } : {}),
         }
       : "skip",
     { initialNumItems: 20 },
@@ -255,22 +504,49 @@ export function TradingActivityDashboard() {
 
   const summary = overview?.summary;
   const directionalUsd = (summary?.buyUsd ?? 0) + (summary?.sellUsd ?? 0);
-  const nonDirectionalUsd = (summary?.arbUsd ?? 0) + (summary?.intermediateUsd ?? 0);
+  const nonDirectionalUsd =
+    (summary?.arbUsd ?? 0) + (summary?.intermediateUsd ?? 0);
   const displayedUsd = includeNonDirectional
     ? directionalUsd + nonDirectionalUsd
     : directionalUsd;
   const directionalCount = (summary?.buyCount ?? 0) + (summary?.sellCount ?? 0);
   const nonDirectionalCount =
     (summary?.arbCount ?? 0) + (summary?.intermediateCount ?? 0);
+  const displayedCount = includeNonDirectional
+    ? directionalCount + nonDirectionalCount
+    : directionalCount;
+  const netUsd = summary ? summary.buyUsd - summary.sellUsd : 0;
 
-  const chartData = (overview?.series ?? []).map((point) => ({
-    time: point.time,
-    buy: point.buyPyth,
-    sell: -point.sellPyth,
-    nonDirectional: includeNonDirectional
-      ? point.arbPyth + point.intermediatePyth
-      : 0,
-  }));
+  const totalDirectionalPyth =
+    (summary?.buyPyth ?? 0) + (summary?.sellPyth ?? 0);
+  const hasDirectionalFlow = Boolean(summary && totalDirectionalPyth > 0);
+  const buyPressurePct = hasDirectionalFlow
+    ? (summary!.buyPyth / totalDirectionalPyth) * 100
+    : 0;
+  const sellPressurePct = hasDirectionalFlow ? 100 - buyPressurePct : 0;
+
+  const chartData: FlowChartPoint[] = (() => {
+    let runningNet = 0;
+    return (overview?.series ?? []).map((point) => {
+      const buyVal = chartUnit === "usd" ? point.buyUsd : point.buyPyth;
+      const sellVal = chartUnit === "usd" ? point.sellUsd : point.sellPyth;
+      const nonDirVal = includeNonDirectional
+        ? chartUnit === "usd"
+          ? point.arbUsd + point.intermediateUsd
+          : point.arbPyth + point.intermediatePyth
+        : 0;
+      const periodNet = buyVal - sellVal;
+      runningNet += periodNet;
+      return {
+        time: point.time,
+        buy: buyVal,
+        sell: -sellVal,
+        nonDirectional: nonDirVal,
+        periodNet,
+        cumulativeNet: runningNet,
+      };
+    });
+  })();
 
   const availableDexOptions = Array.from(
     new Set([
@@ -285,14 +561,18 @@ export function TradingActivityDashboard() {
     {
       label: "PYTH Bought",
       value: summary ? `${compactFmt.format(summary.buyPyth)}` : "—",
-      sub: summary ? `${numFmt.format(summary.buyCount)} buys` : "Loading…",
+      sub: summary
+        ? `${formatSmartUsd(summary.buyUsd)} · ${numFmt.format(summary.buyCount)} buys`
+        : "Loading…",
       icon: ArrowDownLeft,
       color: "text-cyan-200",
     },
     {
       label: "PYTH Sold",
       value: summary ? `${compactFmt.format(summary.sellPyth)}` : "—",
-      sub: summary ? `${numFmt.format(summary.sellCount)} sells` : "Loading…",
+      sub: summary
+        ? `${formatSmartUsd(summary.sellUsd)} · ${numFmt.format(summary.sellCount)} sells`
+        : "Loading…",
       icon: ArrowUpRight,
       color: "text-rose-300",
     },
@@ -301,7 +581,7 @@ export function TradingActivityDashboard() {
       value: summary
         ? `${summary.netPyth > 0 ? "+" : ""}${compactFmt.format(summary.netPyth)}`
         : "—",
-      sub: summary ? "Buys minus sells" : "Loading…",
+      sub: summary ? `${formatSignedSmartUsd(netUsd)} net` : "Loading…",
       icon: ArrowUpDown,
       color:
         !summary || summary.netPyth === 0
@@ -311,16 +591,14 @@ export function TradingActivityDashboard() {
             : "text-rose-300",
     },
     {
-      label: includeNonDirectional ? "Total USD Volume" : "Directional USD Volume",
-      value: summary ? `$${compactFmt.format(displayedUsd)}` : "—",
+      label: includeNonDirectional
+        ? "Total USD Volume"
+        : "Directional USD Volume",
+      value: summary ? formatSmartUsd(displayedUsd) : "—",
       sub: summary
-        ? `${numFmt.format(
-            includeNonDirectional
-              ? directionalCount + nonDirectionalCount
-              : directionalCount,
-          )} trades${
+        ? `${numFmt.format(displayedCount)} trades${
             !includeNonDirectional && nonDirectionalCount > 0
-              ? ` · ${nonDirectionalCount} arb/hop hidden`
+              ? ` · ${numFmt.format(nonDirectionalCount)} arb/hop hidden`
               : ""
           }`
         : "Loading…",
@@ -330,6 +608,30 @@ export function TradingActivityDashboard() {
   ];
 
   const syncState = statusData?.state;
+  const trackingSince = syncState?.trackingSince ?? null;
+  const isTapeUnfiltered =
+    !kindFilter &&
+    !dexFilter &&
+    !debouncedTrader &&
+    minUsdFilter === undefined;
+  const latestTapeTrade = isTapeUnfiltered ? tradeRows[0] : undefined;
+  const latestTapePricedTrade = isTapeUnfiltered
+    ? tradeRows.find((t) => t.priceUsd !== null)
+    : undefined;
+  const latestPriceUsd =
+    latestTapePricedTrade &&
+    latestTapePricedTrade.priceUsd !== null &&
+    latestTapePricedTrade.blockTime >= (syncState?.lastTradeAt ?? 0)
+      ? latestTapePricedTrade.priceUsd
+      : (syncState?.latestPriceUsd ?? latestTapePricedTrade?.priceUsd ?? null);
+  const lastTradeCandidates = [
+    syncState?.lastTradeAt ?? null,
+    syncState?.lastWebhookReceivedAt ?? null,
+    latestTapeTrade?.blockTime ?? null,
+  ].filter((v): v is number => v !== null);
+  const lastTradeAt =
+    lastTradeCandidates.length > 0 ? Math.max(...lastTradeCandidates) : null;
+
   const latestActivityAt =
     syncState &&
     (syncState.lastSyncAt !== null || syncState.lastWebhookReceivedAt !== null)
@@ -340,34 +642,166 @@ export function TradingActivityDashboard() {
   const syncStale = syncAgeMs !== null && syncAgeMs > STALE_SYNC_MS;
   const syncHealthy = syncState?.lastSyncStatus === "ok" && !syncStale;
 
+  const windowDurationMs = TRADE_WINDOWS[window];
+  const requestedWindowStart =
+    windowDurationMs !== null ? to - windowDurationMs : null;
+  const isPartialWindow =
+    requestedWindowStart !== null &&
+    trackingSince !== null &&
+    requestedWindowStart < trackingSince;
+
+  const statusTooltip =
+    syncState === undefined
+      ? "Connecting to live Solana trade stream"
+      : syncHealthy
+        ? `Helius live webhook + 60m/120m reconciliation active · ${numFmt.format(syncState.totalTradesStored)} trades indexed`
+        : syncState.lastSyncStatus === "error"
+          ? `Sync warning: ${syncState.lastSyncError ?? "retrying"}`
+          : syncStale && syncAgeMs !== null
+            ? `Stream paused or stale (${Math.floor(syncAgeMs / 60_000)}m since last update) · ${numFmt.format(syncState.totalTradesStored)} trades indexed`
+            : "Awaiting first sync";
+
   return (
     <div className="space-y-8">
-      {/* Controls & Status Bar */}
+      {/* Live Market Pulse Strip & Controls */}
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div
-            className="flex flex-wrap gap-1 rounded-xl border border-white/15 bg-white/[0.025] p-1"
-            role="group"
-            aria-label="Time window"
-          >
-            {WINDOWS.map((w) => (
-              <button
-                key={w.id}
-                type="button"
-                onClick={() => setWindow(w.id)}
-                aria-pressed={window === w.id}
-                className={`rounded-lg px-3 py-1.5 font-data text-xs font-medium transition-colors ${
-                  window === w.id
-                    ? "bg-white/15 text-white"
-                    : "text-white/65 hover:bg-white/5 hover:text-white"
-                }`}
+        <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2.5 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-xs text-white/75 sm:px-5">
+          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
+            <span
+              title={statusTooltip}
+              className="inline-flex items-center gap-2 font-medium"
+            >
+              <span className="relative flex h-2 w-2" aria-hidden>
+                {syncHealthy && (
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-300 opacity-60" />
+                )}
+                <span
+                  className={`relative inline-flex h-2 w-2 rounded-full ${
+                    syncState === undefined
+                      ? "bg-white/40"
+                      : syncHealthy
+                        ? "bg-cyan-300"
+                        : "bg-amber-300"
+                  }`}
+                />
+              </span>
+              <span
+                className={
+                  syncState === undefined
+                    ? "text-white/65"
+                    : syncHealthy
+                      ? "text-cyan-200"
+                      : "text-amber-200"
+                }
               >
-                {w.label}
-              </button>
-            ))}
+                {syncState === undefined
+                  ? "Connecting…"
+                  : syncHealthy
+                    ? "Live"
+                    : syncState.lastSyncStatus === "error"
+                      ? "Degraded"
+                      : "Paused"}
+              </span>
+            </span>
+
+            {latestPriceUsd !== null && (
+              <>
+                <span aria-hidden className="text-white/25">
+                  ·
+                </span>
+                <span
+                  className="font-data text-white/60"
+                  title="Most recent observed Solana DEX swap execution price"
+                >
+                  PYTH DEX{" "}
+                  <span className="font-medium tabular-nums text-white">
+                    ${priceFmt.format(latestPriceUsd)}
+                  </span>
+                </span>
+              </>
+            )}
+
+            {trackingSince !== null && (
+              <>
+                <span aria-hidden className="text-white/25">
+                  ·
+                </span>
+                <span
+                  className="font-data text-white/60"
+                  title={`Earliest indexed activity: ${formatUtcFull(trackingSince)} UTC`}
+                >
+                  Tracking since{" "}
+                  <span className="text-white/90">
+                    {formatUtcDateWithYear(trackingSince)}
+                  </span>
+                </span>
+              </>
+            )}
+
+            <span aria-hidden className="text-white/25">
+              ·
+            </span>
+            <span
+              className="font-data text-white/60"
+              title={`${numFmt.format(syncState?.totalTradesStored ?? 0)} total trades indexed across active Solana pools`}
+            >
+              {syncState?.trackedPoolCount ?? 0} pools
+            </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3 font-data text-[11px] text-white/55">
+            {syncMessage && <span className="text-cyan-200">{syncMessage}</span>}
+            {lastTradeAt !== null && (
+              <span title={`${formatUtcFull(lastTradeAt)} UTC`}>
+                Last trade{" "}
+                <span className="text-white/85">
+                  {formatRelativeTime(lastTradeAt, nowMs)}
+                </span>
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div
+              className="flex flex-wrap gap-1 rounded-xl border border-white/15 bg-white/[0.025] p-1"
+              role="group"
+              aria-label="Time window"
+            >
+              {WINDOWS.map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  onClick={() => setWindow(w.id)}
+                  aria-pressed={window === w.id}
+                  className={`rounded-lg px-3 py-1.5 font-data text-xs font-medium transition-colors ${
+                    window === w.id
+                      ? "bg-white/15 text-white"
+                      : "text-white/65 hover:bg-white/5 hover:text-white"
+                  }`}
+                >
+                  {w.label}
+                </button>
+              ))}
+            </div>
+
+            {isPartialWindow && trackingSince !== null && (
+              <span
+                title={`The ${window} window starts before tracking began on ${formatUtcDateWithYear(trackingSince)} UTC. Totals reflect indexed data since that date.`}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300/30 bg-amber-300/10 px-3 py-1.5 font-data text-[11px] text-amber-200"
+              >
+                <span
+                  aria-hidden
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300"
+                />
+                Partial window · tracking since{" "}
+                {formatUtcDateWithYear(trackingSince)}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
             <div
               className="flex gap-1 rounded-xl border border-white/15 bg-white/[0.025] p-1"
               role="group"
@@ -377,10 +811,11 @@ export function TradingActivityDashboard() {
                 type="button"
                 onClick={() => setIncludeNonDirectional(false)}
                 aria-pressed={!includeNonDirectional}
-                className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
+                title="Excludes MEV arbitrage & multi-hop routing to isolate real buyer/seller demand"
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                   !includeNonDirectional
                     ? "bg-cyan-300/20 text-cyan-100"
-                    : "text-white/65 hover:bg-white/5"
+                    : "text-white/65 hover:bg-white/5 hover:text-white"
                 }`}
               >
                 Directional only
@@ -389,10 +824,11 @@ export function TradingActivityDashboard() {
                 type="button"
                 onClick={() => setIncludeNonDirectional(true)}
                 aria-pressed={includeNonDirectional}
-                className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
+                title="Includes atomic MEV arbitrage and multi-hop routed volume alongside directional buys and sells"
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                   includeNonDirectional
                     ? "bg-violet-300/20 text-violet-100"
-                    : "text-white/65 hover:bg-white/5"
+                    : "text-white/65 hover:bg-white/5 hover:text-white"
                 }`}
               >
                 Include Arb &amp; Routed
@@ -401,85 +837,107 @@ export function TradingActivityDashboard() {
 
             <Button
               variant="outline"
-              size="sm"
+              size="icon"
               onClick={handleManualSync}
               disabled={isTriggering}
-              className="border-white/15 bg-white/[0.03] text-xs text-white hover:bg-white/10"
+              aria-label="Refresh activity"
+              title="Force sync check"
+              className="h-9 w-9 rounded-xl border-white/15 bg-white/[0.03] text-white/70 hover:bg-white/10 hover:text-white"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${isTriggering ? "animate-spin" : ""}`}
               />
-              Sync now
             </Button>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-l-2 border-cyan-300/50 bg-white/[0.025] px-4 py-3 text-xs text-white/70">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            <span className="flex items-center gap-2 font-medium text-white">
-              <span
-                aria-hidden
-                className={`h-2 w-2 rounded-full ${
-                  syncState === undefined
-                    ? "bg-white/40"
-                    : syncHealthy
-                      ? "bg-cyan-300"
-                      : "bg-amber-300"
-                }`}
-              />
-              {syncState === undefined
-                ? "Connecting to Convex…"
-                : syncHealthy
-                  ? "Helius live webhook + 60m/120m reconciliation active"
-                  : syncState.lastSyncStatus === "error"
-                    ? `Sync warning: ${syncState.lastSyncError ?? "retrying"}`
-                    : syncStale && syncAgeMs !== null
-                      ? `Sync stale (${Math.floor(syncAgeMs / 60_000)}m since last update)`
-                      : "Awaiting first sync"}
-            </span>
-            <span className="font-data text-white/60">
-              {syncState?.trackedPoolCount ?? 0} pools tracked
-            </span>
-            <span className="font-data text-white/60">
-              {numFmt.format(syncState?.totalTradesStored ?? 0)} trades indexed
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-3 font-data text-[11px] text-white/55">
-            {syncMessage && <span className="text-cyan-200">{syncMessage}</span>}
-            {syncState?.lastWebhookReceivedAt && (
-              <span>
-                Last trade {formatUtcTime(syncState.lastWebhookReceivedAt)} UTC
-              </span>
-            )}
-            {syncState?.lastSyncAt &&
-              syncState.lastSyncAt !== syncState.lastWebhookReceivedAt && (
-                <span>
-                  Last reconcile {formatUtcTime(syncState.lastSyncAt)} UTC
-                </span>
-              )}
           </div>
         </div>
       </div>
 
-      {/* KPI Grid */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {metrics.map((m) => (
-          <div
-            key={m.label}
-            className="rounded-2xl border border-white/10 bg-white/[0.035] px-4 py-5 sm:px-5"
-          >
-            <div className="flex items-center justify-between gap-2 text-xs text-white/60">
-              <span>{m.label}</span>
-              <m.icon className={`h-4 w-4 ${m.color}`} />
-            </div>
-            <p
-              className={`mt-3 font-data text-2xl font-medium tracking-tight tabular-nums sm:text-3xl ${m.color}`}
+      {/* KPI Grid & Buy vs Sell Pressure Bar */}
+      <div className="space-y-3">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {metrics.map((m) => (
+            <div
+              key={m.label}
+              className="rounded-2xl border border-white/10 bg-white/[0.035] px-4 py-5 sm:px-5"
             >
-              {m.value}
-            </p>
-            <p className="mt-1.5 font-data text-[11px] text-white/50">{m.sub}</p>
+              <div className="flex items-center justify-between gap-2 text-xs text-white/60">
+                <span>{m.label}</span>
+                <m.icon className={`h-4 w-4 ${m.color}`} />
+              </div>
+              <p
+                className={`mt-3 font-data text-2xl font-medium tracking-tight tabular-nums sm:text-3xl ${m.color}`}
+              >
+                {m.value}
+              </p>
+              <p className="mt-1.5 font-data text-[11px] tabular-nums text-white/55">
+                {m.sub}
+              </p>
+            </div>
+          ))}
+        </div>
+
+        {/* Buy vs Sell Pressure Split Bar */}
+        <div className="rounded-2xl border border-white/10 bg-white/[0.025] px-4 py-3.5 sm:px-5">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 font-data text-xs">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-cyan-300" aria-hidden />
+              <span className="font-medium tabular-nums text-cyan-200">
+                {hasDirectionalFlow
+                  ? `${buyPressurePct.toFixed(1)}% Buy`
+                  : "0% Buy"}
+              </span>
+              {summary && (
+                <span className="text-[11px] text-white/50">
+                  {numFmt.format(summary.buyCount)} buys
+                </span>
+              )}
+            </div>
+
+            <span className="hidden text-[10px] uppercase tracking-[0.2em] text-white/45 sm:inline">
+              Buy vs Sell Pressure
+            </span>
+
+            <div className="flex items-center gap-2">
+              {summary && (
+                <span className="text-[11px] text-white/50">
+                  {numFmt.format(summary.sellCount)} sells
+                </span>
+              )}
+              <span className="font-medium tabular-nums text-rose-300">
+                {hasDirectionalFlow
+                  ? `${sellPressurePct.toFixed(1)}% Sell`
+                  : "0% Sell"}
+              </span>
+              <span className="h-2 w-2 rounded-full bg-rose-300" aria-hidden />
+            </div>
           </div>
-        ))}
+
+          <div
+            className="flex h-2 w-full overflow-hidden rounded-full bg-white/10"
+            role="img"
+            aria-label={
+              hasDirectionalFlow
+                ? `Buy pressure ${buyPressurePct.toFixed(1)} percent versus sell pressure ${sellPressurePct.toFixed(1)} percent`
+                : "No directional buy or sell flow in selected window"
+            }
+          >
+            {hasDirectionalFlow && (
+              <>
+                <div
+                  className="h-full bg-gradient-to-r from-cyan-400 to-cyan-300 transition-all duration-300"
+                  style={{ width: `${buyPressurePct}%` }}
+                />
+                {buyPressurePct > 0 && sellPressurePct > 0 && (
+                  <div className="h-full w-0.5 shrink-0 bg-[#181226]" />
+                )}
+                <div
+                  className="h-full bg-gradient-to-r from-rose-300 to-rose-400 transition-all duration-300"
+                  style={{ width: `${sellPressurePct}%` }}
+                />
+              </>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* Flow Chart */}
@@ -487,7 +945,7 @@ export function TradingActivityDashboard() {
         <SectionRule
           index="01"
           title="Buy and sell flow"
-          description="Executed $PYTH volume across tracked Solana DEX pools. Buys plot above zero, sells plot below, and arb/routed volume renders as a separate bar."
+          description="Executed $PYTH volume across tracked Solana DEX pools. Buys plot above zero, sells plot below, and the cumulative net line tracks running net flow across the window."
         />
         <div className={panelClass}>
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -498,39 +956,81 @@ export function TradingActivityDashboard() {
                 : overview?.granularity === "1d"
                   ? "Daily"
                   : "Hourly"}{" "}
-              · UTC ·{" "}
-              {window === "1h" || window === "6h" || window === "24h"
-                ? "15m summary cache"
-                : "Hourly summary cache"}
+              · UTC
+              {isPartialWindow && trackingSince !== null
+                ? ` · partial since ${formatUtcDateWithYear(trackingSince)}`
+                : ""}
               {overview?.truncated ? " · bounded to latest 2,000 trades" : ""}
             </p>
-            <div className="flex flex-wrap gap-4 text-xs text-white/75">
-              <span className="flex items-center gap-1.5 text-cyan-200">
-                <span className="h-2 w-2 rounded-full bg-cyan-300" />
-                Buys
-              </span>
-              <span className="flex items-center gap-1.5 text-rose-300">
-                <span className="h-2 w-2 rounded-full bg-rose-300" />
-                Sells
-              </span>
-              {includeNonDirectional && (
-                <span className="flex items-center gap-1.5 text-violet-200">
-                  <span className="h-2 w-2 rounded-full bg-violet-300" />
-                  Arb / Routed
+
+            <div className="flex flex-wrap items-center gap-4">
+              <div className="flex flex-wrap items-center gap-3.5 text-xs text-white/75">
+                <span className="flex items-center gap-1.5 text-cyan-200">
+                  <span className="h-2 w-2 rounded-full bg-cyan-300" />
+                  Buys
                 </span>
-              )}
+                <span className="flex items-center gap-1.5 text-rose-300">
+                  <span className="h-2 w-2 rounded-full bg-rose-300" />
+                  Sells
+                </span>
+                <span className="flex items-center gap-1.5 text-[#e9d5ff]">
+                  <span className="h-0.5 w-3 rounded-full bg-[#e9d5ff]" />
+                  Cumulative Net
+                </span>
+                {includeNonDirectional && (
+                  <span className="flex items-center gap-1.5 text-violet-200">
+                    <span className="h-2 w-2 rounded-full bg-violet-300" />
+                    Arb / Routed
+                  </span>
+                )}
+              </div>
+
+              <div
+                className="flex gap-0.5 rounded-lg border border-white/15 bg-white/[0.025] p-0.5"
+                role="group"
+                aria-label="Flow chart unit"
+              >
+                {(
+                  [
+                    { id: "pyth", label: "PYTH" },
+                    { id: "usd", label: "USD" },
+                  ] as const
+                ).map((unitOption) => (
+                  <button
+                    key={unitOption.id}
+                    type="button"
+                    onClick={() => setChartUnit(unitOption.id)}
+                    aria-pressed={chartUnit === unitOption.id}
+                    className={`rounded-md px-2.5 py-1 font-data text-[11px] font-medium transition-colors ${
+                      chartUnit === unitOption.id
+                        ? "bg-white/15 text-white"
+                        : "text-white/60 hover:text-white"
+                    }`}
+                  >
+                    {unitOption.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
           {chartData.length > 0 ? (
             <div className="h-64 w-full sm:h-72">
               <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                <BarChart data={chartData} stackOffset="sign">
+                <ComposedChart
+                  data={chartData}
+                  stackOffset="sign"
+                  margin={{ top: 6, right: 6, left: 0, bottom: 0 }}
+                >
                   <CartesianGrid
                     vertical={false}
                     stroke="rgba(255,255,255,0.08)"
                   />
-                  <ReferenceLine y={0} stroke="rgba(255,255,255,0.4)" />
+                  <ReferenceLine
+                    yAxisId="flow"
+                    y={0}
+                    stroke="rgba(255,255,255,0.38)"
+                  />
                   <XAxis
                     dataKey="time"
                     tickFormatter={
@@ -542,30 +1042,34 @@ export function TradingActivityDashboard() {
                     tick={{ fill: "#b8b4c6", fontSize: 11 }}
                   />
                   <YAxis
-                    tickFormatter={(v) => compactFmt.format(Number(v))}
+                    yAxisId="flow"
+                    tickFormatter={(v) =>
+                      formatChartAxisValue(Number(v), chartUnit)
+                    }
                     tick={{ fill: "#b8b4c6", fontSize: 11 }}
+                    width={58}
+                  />
+                  <YAxis
+                    yAxisId="cumulative"
+                    orientation="right"
+                    tickFormatter={(v) =>
+                      formatChartAxisValue(Number(v), chartUnit)
+                    }
+                    tick={{ fill: "#d8c7f7", fontSize: 11 }}
+                    width={58}
                   />
                   <Tooltip
-                    labelFormatter={(v) =>
-                      `${
-                        overview?.granularity === "1d"
-                          ? formatUtcDay(Number(v))
-                          : formatUtcTime(Number(v))
-                      } UTC`
+                    content={
+                      <FlowChartTooltip
+                        unit={chartUnit}
+                        granularity={overview?.granularity ?? "1h"}
+                        includeNonDirectional={includeNonDirectional}
+                      />
                     }
-                    formatter={(value, name) => [
-                      `${numFmt.format(Math.abs(Number(value)))} PYTH`,
-                      name,
-                    ]}
-                    contentStyle={{
-                      background: "#241b35",
-                      border: "1px solid rgba(255,255,255,0.2)",
-                      borderRadius: 12,
-                      fontSize: 12,
-                    }}
                   />
                   <Bar
-                    name="Bought PYTH"
+                    yAxisId="flow"
+                    name={chartUnit === "usd" ? "Bought USD" : "Bought PYTH"}
                     dataKey="buy"
                     stackId="directional"
                     fill="#67e8f9"
@@ -573,7 +1077,8 @@ export function TradingActivityDashboard() {
                     isAnimationActive={false}
                   />
                   <Bar
-                    name="Sold PYTH"
+                    yAxisId="flow"
+                    name={chartUnit === "usd" ? "Sold USD" : "Sold PYTH"}
                     dataKey="sell"
                     stackId="directional"
                     fill="#fda4af"
@@ -582,14 +1087,35 @@ export function TradingActivityDashboard() {
                   />
                   {includeNonDirectional && (
                     <Bar
-                      name="Arb & Routed PYTH"
+                      yAxisId="flow"
+                      name={
+                        chartUnit === "usd"
+                          ? "Arb & Routed USD"
+                          : "Arb & Routed PYTH"
+                      }
                       dataKey="nonDirectional"
                       fill="#c4b5fd"
                       radius={[3, 3, 0, 0]}
                       isAnimationActive={false}
                     />
                   )}
-                </BarChart>
+                  <Line
+                    yAxisId="cumulative"
+                    type="monotone"
+                    dataKey="cumulativeNet"
+                    name="Cumulative Net"
+                    stroke="#e9d5ff"
+                    strokeWidth={2}
+                    dot={false}
+                    activeDot={{
+                      r: 4,
+                      fill: "#e9d5ff",
+                      stroke: "#241b35",
+                      strokeWidth: 2,
+                    }}
+                    isAnimationActive={false}
+                  />
+                </ComposedChart>
               </ResponsiveContainer>
             </div>
           ) : (
@@ -660,53 +1186,60 @@ export function TradingActivityDashboard() {
                 {(traderTab === "buyers"
                   ? breakdown.buyers
                   : breakdown.sellers
-                ).map((row, idx) => (
-                  <div
-                    key={row.trader}
-                    className="flex items-center justify-between gap-3 py-3 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-data text-white/45">
-                          {idx + 1}.
-                        </span>
-                        <a
-                          href={`https://solscan.io/account/${row.trader}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="font-data text-cyan-200 hover:underline"
-                        >
-                          {shortAddr(row.trader)}
-                        </a>
-                        <button
-                          type="button"
-                          onClick={() => setTraderInput(row.trader)}
-                          className="rounded border border-white/15 px-1.5 py-0.5 text-[10px] text-white/65 hover:border-cyan-300/40 hover:text-white"
-                        >
-                          Filter
-                        </button>
+                ).map((row, idx) => {
+                  const usdSub = formatTraderUsdSub(row);
+                  return (
+                    <div
+                      key={row.trader}
+                      className="flex items-center justify-between gap-3 py-3 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-data text-white/45">
+                            {idx + 1}.
+                          </span>
+                          <a
+                            href={`https://solscan.io/account/${row.trader}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-data text-cyan-200 hover:underline"
+                          >
+                            {shortAddr(row.trader)}
+                          </a>
+                          <KnownWalletBadge address={row.trader} />
+                          <button
+                            type="button"
+                            onClick={() => setTraderInput(row.trader)}
+                            className="rounded border border-white/15 px-1.5 py-0.5 text-[10px] text-white/65 hover:border-cyan-300/40 hover:text-white"
+                          >
+                            Filter
+                          </button>
+                        </div>
+                        <p className="mt-1 font-data text-[11px] text-white/50">
+                          Bought {compactFmt.format(row.buyPyth)} · Sold{" "}
+                          {compactFmt.format(row.sellPyth)} · {row.tradeCount}{" "}
+                          trades
+                        </p>
                       </div>
-                      <p className="mt-1 font-data text-[11px] text-white/50">
-                        Bought {compactFmt.format(row.buyPyth)} · Sold{" "}
-                        {compactFmt.format(row.sellPyth)} · {row.tradeCount}{" "}
-                        trades
-                      </p>
+                      <div className="shrink-0 text-right font-data">
+                        <p
+                          className={`font-medium tabular-nums ${
+                            row.netPyth >= 0 ? "text-cyan-200" : "text-rose-300"
+                          }`}
+                        >
+                          {row.netPyth >= 0 ? "+" : ""}
+                          {compactFmt.format(row.netPyth)} PYTH
+                        </p>
+                        <p
+                          className="text-[11px] tabular-nums text-white/55"
+                          title={usdSub.title}
+                        >
+                          {usdSub.text}
+                        </p>
+                      </div>
                     </div>
-                    <div className="text-right font-data">
-                      <p
-                        className={`font-medium tabular-nums ${
-                          row.netPyth >= 0 ? "text-cyan-200" : "text-rose-300"
-                        }`}
-                      >
-                        {row.netPyth >= 0 ? "+" : ""}
-                        {compactFmt.format(row.netPyth)} PYTH
-                      </p>
-                      <p className="text-[11px] text-white/50">
-                        ${compactFmt.format(row.usdVolume)}
-                      </p>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -775,7 +1308,8 @@ export function TradingActivityDashboard() {
                           key={r.name}
                           className="rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1 font-data text-[11px] text-white/80"
                         >
-                          {r.name} · {r.tradeCount} ({compactFmt.format(r.pythVolume)} PYTH)
+                          {r.name} · {r.tradeCount} (
+                          {compactFmt.format(r.pythVolume)} PYTH)
                         </span>
                       ))}
                     </div>
@@ -859,27 +1393,57 @@ export function TradingActivityDashboard() {
         <SectionRule
           index="03"
           title="Live trade tape"
-          description="Real-time (~1–2s via Helius Raw Webhook) 7-day rolling feed of individual verified swaps, arbitrage cycles, and intermediate routed hops (independent of the time window above)."
+          description="Real-time 7-day rolling feed of verified Solana swaps, arbitrage cycles, and intermediate routed hops (independent of the time window above)."
         />
         <div className={panelClass}>
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap gap-1.5">
-              {(["", "BUY", "SELL", "ARB", "INTERMEDIATE"] as const).map(
-                (kind) => (
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter by trade type">
+                {(["", "BUY", "SELL", "ARB", "INTERMEDIATE"] as const).map(
+                  (kind) => (
+                    <button
+                      key={kind || "all"}
+                      type="button"
+                      onClick={() => setKindFilter(kind)}
+                      aria-pressed={kindFilter === kind}
+                      className={`rounded-lg border px-2.5 py-1.5 font-data text-xs transition-colors ${
+                        kindFilter === kind
+                          ? "border-cyan-300/45 bg-cyan-300/15 text-white"
+                          : "border-white/10 bg-white/[0.02] text-white/65 hover:text-white"
+                      }`}
+                    >
+                      {kind === "" ? "All types" : kind}
+                    </button>
+                  ),
+                )}
+              </div>
+
+              <div
+                className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.02] p-0.5"
+                role="group"
+                aria-label="Minimum trade size"
+              >
+                <span className="px-2 font-data text-[10px] uppercase tracking-[0.14em] text-white/45">
+                  Size
+                </span>
+                {MIN_USD_OPTIONS.map((opt) => (
                   <button
-                    key={kind || "all"}
+                    key={opt.label}
                     type="button"
-                    onClick={() => setKindFilter(kind)}
-                    className={`rounded-lg border px-2.5 py-1.5 font-data text-xs transition-colors ${
-                      kindFilter === kind
-                        ? "border-cyan-300/45 bg-cyan-300/15 text-white"
-                        : "border-white/10 bg-white/[0.02] text-white/65 hover:text-white"
+                    onClick={() => setMinUsdFilter(opt.value)}
+                    aria-pressed={minUsdFilter === opt.value}
+                    className={`rounded-md px-2 py-1 font-data text-xs transition-colors ${
+                      minUsdFilter === opt.value
+                        ? opt.value && opt.value >= WHALE_THRESHOLD_USD
+                          ? "bg-amber-300/20 text-amber-100"
+                          : "bg-white/15 text-white"
+                        : "text-white/60 hover:text-white"
                     }`}
                   >
-                    {kind === "" ? "All types" : kind}
+                    {opt.label}
                   </button>
-                ),
-              )}
+                ))}
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -921,7 +1485,7 @@ export function TradingActivityDashboard() {
               <table className="w-full whitespace-nowrap text-left text-xs">
                 <thead className="border-b border-white/15 text-white/55">
                   <tr>
-                    <th className="px-3 py-3 font-normal">Time · UTC</th>
+                    <th className="px-3 py-3 font-normal">Time</th>
                     <th className="px-3 py-3 font-normal">Type</th>
                     <th className="px-3 py-3 font-normal">PYTH</th>
                     <th className="px-3 py-3 font-normal">Counter Asset</th>
@@ -933,80 +1497,115 @@ export function TradingActivityDashboard() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/10">
-                  {tradeRows.map((trade) => (
-                    <tr
-                      key={trade._id}
-                      className="transition-colors hover:bg-white/[0.02]"
-                    >
-                      <td className="px-3 py-3.5 font-data text-white/65">
-                        {formatUtcTime(trade.blockTime)}
-                      </td>
-                      <td className="px-3 py-3.5">
-                        <span
-                          className={`inline-block rounded-md border px-2 py-0.5 font-data text-[10px] font-medium ${kindBadgeClass(
-                            trade.kind,
-                          )}`}
+                  {tradeRows.map((trade) => {
+                    const isWhale =
+                      trade.usdValue !== null &&
+                      trade.usdValue >= WHALE_THRESHOLD_USD;
+                    return (
+                      <tr
+                        key={trade._id}
+                        className={
+                          isWhale
+                            ? "bg-amber-300/[0.045] transition-colors hover:bg-amber-300/[0.08]"
+                            : "transition-colors hover:bg-white/[0.02]"
+                        }
+                      >
+                        <td
+                          className={`px-3 py-3.5 font-data tabular-nums text-white/65 ${
+                            isWhale ? "border-l-2 border-l-amber-300/75" : ""
+                          }`}
+                          title={`${formatUtcFull(trade.blockTime)} UTC`}
                         >
-                          {trade.kind}
-                        </span>
-                      </td>
-                      <td className="px-3 py-3.5 font-data tabular-nums text-white">
-                        {formatTokenAmount(trade.pythAmount)}
-                      </td>
-                      <td className="px-3 py-3.5 font-data tabular-nums text-white/80">
-                        {trade.counterAmount > 0
-                          ? `${formatTokenAmount(trade.counterAmount)} ${trade.counterSymbol}`
-                          : trade.counterSymbol}
-                      </td>
-                      <td className="px-3 py-3.5 font-data tabular-nums text-white/65">
-                        {trade.priceUsd !== null
-                          ? `$${priceFmt.format(trade.priceUsd)}`
-                          : "—"}
-                      </td>
-                      <td className="px-3 py-3.5 font-data tabular-nums text-white">
-                        {trade.usdValue !== null
-                          ? formatUsdAmount(trade.usdValue)
-                          : "—"}
-                      </td>
-                      <td className="px-3 py-3.5 text-white/80">
-                        <span>{trade.dex}</span>
-                        <span className="ml-1.5 text-white/45">
-                          · {trade.router}
-                        </span>
-                      </td>
-                      <td className="px-3 py-3.5 font-data">
-                        <a
-                          href={`https://solscan.io/account/${trade.trader}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-cyan-200 hover:underline"
-                        >
-                          {shortAddr(trade.trader)}
-                        </a>
-                      </td>
-                      <td className="px-3 py-3.5 font-data">
-                        <div className="flex items-center gap-3">
-                          <a
-                            href={`https://solscan.io/tx/${trade.signature}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-white/65 hover:text-cyan-200"
-                            title="View on Solscan"
+                          {formatRelativeTime(trade.blockTime, nowMs)}
+                        </td>
+                        <td className="px-3 py-3.5">
+                          <span
+                            className={`inline-block rounded-md border px-2 py-0.5 font-data text-[10px] font-medium ${kindBadgeClass(
+                              trade.kind,
+                            )}`}
                           >
-                            {trade.signature.slice(0, 6)}…
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() => setSelectedTrade(trade)}
-                            className="text-cyan-200 underline underline-offset-4"
-                          >
-                            Inspect
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                            {trade.kind}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3.5 font-data tabular-nums text-white">
+                          {formatTokenAmount(trade.pythAmount)}
+                        </td>
+                        <td className="px-3 py-3.5 font-data tabular-nums text-white/80">
+                          {trade.counterAmount > 0
+                            ? `${formatTokenAmount(trade.counterAmount)} ${trade.counterSymbol}`
+                            : trade.counterSymbol}
+                        </td>
+                        <td className="px-3 py-3.5 font-data tabular-nums text-white/65">
+                          {trade.priceUsd !== null
+                            ? `$${priceFmt.format(trade.priceUsd)}`
+                            : "—"}
+                        </td>
+                        <td className="px-3 py-3.5 font-data tabular-nums">
+                          <div className="inline-flex items-center gap-1.5">
+                            <span
+                              className={
+                                isWhale
+                                  ? "font-medium text-amber-100"
+                                  : "text-white"
+                              }
+                            >
+                              {trade.usdValue !== null
+                                ? formatUsdAmount(trade.usdValue)
+                                : "—"}
+                            </span>
+                            {isWhale && (
+                              <span
+                                title="Large trade ($1,000+ USD)"
+                                className="rounded border border-amber-300/40 bg-amber-300/15 px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wider text-amber-200"
+                              >
+                                Whale
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-3 py-3.5 text-white/80">
+                          <span>{trade.dex}</span>
+                          <span className="ml-1.5 text-white/45">
+                            · {trade.router}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3.5 font-data">
+                          <div className="inline-flex items-center gap-1.5">
+                            <a
+                              href={`https://solscan.io/account/${trade.trader}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-cyan-200 hover:underline"
+                            >
+                              {shortAddr(trade.trader)}
+                            </a>
+                            <KnownWalletBadge address={trade.trader} />
+                          </div>
+                        </td>
+                        <td className="px-3 py-3.5 font-data">
+                          <div className="flex items-center gap-3">
+                            <a
+                              href={`https://solscan.io/tx/${trade.signature}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-white/65 hover:text-cyan-200"
+                              title="View on Solscan"
+                            >
+                              {trade.signature.slice(0, 6)}…
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedTrade(trade)}
+                              className="text-cyan-200 underline underline-offset-4"
+                            >
+                              Inspect
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1056,13 +1655,21 @@ export function TradingActivityDashboard() {
             <div className="space-y-4 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-4">
                 <div>
-                  <span
-                    className={`inline-block rounded-md border px-2 py-0.5 font-data text-[10px] font-medium ${kindBadgeClass(
-                      selectedTrade.kind,
-                    )}`}
-                  >
-                    {selectedTrade.kind}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`inline-block rounded-md border px-2 py-0.5 font-data text-[10px] font-medium ${kindBadgeClass(
+                        selectedTrade.kind,
+                      )}`}
+                    >
+                      {selectedTrade.kind}
+                    </span>
+                    {selectedTrade.usdValue !== null &&
+                      selectedTrade.usdValue >= WHALE_THRESHOLD_USD && (
+                        <span className="inline-block rounded-md border border-amber-300/40 bg-amber-300/15 px-2 py-0.5 font-data text-[10px] font-medium uppercase tracking-wider text-amber-200">
+                          Whale
+                        </span>
+                      )}
+                  </div>
                   <p className="mt-2 font-data text-base text-white">
                     {formatTokenAmount(
                       rawToDecimal(selectedTrade.pythAmountRaw, 6),
@@ -1101,7 +1708,10 @@ export function TradingActivityDashboard() {
                 <div>
                   <dt className="text-white/45">Timestamp (UTC)</dt>
                   <dd className="mt-0.5 text-white">
-                    {formatUtcTime(selectedTrade.blockTime)}
+                    {formatUtcFull(selectedTrade.blockTime)} UTC{" "}
+                    <span className="text-white/50">
+                      ({formatRelativeTime(selectedTrade.blockTime, nowMs)})
+                    </span>
                   </dd>
                 </div>
                 <div>
@@ -1120,7 +1730,7 @@ export function TradingActivityDashboard() {
                 </div>
                 <div className="sm:col-span-2">
                   <dt className="text-white/45">Trader Wallet</dt>
-                  <dd className="mt-0.5 break-all">
+                  <dd className="mt-0.5 flex flex-wrap items-center gap-2 break-all">
                     <a
                       href={`https://solscan.io/account/${selectedTrade.trader}`}
                       target="_blank"
@@ -1129,13 +1739,15 @@ export function TradingActivityDashboard() {
                     >
                       {selectedTrade.trader}
                     </a>
+                    <KnownWalletBadge address={selectedTrade.trader} />
                   </dd>
                 </div>
                 {selectedTrade.feePayer !== selectedTrade.trader && (
                   <div className="sm:col-span-2">
                     <dt className="text-white/45">Fee Payer / Relayer</dt>
-                    <dd className="mt-0.5 break-all text-white/80">
-                      {selectedTrade.feePayer}
+                    <dd className="mt-0.5 flex flex-wrap items-center gap-2 break-all text-white/80">
+                      <span>{selectedTrade.feePayer}</span>
+                      <KnownWalletBadge address={selectedTrade.feePayer} />
                     </dd>
                   </div>
                 )}

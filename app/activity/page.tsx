@@ -21,7 +21,11 @@ export default function ActivityPage() {
         }
         description="Live $PYTH swap volume, net directional flow, top wallets, and venue breakdowns across active Solana liquidity pools."
         compact
-        right={<span className="text-xs text-white/70">Finalized · Helius RPC</span>}
+        right={
+          <span className="font-data text-[11px] uppercase tracking-[0.18em] text-white/55">
+            Solana DEX · Real-time
+          </span>
+        }
       />
       <TradingActivityDashboard />
     </div>

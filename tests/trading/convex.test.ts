@@ -18,14 +18,22 @@ const makeBaseTrade = (overrides: {
   blockTime: number;
   kind?: "BUY" | "SELL" | "ARB" | "INTERMEDIATE";
   pythAmount?: number;
-  usdValue?: number;
+  usdValue?: number | null;
+  priceUsd?: number | null;
   trader?: string;
   dex?: string;
   router?: string;
   poolAddress?: string;
 }) => {
   const pythAmount = overrides.pythAmount ?? 100;
-  const usdValue = overrides.usdValue ?? 10;
+  const usdValue =
+    overrides.usdValue !== undefined ? overrides.usdValue : 10;
+  const priceUsd =
+    overrides.priceUsd !== undefined
+      ? overrides.priceUsd
+      : usdValue !== null && pythAmount > 0
+        ? usdValue / pythAmount
+        : 0.1;
   return {
     signature: overrides.signature,
     slot: overrides.slot ?? 100,
@@ -35,11 +43,11 @@ const makeBaseTrade = (overrides: {
     pythAmount,
     counterMint: USDC_MINT,
     counterSymbol: "USDC",
-    counterAmountRaw: String(Math.round(usdValue * 1_000_000)),
-    counterAmount: usdValue,
+    counterAmountRaw: String(Math.round((usdValue ?? 0) * 1_000_000)),
+    counterAmount: usdValue ?? 0,
     counterDecimals: 6,
     usdValue,
-    priceUsd: pythAmount > 0 ? usdValue / pythAmount : 0.1,
+    priceUsd,
     trader: overrides.trader ?? "WalletA",
     feePayer: overrides.trader ?? "WalletA",
     dex: overrides.dex ?? "Orca Whirlpool",
@@ -2725,5 +2733,327 @@ describe("pythTrading Convex backend", () => {
       if (prevHeliusKey === undefined) delete process.env.HELIUS_API_KEY;
       else process.env.HELIUS_API_KEY = prevHeliusKey;
     }
+  });
+
+  it("caches trackingSince, latestPriceUsd, and lastTradeAt on pythDexSyncState with 1-doc fallbacks on status when unset", async () => {
+    const t = convexTest(schema, modules);
+    const hour = Math.floor(1_780_000_000_000 / HOUR_MS) * HOUR_MS;
+
+    // 1. Empty DB returns null for all 3 fields
+    const emptyStatus = await t.query(api.pythTrading.status, {});
+    expect(emptyStatus.state.trackingSince).toBeNull();
+    expect(emptyStatus.state.latestPriceUsd).toBeNull();
+    expect(emptyStatus.state.lastTradeAt).toBeNull();
+
+    // 2. After insertWebhookTrades (before rollup), status falls back cleanly to 1-doc indexed reads
+    const tEarly = hour + 10_000;
+    const tMid = hour + 20_000;
+    const tLate = hour + 30_000;
+    await t.mutation(internal.pythTrading.insertWebhookTrades, {
+      trades: [
+        makeBaseTrade({
+          signature: "MetaMid",
+          blockTime: tMid,
+          pythAmount: 100,
+          usdValue: 4.2,
+          priceUsd: 0.042,
+        }),
+        makeBaseTrade({
+          signature: "MetaEarly",
+          blockTime: tEarly,
+          pythAmount: 100,
+          usdValue: 4.0,
+          priceUsd: 0.04,
+        }),
+        makeBaseTrade({
+          signature: "MetaLatePriced",
+          blockTime: tLate,
+          pythAmount: 100,
+          usdValue: 4.5,
+          priceUsd: 0.045,
+        }),
+      ],
+      source: "webhook",
+      receivedAt: tLate + 1_000,
+    });
+
+    const preRollupStatus = await t.query(api.pythTrading.status, {});
+    expect(preRollupStatus.state.trackingSince).toBe(tEarly);
+    expect(preRollupStatus.state.lastTradeAt).toBe(tLate);
+    expect(preRollupStatus.state.latestPriceUsd).toBe(0.045);
+
+    // 3. runIncrementalRollups caches all 3 fields onto pythDexSyncState
+    await t.mutation(internal.pythTrading.runIncrementalRollups, {
+      now: tLate + 5_000,
+    });
+
+    const stateDoc1 = await t.run(async (ctx) =>
+      ctx.db
+        .query("pythDexSyncState")
+        .withIndex("by_key", (q) => q.eq("key", "main"))
+        .unique(),
+    );
+    expect(stateDoc1?.trackingSince).toBe(tEarly);
+    expect(stateDoc1?.lastTradeAt).toBe(tLate);
+    expect(stateDoc1?.latestPriceUsd).toBe(0.045);
+
+    // 4. Out-of-order older backfill lowers trackingSince without regressing lastTradeAt/latestPriceUsd,
+    //    and newer null-priced trade advances lastTradeAt without clearing latestPriceUsd
+    const tOlderBackfill = hour - 30 * 60_000;
+    const tNewerNullPrice = tLate + 60_000;
+    await t.mutation(internal.pythTrading.insertWebhookTrades, {
+      trades: [
+        makeBaseTrade({
+          signature: "MetaOlderBackfill",
+          blockTime: tOlderBackfill,
+          pythAmount: 100,
+          usdValue: 3.8,
+          priceUsd: 0.038,
+        }),
+        makeBaseTrade({
+          signature: "MetaNewerNullPrice",
+          blockTime: tNewerNullPrice,
+          pythAmount: 100,
+          usdValue: null,
+          priceUsd: null,
+        }),
+      ],
+      source: "reconcile",
+      receivedAt: tNewerNullPrice + 1_000,
+    });
+
+    await t.mutation(internal.pythTrading.runIncrementalRollups, {
+      now: tNewerNullPrice + 5_000,
+    });
+
+    const statusAfterUpdate = await t.query(api.pythTrading.status, {});
+    expect(statusAfterUpdate.state.trackingSince).toBe(tOlderBackfill);
+    expect(statusAfterUpdate.state.lastTradeAt).toBe(tNewerNullPrice);
+    expect(statusAfterUpdate.state.latestPriceUsd).toBe(0.045);
+
+    // 5. recordSyncBatch updates cached metadata when newer priced trades are inserted directly
+    const tDirectNewer = tNewerNullPrice + 30_000;
+    await t.mutation(internal.pythTrading.recordSyncBatch, {
+      trades: [
+        makeBaseTrade({
+          signature: "MetaDirectSync",
+          blockTime: tDirectNewer,
+          pythAmount: 100,
+          usdValue: 5.1,
+          priceUsd: 0.051,
+        }),
+      ],
+      poolCursors: [],
+      syncedAt: tDirectNewer + 1_000,
+      status: "ok",
+      error: null,
+    });
+
+    // Wipe raw trades and buckets to prove status reads purely from cached pythDexSyncState (0 fallback reads)
+    await t.run(async (ctx) => {
+      for (const row of await ctx.db.query("pythDexTrades").collect()) {
+        await ctx.db.delete(row._id);
+      }
+      for (const row of await ctx.db.query("pythDexBuckets").collect()) {
+        await ctx.db.delete(row._id);
+      }
+    });
+
+    const cachedOnlyStatus = await t.query(api.pythTrading.status, {});
+    expect(cachedOnlyStatus.state.trackingSince).toBe(tOlderBackfill);
+    expect(cachedOnlyStatus.state.lastTradeAt).toBe(tDirectNewer);
+    expect(cachedOnlyStatus.state.latestPriceUsd).toBe(0.051);
+  });
+
+  it("backfills trackingSince, lastTradeAt, and latestPriceUsd on existing DBs before and during runIncrementalRollups", async () => {
+    const t = convexTest(schema, modules);
+    const prevToggle = process.env.PYTH_TRADING_SYNC_ENABLED;
+    const hour = Math.floor(1_781_000_000_000 / HOUR_MS) * HOUR_MS;
+    const historicalBucketStart = hour - 48 * HOUR_MS;
+    const latestTradeTime = hour + 12_000;
+
+    try {
+      // Simulate existing paused dev DB: historical bucket (older than retained raw trades),
+      // recent raw trade, and syncState WITHOUT trackingSince/lastTradeAt/latestPriceUsd.
+      await t.run(async (ctx) => {
+        await ctx.db.insert("pythDexBuckets", {
+          bucketStart: historicalBucketStart,
+          buyPyth: 500,
+          sellPyth: 0,
+          arbPyth: 0,
+          intermediatePyth: 0,
+          buyUsd: 20,
+          sellUsd: 0,
+          arbUsd: 0,
+          intermediateUsd: 0,
+          buyCount: 1,
+          sellCount: 0,
+          arbCount: 0,
+          intermediateCount: 0,
+        });
+        await ctx.db.insert(
+          "pythDexTrades",
+          makeBaseTrade({
+            signature: "PausedDevLatest",
+            blockTime: latestTradeTime,
+            pythAmount: 1_000,
+            usdValue: 48,
+            priceUsd: 0.048,
+          }),
+        );
+        await ctx.db.insert("pythDexSyncState", {
+          key: "main",
+          trackedPoolCount: 10,
+          totalTradesStored: 100,
+          lastSyncAt: latestTradeTime,
+        });
+      });
+
+      process.env.PYTH_TRADING_SYNC_ENABLED = "false";
+
+      // While paused, status falls back cleanly to 1-doc indexed reads (earliest bucket + latest trade)
+      const pausedStatus = await t.query(api.pythTrading.status, {});
+      expect(pausedStatus.state.trackingSince).toBe(historicalBucketStart);
+      expect(pausedStatus.state.lastTradeAt).toBe(latestTradeTime);
+      expect(pausedStatus.state.latestPriceUsd).toBe(0.048);
+
+      // Forced rollup backfills all 3 fields onto pythDexSyncState once
+      await t.mutation(internal.pythTrading.runIncrementalRollups, {
+        now: latestTradeTime + 5_000,
+        force: true,
+      });
+
+      const backfilledState = await t.run(async (ctx) =>
+        ctx.db
+          .query("pythDexSyncState")
+          .withIndex("by_key", (q) => q.eq("key", "main"))
+          .unique(),
+      );
+      expect(backfilledState?.trackingSince).toBe(historicalBucketStart);
+      expect(backfilledState?.lastTradeAt).toBe(latestTradeTime);
+      expect(backfilledState?.latestPriceUsd).toBe(0.048);
+    } finally {
+      if (prevToggle === undefined) delete process.env.PYTH_TRADING_SYNC_ENABLED;
+      else process.env.PYTH_TRADING_SYNC_ENABLED = prevToggle;
+    }
+  });
+
+  it("filters recentTrades by minUsd (excluding null and below-threshold rows) and combines cleanly with kind, dex, and trader", async () => {
+    const t = convexTest(schema, modules);
+    const base = 1_782_000_000_000;
+
+    await t.mutation(internal.pythTrading.insertWebhookTrades, {
+      trades: [
+        makeBaseTrade({
+          signature: "TradeNullUsd",
+          blockTime: base + 1_000,
+          kind: "BUY",
+          usdValue: null,
+          priceUsd: null,
+          trader: "WhaleWallet",
+          dex: "Orca Whirlpool",
+        }),
+        makeBaseTrade({
+          signature: "TradeSmall50",
+          blockTime: base + 2_000,
+          kind: "BUY",
+          usdValue: 50,
+          trader: "WhaleWallet",
+          dex: "Orca Whirlpool",
+        }),
+        makeBaseTrade({
+          signature: "TradeExact100",
+          blockTime: base + 3_000,
+          kind: "BUY",
+          usdValue: 100,
+          trader: "WhaleWallet",
+          dex: "Orca Whirlpool",
+        }),
+        makeBaseTrade({
+          signature: "TradeMid999",
+          blockTime: base + 4_000,
+          kind: "SELL",
+          usdValue: 999.99,
+          trader: "RetailWallet",
+          dex: "Raydium CLMM",
+        }),
+        makeBaseTrade({
+          signature: "TradeWhale1000",
+          blockTime: base + 5_000,
+          kind: "BUY",
+          usdValue: 1_000,
+          trader: "WhaleWallet",
+          dex: "Orca Whirlpool",
+        }),
+        makeBaseTrade({
+          signature: "TradeMega15000",
+          blockTime: base + 6_000,
+          kind: "SELL",
+          usdValue: 15_000,
+          trader: "WhaleWallet",
+          dex: "Raydium CLMM",
+        }),
+      ],
+      source: "webhook",
+      receivedAt: base + 10_000,
+    });
+
+    // Unfiltered & minUsd: 0 return all 6 trades (including null usdValue)
+    const allTrades = await t.query(api.pythTrading.recentTrades, {
+      paginationOpts: { numItems: 20, cursor: null },
+    });
+    expect(allTrades.page).toHaveLength(6);
+
+    const zeroMin = await t.query(api.pythTrading.recentTrades, {
+      paginationOpts: { numItems: 20, cursor: null },
+      minUsd: 0,
+    });
+    expect(zeroMin.page).toHaveLength(6);
+
+    // minUsd: 100 excludes null & 50, includes exact 100 + higher
+    const min100 = await t.query(api.pythTrading.recentTrades, {
+      paginationOpts: { numItems: 20, cursor: null },
+      minUsd: 100,
+    });
+    expect(min100.page.map((r) => r.signature)).toEqual([
+      "TradeMega15000",
+      "TradeWhale1000",
+      "TradeMid999",
+      "TradeExact100",
+    ]);
+
+    // minUsd: 1000 excludes 999.99, includes exact 1000 + 15000
+    const min1000 = await t.query(api.pythTrading.recentTrades, {
+      paginationOpts: { numItems: 20, cursor: null },
+      minUsd: 1_000,
+    });
+    expect(min1000.page.map((r) => r.signature)).toEqual([
+      "TradeMega15000",
+      "TradeWhale1000",
+    ]);
+
+    // Combines cleanly with kind + dex + trader
+    const whaleOrcaBuys = await t.query(api.pythTrading.recentTrades, {
+      paginationOpts: { numItems: 20, cursor: null },
+      trader: "WhaleWallet",
+      dex: "Orca Whirlpool",
+      kind: "BUY",
+      minUsd: 100,
+    });
+    expect(whaleOrcaBuys.page.map((r) => r.signature)).toEqual([
+      "TradeWhale1000",
+      "TradeExact100",
+    ]);
+
+    // Combines cleanly with trader + kind + minUsd: 10000
+    const megaSells = await t.query(api.pythTrading.recentTrades, {
+      paginationOpts: { numItems: 20, cursor: null },
+      trader: "WhaleWallet",
+      kind: "SELL",
+      minUsd: 10_000,
+    });
+    expect(megaSells.page.map((r) => r.signature)).toEqual(["TradeMega15000"]);
+    expect(megaSells.isDone).toBe(true);
+    expect(typeof megaSells.continueCursor).toBe("string");
   });
 });

@@ -51,12 +51,14 @@ export function TradingMethodology() {
           </section>
           <section className="space-y-2">
             <h3 className="font-medium text-violet-200">
-              2. Live Helius Raw Webhook push &amp; 60m/120m reconciliation
+              2. Finalized Helius RPC &amp; Raw Webhook push + 60m/120m
+              reconciliation
             </h3>
             <p>
-              Successful transactions touching any tracked PYTH vault are pushed
-              by Helius Raw Webhooks to Convex in real time (~1–2 seconds),
-              updating the live trade tape immediately. Each event is normalized
+              Finalized Solana transactions touching any tracked PYTH vault are
+              pushed by Helius Raw Webhooks (and verified against finalized
+              Helius RPC state) to Convex in real time (~1–2 seconds), updating
+              the live trade tape immediately. Each event is normalized
               in-memory (flattening lookup-table addresses and instruction
               program IDs) and classified from actual SPL token and native SOL
               balance deltas without extra{" "}

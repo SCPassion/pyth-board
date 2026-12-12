@@ -153,6 +153,9 @@ export default defineSchema({
     summaryCacheIds: v.optional(
       v.record(v.string(), v.id("pythDexSummaryCache")),
     ),
+    trackingSince: v.optional(v.number()),
+    latestPriceUsd: v.optional(v.number()),
+    lastTradeAt: v.optional(v.number()),
   }).index("by_key", ["key"]),
 
   pythPriceFeedSnapshots: defineTable({

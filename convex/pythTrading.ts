@@ -463,6 +463,45 @@ function dayStart(timestampMs: number): number {
   return Math.floor(timestampMs / DAY_MS) * DAY_MS;
 }
 
+function summarizeTradeMetadata(
+  trades: Array<Pick<ClassifiedTrade, "blockTime" | "priceUsd">>,
+): {
+  minBlockTime: number | undefined;
+  maxBlockTime: number | undefined;
+  latestPriceUsd: number | undefined;
+  latestPriceBlockTime: number;
+} {
+  let minBlockTime: number | undefined;
+  let maxBlockTime: number | undefined;
+  let latestPriceUsd: number | undefined;
+  let latestPriceBlockTime = -1;
+
+  for (const trade of trades) {
+    if (minBlockTime === undefined || trade.blockTime < minBlockTime) {
+      minBlockTime = trade.blockTime;
+    }
+    if (maxBlockTime === undefined || trade.blockTime > maxBlockTime) {
+      maxBlockTime = trade.blockTime;
+    }
+    if (
+      trade.priceUsd !== null &&
+      Number.isFinite(trade.priceUsd) &&
+      trade.priceUsd > 0 &&
+      trade.blockTime >= latestPriceBlockTime
+    ) {
+      latestPriceBlockTime = trade.blockTime;
+      latestPriceUsd = trade.priceUsd;
+    }
+  }
+
+  return {
+    minBlockTime,
+    maxBlockTime,
+    latestPriceUsd,
+    latestPriceBlockTime,
+  };
+}
+
 function resolveFrom(window: TradeWindow, to: number): number {
   const duration = TRADE_WINDOWS[window];
   if (duration === null) return 0;
@@ -1697,11 +1736,26 @@ export const runIncrementalRollups = internalMutation({
     const now = args.now ?? Date.now();
     const state = await getOrInitSyncState(ctx);
 
+    let existingEarliestBucketStart: number | undefined;
+    let existingBucketsChecked = false;
+    if (state.trackingSince === undefined) {
+      const earliestBucket = await ctx.db
+        .query("pythDexBuckets")
+        .withIndex("by_bucketStart")
+        .order("asc")
+        .first();
+      existingBucketsChecked = true;
+      if (earliestBucket) {
+        existingEarliestBucketStart = earliestBucket.bucketStart;
+      }
+    }
+
     let watermark = state.lastRolledUpCreationTime;
     let watermarkInitialized = false;
     if (watermark === undefined) {
-      const hasExistingBuckets =
-        (await ctx.db.query("pythDexBuckets").first()) !== null;
+      const hasExistingBuckets = existingBucketsChecked
+        ? existingEarliestBucketStart !== undefined
+        : (await ctx.db.query("pythDexBuckets").first()) !== null;
       if (hasExistingBuckets) {
         // Migration guard: existing dev cloud already rolled up historical
         // trades synchronously up through state.lastSyncAt, so anchor the
@@ -1741,6 +1795,7 @@ export const runIncrementalRollups = internalMutation({
       newWatermark = trades[trades.length - 1]._creationTime;
     }
 
+    const tradeMeta = summarizeTradeMetadata(trades);
     const hasMore = trades.length === ROLLUP_BATCH_SIZE;
     const statePatch: {
       lastRolledUpCreationTime?: number;
@@ -1750,6 +1805,9 @@ export const runIncrementalRollups = internalMutation({
       lastSyncAt?: number;
       lastSyncStatus?: "ok" | "error";
       lastSyncError?: string | null;
+      trackingSince?: number;
+      latestPriceUsd?: number;
+      lastTradeAt?: number;
     } = {};
 
     if (watermarkInitialized || trades.length > 0) {
@@ -1769,6 +1827,106 @@ export const runIncrementalRollups = internalMutation({
         statePatch.lastSyncStatus = "ok";
         statePatch.lastSyncError = null;
       }
+    }
+
+    let nextTrackingSince = state.trackingSince;
+    if (nextTrackingSince === undefined) {
+      if (existingEarliestBucketStart !== undefined) {
+        nextTrackingSince = existingEarliestBucketStart;
+      } else if (tradeMeta.minBlockTime !== undefined) {
+        nextTrackingSince = tradeMeta.minBlockTime;
+      } else {
+        const earliestTrade = await ctx.db
+          .query("pythDexTrades")
+          .withIndex("by_blockTime")
+          .order("asc")
+          .first();
+        if (earliestTrade) {
+          nextTrackingSince = earliestTrade.blockTime;
+        }
+      }
+    }
+    if (tradeMeta.minBlockTime !== undefined) {
+      nextTrackingSince =
+        nextTrackingSince !== undefined
+          ? Math.min(nextTrackingSince, tradeMeta.minBlockTime)
+          : tradeMeta.minBlockTime;
+    }
+    if (
+      nextTrackingSince !== undefined &&
+      nextTrackingSince !== state.trackingSince
+    ) {
+      statePatch.trackingSince = nextTrackingSince;
+    }
+
+    let nextLastTradeAt = state.lastTradeAt;
+    let nextLatestPriceUsd = state.latestPriceUsd;
+    if (
+      tradeMeta.maxBlockTime !== undefined &&
+      (nextLastTradeAt === undefined ||
+        tradeMeta.maxBlockTime > nextLastTradeAt)
+    ) {
+      nextLastTradeAt = tradeMeta.maxBlockTime;
+    }
+    if (
+      tradeMeta.latestPriceUsd !== undefined &&
+      (nextLatestPriceUsd === undefined ||
+        tradeMeta.latestPriceBlockTime >= (state.lastTradeAt ?? 0))
+    ) {
+      nextLatestPriceUsd = tradeMeta.latestPriceUsd;
+    }
+
+    const needsLatestBackfill =
+      nextLastTradeAt === undefined ||
+      nextLatestPriceUsd === undefined ||
+      (state.lastTradeAt === undefined &&
+        existingEarliestBucketStart !== undefined);
+    if (needsLatestBackfill) {
+      const latestTrade = await ctx.db
+        .query("pythDexTrades")
+        .withIndex("by_blockTime")
+        .order("desc")
+        .first();
+      if (latestTrade) {
+        if (
+          nextLastTradeAt === undefined ||
+          latestTrade.blockTime > nextLastTradeAt
+        ) {
+          nextLastTradeAt = latestTrade.blockTime;
+        }
+        if (
+          latestTrade.priceUsd !== null &&
+          Number.isFinite(latestTrade.priceUsd) &&
+          latestTrade.priceUsd > 0
+        ) {
+          if (
+            nextLatestPriceUsd === undefined ||
+            latestTrade.blockTime > tradeMeta.latestPriceBlockTime
+          ) {
+            nextLatestPriceUsd = latestTrade.priceUsd;
+          }
+        } else if (
+          nextLatestPriceUsd === undefined &&
+          state.lastGoodPythPrice !== undefined &&
+          Number.isFinite(state.lastGoodPythPrice) &&
+          state.lastGoodPythPrice > 0
+        ) {
+          nextLatestPriceUsd = state.lastGoodPythPrice;
+        }
+      }
+    }
+
+    if (
+      nextLastTradeAt !== undefined &&
+      nextLastTradeAt !== state.lastTradeAt
+    ) {
+      statePatch.lastTradeAt = nextLastTradeAt;
+    }
+    if (
+      nextLatestPriceUsd !== undefined &&
+      nextLatestPriceUsd !== state.latestPriceUsd
+    ) {
+      statePatch.latestPriceUsd = nextLatestPriceUsd;
     }
 
     if (Object.keys(statePatch).length > 0) {
@@ -2034,6 +2192,9 @@ export const recordSyncBatch = internalMutation({
   returns: v.object({ insertedCount: v.number() }),
   handler: async (ctx, args) => {
     let insertedCount = 0;
+    const insertedTrades: Array<
+      Pick<ClassifiedTrade, "blockTime" | "priceUsd">
+    > = [];
 
     // Insert any trades passed directly (runIncrementalRollups is the single
     // rollup writer so rollups are never double-counted).
@@ -2045,6 +2206,7 @@ export const recordSyncBatch = internalMutation({
       if (duplicate) continue;
 
       await ctx.db.insert("pythDexTrades", trade);
+      insertedTrades.push(trade);
       insertedCount += 1;
     }
 
@@ -2089,6 +2251,26 @@ export const recordSyncBatch = internalMutation({
     const shouldReleaseLock = Boolean(
       args.releaseLock && args.runId && state.syncRunId === args.runId,
     );
+    const tradeMeta = summarizeTradeMetadata(insertedTrades);
+    const nextTrackingSince =
+      tradeMeta.minBlockTime !== undefined
+        ? state.trackingSince !== undefined
+          ? Math.min(state.trackingSince, tradeMeta.minBlockTime)
+          : tradeMeta.minBlockTime
+        : undefined;
+    const nextLastTradeAt =
+      tradeMeta.maxBlockTime !== undefined &&
+      (state.lastTradeAt === undefined ||
+        tradeMeta.maxBlockTime > state.lastTradeAt)
+        ? tradeMeta.maxBlockTime
+        : undefined;
+    const nextLatestPriceUsd =
+      tradeMeta.latestPriceUsd !== undefined &&
+      (state.latestPriceUsd === undefined ||
+        tradeMeta.latestPriceBlockTime >= (state.lastTradeAt ?? 0))
+        ? tradeMeta.latestPriceUsd
+        : undefined;
+
     await ctx.db.patch(state._id, {
       lastSyncAt: args.syncedAt,
       lastSyncStatus: args.status,
@@ -2099,6 +2281,14 @@ export const recordSyncBatch = internalMutation({
         : {}),
       ...(args.lastGoodSolPrice && args.lastGoodSolPrice > 0
         ? { lastGoodSolPrice: args.lastGoodSolPrice }
+        : {}),
+      ...(nextTrackingSince !== undefined &&
+      nextTrackingSince !== state.trackingSince
+        ? { trackingSince: nextTrackingSince }
+        : {}),
+      ...(nextLastTradeAt !== undefined ? { lastTradeAt: nextLastTradeAt } : {}),
+      ...(nextLatestPriceUsd !== undefined
+        ? { latestPriceUsd: nextLatestPriceUsd }
         : {}),
       ...(shouldReleaseLock
         ? { syncLockUntil: 0, syncRunId: undefined }
@@ -2193,6 +2383,9 @@ export const status = query({
       lastWebhookReceivedAt: v.union(v.number(), v.null()),
       webhookLastSyncedAt: v.union(v.number(), v.null()),
       webhookTradeCount: v.number(),
+      trackingSince: v.union(v.number(), v.null()),
+      latestPriceUsd: v.union(v.number(), v.null()),
+      lastTradeAt: v.union(v.number(), v.null()),
     }),
     pools: v.array(
       v.object({
@@ -2210,16 +2403,69 @@ export const status = query({
     ),
   }),
   handler: async (ctx) => {
-    const state = await ctx.db
-      .query("pythDexSyncState")
-      .withIndex("by_key", (q) => q.eq("key", "main"))
-      .unique();
-    const pools = await ctx.db
-      .query("pythDexPools")
-      .withIndex("by_active", (q) => q.eq("active", true))
-      .take(50);
+    const [state, pools] = await Promise.all([
+      ctx.db
+        .query("pythDexSyncState")
+        .withIndex("by_key", (q) => q.eq("key", "main"))
+        .unique(),
+      ctx.db
+        .query("pythDexPools")
+        .withIndex("by_active", (q) => q.eq("active", true))
+        .take(50),
+    ]);
 
     pools.sort((a, b) => b.volume24hUsd - a.volume24hUsd);
+
+    let trackingSince: number | null = state?.trackingSince ?? null;
+    if (state?.trackingSince === undefined) {
+      const earliestBucket = await ctx.db
+        .query("pythDexBuckets")
+        .withIndex("by_bucketStart")
+        .order("asc")
+        .first();
+      if (earliestBucket) {
+        trackingSince = earliestBucket.bucketStart;
+      } else {
+        const earliestTrade = await ctx.db
+          .query("pythDexTrades")
+          .withIndex("by_blockTime")
+          .order("asc")
+          .first();
+        trackingSince = earliestTrade?.blockTime ?? null;
+      }
+    }
+
+    let lastTradeAt: number | null = state?.lastTradeAt ?? null;
+    let latestPriceUsd: number | null = state?.latestPriceUsd ?? null;
+    if (
+      state?.lastTradeAt === undefined ||
+      state?.latestPriceUsd === undefined
+    ) {
+      const latestTrade = await ctx.db
+        .query("pythDexTrades")
+        .withIndex("by_blockTime")
+        .order("desc")
+        .first();
+      if (state?.lastTradeAt === undefined) {
+        lastTradeAt = latestTrade?.blockTime ?? null;
+      }
+      if (state?.latestPriceUsd === undefined) {
+        const tradePrice =
+          latestTrade?.priceUsd !== null &&
+          latestTrade?.priceUsd !== undefined &&
+          Number.isFinite(latestTrade.priceUsd) &&
+          latestTrade.priceUsd > 0
+            ? latestTrade.priceUsd
+            : null;
+        const fallbackGoodPrice =
+          state?.lastGoodPythPrice !== undefined &&
+          Number.isFinite(state.lastGoodPythPrice) &&
+          state.lastGoodPythPrice > 0
+            ? state.lastGoodPythPrice
+            : null;
+        latestPriceUsd = tradePrice ?? fallbackGoodPrice;
+      }
+    }
 
     return {
       state: {
@@ -2232,6 +2478,9 @@ export const status = query({
         lastWebhookReceivedAt: state?.lastWebhookReceivedAt ?? null,
         webhookLastSyncedAt: state?.webhookLastSyncedAt ?? null,
         webhookTradeCount: state?.webhookTradeCount ?? 0,
+        trackingSince,
+        latestPriceUsd,
+        lastTradeAt,
       },
       pools: pools.map((p) => ({
         poolAddress: p.poolAddress,
@@ -2379,6 +2628,7 @@ export const recentTrades = query({
     trader: v.optional(v.string()),
     from: v.optional(v.number()),
     to: v.optional(v.number()),
+    minUsd: v.optional(v.number()),
   },
   returns: v.object({
     page: v.array(
@@ -2398,9 +2648,15 @@ export const recentTrades = query({
     const to = args.to ?? Number.MAX_SAFE_INTEGER;
     const trader = args.trader?.trim();
     const dex = args.dex?.trim();
+    const minUsd =
+      args.minUsd !== undefined &&
+      Number.isFinite(args.minUsd) &&
+      args.minUsd > 0
+        ? args.minUsd
+        : undefined;
 
     // Uses only the 3 lean indexes: by_trader_and_blockTime or by_blockTime,
-    // applying .filter() for optional kind and dex over the 7-day raw window.
+    // applying .filter() for optional kind, dex, and minUsd over the 7-day raw window.
     const baseQuery = trader
       ? ctx.db
           .query("pythDexTrades")
@@ -2415,20 +2671,27 @@ export const recentTrades = query({
 
     const needsKindFilter = Boolean(args.kind);
     const needsDexFilter = Boolean(dex);
+    const needsMinUsdFilter = minUsd !== undefined;
 
     const finalQuery =
-      needsKindFilter || needsDexFilter
+      needsKindFilter || needsDexFilter || needsMinUsdFilter
         ? baseQuery.filter((q) => {
-            if (needsKindFilter && needsDexFilter) {
-              return q.and(
-                q.eq(q.field("kind"), args.kind!),
-                q.eq(q.field("dex"), dex!),
+            const predicates = [];
+            if (needsKindFilter) {
+              predicates.push(q.eq(q.field("kind"), args.kind!));
+            }
+            if (needsDexFilter) {
+              predicates.push(q.eq(q.field("dex"), dex!));
+            }
+            if (needsMinUsdFilter) {
+              predicates.push(
+                q.neq(q.field("usdValue"), null),
+                q.gte(q.field("usdValue"), minUsd),
               );
             }
-            if (needsKindFilter) {
-              return q.eq(q.field("kind"), args.kind!);
-            }
-            return q.eq(q.field("dex"), dex!);
+            return predicates.length === 1
+              ? predicates[0]
+              : q.and(...predicates);
           })
         : baseQuery;
 
