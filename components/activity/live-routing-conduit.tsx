@@ -10,6 +10,7 @@ import {
 import { Sparkles, X } from "lucide-react";
 import { MaybeTokenIcon, TokenIcon } from "@/components/token-icon";
 import { getKnownWallet } from "@/lib/trading/known-wallets";
+import { resolveTradeCounterSymbol } from "@/lib/trading/token-display";
 import {
   WHALE_THRESHOLD_USD,
   type LiveArrivalEvent,
@@ -534,7 +535,10 @@ export function LiveRoutingConduit({
     >();
 
     for (const trade of trades) {
-      const sym = trade.counterSymbol || "SOL";
+      const sym = resolveTradeCounterSymbol(
+        trade.counterMint,
+        trade.counterSymbol,
+      );
       const prevC = counterMap.get(sym) ?? {
         name: sym,
         pythVolume: 0,
@@ -620,7 +624,9 @@ export function LiveRoutingConduit({
     const dpWeights = new Map<string, number>();
 
     for (const trade of trades) {
-      const cId = resolveCounterId(trade.counterSymbol || "SOL");
+      const cId = resolveCounterId(
+        resolveTradeCounterSymbol(trade.counterMint, trade.counterSymbol),
+      );
       const rId = resolveRouterId(trade.router || "Direct");
       const dId = resolveDexId(trade.dex || "Unknown DEX");
       const w = Math.max(1, trade.pythAmount);
@@ -1082,7 +1088,12 @@ export function LiveRoutingConduit({
 
     let spawnedAny = false;
     for (const ev of unseen) {
-      const cId = conduitModel.resolveCounterId(ev.trade.counterSymbol || "SOL");
+      const cId = conduitModel.resolveCounterId(
+        resolveTradeCounterSymbol(
+          ev.trade.counterMint,
+          ev.trade.counterSymbol,
+        ),
+      );
       const rId = conduitModel.resolveRouterId(ev.trade.router || "Direct");
       const dId = conduitModel.resolveDexId(ev.trade.dex || "Unknown DEX");
       const appearance = resolveParticleAppearance(ev);
@@ -1202,7 +1213,10 @@ export function LiveRoutingConduit({
       trade.usdValue !== null
         ? formatCompactUsd(trade.usdValue)
         : `${compactFmt.format(trade.pythAmount)} PYTH`;
-    const counter = trade.counterSymbol || "SOL";
+    const counter = resolveTradeCounterSymbol(
+      trade.counterMint,
+      trade.counterSymbol,
+    );
     const router = trade.router || "Direct";
     const dex = trade.dex || "Unknown DEX";
 
@@ -1431,7 +1445,11 @@ export function LiveRoutingConduit({
                 }`}
               >
                 <span className="flex min-w-0 items-center gap-1.5">
-                  <MaybeTokenIcon symbol={node.label} size={14} />
+                  <MaybeTokenIcon
+                    symbol={node.label}
+                    size={14}
+                    fallback={!node.isOther}
+                  />
                   <span className="truncate font-medium">{node.label}</span>
                 </span>
                 <span className="shrink-0 text-[10px] tabular-nums text-white/50">

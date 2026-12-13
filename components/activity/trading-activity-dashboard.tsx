@@ -44,6 +44,7 @@ import {
   TokenIcon,
   TokenUnitLabel,
 } from "@/components/token-icon";
+import { resolveTradeCounterSymbol } from "@/lib/trading/token-display";
 import {
   HOUR_MS,
   rawToDecimal,
@@ -2136,6 +2137,7 @@ export function TradingActivityDashboard() {
                             <MaybeTokenIcon
                               symbol={pool.quoteSymbol}
                               size={14}
+                              fallback
                               className="ring-1 ring-[#241b35]"
                             />
                           </span>
@@ -2387,6 +2389,10 @@ export function TradingActivityDashboard() {
                     const baseRowClass = isWhale
                       ? "cursor-pointer bg-amber-300/[0.045] transition-colors hover:bg-amber-300/[0.08]"
                       : "cursor-pointer transition-colors hover:bg-white/[0.02]";
+                    const displayCounterSymbol = resolveTradeCounterSymbol(
+                      trade.counterMint,
+                      trade.counterSymbol,
+                    );
                     return (
                       <tr
                         key={trade._id}
@@ -2426,13 +2432,14 @@ export function TradingActivityDashboard() {
                         <td className="px-2 py-3.5 font-data tabular-nums text-white/80 first:pl-3 last:pr-3">
                           <span className="inline-flex items-center gap-1.5">
                             <MaybeTokenIcon
-                              symbol={trade.counterSymbol}
+                              symbol={displayCounterSymbol}
                               size={14}
+                              fallback
                             />
                             <span>
                               {trade.counterAmount > 0
-                                ? `${formatTokenAmount(trade.counterAmount)} ${trade.counterSymbol}`
-                                : trade.counterSymbol}
+                                ? `${formatTokenAmount(trade.counterAmount)} ${displayCounterSymbol}`
+                                : displayCounterSymbol}
                             </span>
                           </span>
                         </td>
@@ -2623,8 +2630,12 @@ export function TradingActivityDashboard() {
                       <span className="inline-flex items-center gap-1.5 text-white/60">
                         <span>↔</span>
                         <MaybeTokenIcon
-                          symbol={selectedTrade.counterSymbol}
+                          symbol={resolveTradeCounterSymbol(
+                            selectedTrade.counterMint,
+                            selectedTrade.counterSymbol,
+                          )}
                           size={16}
+                          fallback
                         />
                         <span>
                           {formatTokenAmount(
@@ -2633,7 +2644,10 @@ export function TradingActivityDashboard() {
                               selectedTrade.counterDecimals,
                             ),
                           )}{" "}
-                          {selectedTrade.counterSymbol}
+                          {resolveTradeCounterSymbol(
+                            selectedTrade.counterMint,
+                            selectedTrade.counterSymbol,
+                          )}
                         </span>
                       </span>
                     )}

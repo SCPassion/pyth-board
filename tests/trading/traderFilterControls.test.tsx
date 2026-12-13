@@ -11,6 +11,7 @@ import {
   MaybeTokenIcon,
   resolveTokenSymbol,
 } from "../../components/token-icon";
+import { resolveTradeCounterSymbol } from "../../lib/trading/token-display";
 
 const useQueryMock = vi.hoisted(() => vi.fn());
 const usePaginatedQueryMock = vi.hoisted(() => vi.fn());
@@ -255,23 +256,62 @@ describe("TradingActivityDashboard trader filter integration", () => {
   });
 });
 
+describe("resolveTradeCounterSymbol", () => {
+  it("resolves known and extra mints over legacy truncated symbols and preserves unknown tickers", () => {
+    expect(
+      resolveTradeCounterSymbol(
+        "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn",
+        "pump…9Dfn",
+      ),
+    ).toBe("PUMP");
+    expect(
+      resolveTradeCounterSymbol(
+        "C98A4nkJXhpVZNAZdHUA95RpTF3T4whtQubL3YobiUX9",
+        "C98A…iUX9",
+      ),
+    ).toBe("C98");
+    expect(
+      resolveTradeCounterSymbol(
+        "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+        "JUP",
+      ),
+    ).toBe("JUP");
+    expect(resolveTradeCounterSymbol("UnknownMint1111111", "MYTKN")).toBe(
+      "MYTKN",
+    );
+    expect(resolveTradeCounterSymbol(null, null)).toBe("SOL");
+  });
+});
+
 describe("resolveTokenSymbol & MaybeTokenIcon", () => {
-  it("resolves supported symbols including WSOL and returns null for unknown tokens", () => {
+  it("resolves supported symbols including WSOL and new starter tokens, and returns null for unknown tokens", () => {
     expect(resolveTokenSymbol("PYTH")).toBe("PYTH");
     expect(resolveTokenSymbol(" usdc ")).toBe("USDC");
     expect(resolveTokenSymbol("USDT")).toBe("USDT");
     expect(resolveTokenSymbol("SOL")).toBe("SOL");
     expect(resolveTokenSymbol("WSOL")).toBe("SOL");
-    expect(resolveTokenSymbol("JUP")).toBeNull();
+    expect(resolveTokenSymbol("PUMP")).toBe("PUMP");
+    expect(resolveTokenSymbol("C98")).toBe("C98");
+    expect(resolveTokenSymbol("JUP")).toBe("JUP");
+    expect(resolveTokenSymbol("BONK")).toBe("BONK");
+    expect(resolveTokenSymbol("MYTKN")).toBeNull();
   });
 
-  it("renders an image for supported tokens and empty markup for unsupported tokens", () => {
+  it("renders an image for supported tokens and optional monogram fallback for unsupported tokens", () => {
     expect(renderToStaticMarkup(<MaybeTokenIcon symbol="WSOL" />)).toContain(
       'alt="SOL"',
     );
-    expect(renderToStaticMarkup(<MaybeTokenIcon symbol="USDT" />)).toContain(
-      'alt="USDT"',
+    expect(renderToStaticMarkup(<MaybeTokenIcon symbol="PUMP" />)).toContain(
+      'alt="PUMP"',
     );
-    expect(renderToStaticMarkup(<MaybeTokenIcon symbol="JUP" />)).toBe("");
+    expect(renderToStaticMarkup(<MaybeTokenIcon symbol="MYTKN" />)).toBe("");
+    const fallbackHtml = renderToStaticMarkup(
+      <MaybeTokenIcon symbol="MYTKN" fallback />,
+    );
+    expect(fallbackHtml).toContain("MY");
+    expect(fallbackHtml).toContain('title="MYTKN"');
+    expect(
+      renderToStaticMarkup(<MaybeTokenIcon symbol="Other" fallback />),
+    ).toBe("");
   });
 });

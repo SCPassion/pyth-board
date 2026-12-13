@@ -9,7 +9,20 @@ import type {
   LiveTradeRow,
 } from "../../lib/trading/live-stream";
 
+const SYMBOL_MINTS: Record<string, string> = {
+  USDC: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  SOL: "So11111111111111111111111111111111111111112",
+  USDT: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+  JitoSOL: "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn",
+  JUP: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+};
+
 function makeTrade(overrides: Partial<LiveTradeRow> = {}): LiveTradeRow {
+  const symbol = overrides.counterSymbol ?? "USDC";
+  const inferredMint =
+    overrides.counterMint ??
+    SYMBOL_MINTS[symbol] ??
+    `mint-${symbol}`;
   return {
     _id: "trade-1",
     signature: "sig1111111111111111111111111111111111111111",
@@ -18,8 +31,8 @@ function makeTrade(overrides: Partial<LiveTradeRow> = {}): LiveTradeRow {
     kind: "BUY",
     pythAmountRaw: "1000000000",
     pythAmount: 1_000,
-    counterMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-    counterSymbol: "USDC",
+    counterMint: inferredMint,
+    counterSymbol: symbol,
     counterAmountRaw: "120000000",
     counterAmount: 120,
     counterDecimals: 6,
@@ -342,5 +355,26 @@ describe("LiveRoutingConduit", () => {
       />,
     );
     expect(arbHtml).toContain("ARB $310 · Jupiter ↔ Meteora DLMM");
+  });
+
+  it("resolves legacy truncated mint symbols like pump…9Dfn to PUMP with its icon", () => {
+    const html = renderToStaticMarkup(
+      <LiveRoutingConduit
+        {...baseProps({
+          trades: [
+            makeTrade({
+              _id: "pump-1",
+              counterMint: "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn",
+              counterSymbol: "pump…9Dfn",
+              pythAmount: 4_000,
+            }),
+          ],
+        })}
+      />,
+    );
+
+    expect(html).toContain("PUMP");
+    expect(html).toContain('alt="PUMP"');
+    expect(html).not.toContain("pump…9Dfn");
   });
 });
