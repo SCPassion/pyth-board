@@ -140,6 +140,9 @@ describe("LiveRoutingConduit", () => {
     expect(html).toContain("$0.1234");
     expect(html).toContain("USDC");
     expect(html).toContain("SOL");
+    expect(html).toContain('alt="USDC"');
+    expect(html).toContain('alt="SOL"');
+    expect(html).toContain('alt="PYTH"');
     expect(html).toContain("Jupiter");
     expect(html).toContain("OKX DEX");
     expect(html).toContain("Orca Whirlpool");
@@ -177,6 +180,8 @@ describe("LiveRoutingConduit", () => {
     );
 
     expect(html).toContain("Other");
+    expect(html).not.toContain('alt="Other"');
+    expect(html).not.toContain('alt="JUP"');
     expect(html).toContain("USDC");
     expect(html).toContain("Jupiter");
   });

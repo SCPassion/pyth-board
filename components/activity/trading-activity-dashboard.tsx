@@ -40,6 +40,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { SectionRule } from "@/components/section-rule";
 import {
+  MaybeTokenIcon,
+  TokenIcon,
+  TokenUnitLabel,
+} from "@/components/token-icon";
+import {
   HOUR_MS,
   rawToDecimal,
   type TradeWindow,
@@ -1044,7 +1049,14 @@ export function TradingActivityDashboard() {
     ]),
   ).sort();
 
-  const metrics = [
+  const metrics: Array<{
+    label: string;
+    value: string;
+    sub: string;
+    icon: typeof Activity;
+    color: string;
+    tokenSymbol?: "PYTH";
+  }> = [
     {
       label: "PYTH Bought",
       value: summary ? `${compactFmt.format(summary.buyPyth)}` : "—",
@@ -1053,6 +1065,7 @@ export function TradingActivityDashboard() {
         : "Loading…",
       icon: ArrowDownLeft,
       color: "text-cyan-200",
+      tokenSymbol: "PYTH",
     },
     {
       label: "PYTH Sold",
@@ -1062,6 +1075,7 @@ export function TradingActivityDashboard() {
         : "Loading…",
       icon: ArrowUpRight,
       color: "text-rose-300",
+      tokenSymbol: "PYTH",
     },
     {
       label: "Net PYTH Flow",
@@ -1076,6 +1090,7 @@ export function TradingActivityDashboard() {
           : summary.netPyth > 0
             ? "text-cyan-200"
             : "text-rose-300",
+      tokenSymbol: "PYTH",
     },
     {
       label: includeNonDirectional
@@ -1218,12 +1233,15 @@ export function TradingActivityDashboard() {
                   ·
                 </span>
                 <span
-                  className="font-data text-white/60"
+                  className="inline-flex items-center gap-1.5 font-data text-white/60"
                   title="Most recent observed Solana DEX swap execution price"
                 >
-                  PYTH DEX{" "}
-                  <span className="font-medium tabular-nums text-white">
-                    ${priceFmt.format(latestPriceUsd)}
+                  <TokenIcon symbol="PYTH" size={14} />
+                  <span>
+                    PYTH DEX{" "}
+                    <span className="font-medium tabular-nums text-white">
+                      ${priceFmt.format(latestPriceUsd)}
+                    </span>
                   </span>
                 </span>
               </>
@@ -1478,9 +1496,10 @@ export function TradingActivityDashboard() {
                 <m.icon className={`h-4 w-4 ${m.color}`} />
               </div>
               <p
-                className={`mt-3 font-data text-2xl font-medium tracking-tight tabular-nums sm:text-3xl ${m.color}`}
+                className={`mt-3 flex items-center gap-2 font-data text-2xl font-medium tracking-tight tabular-nums sm:text-3xl ${m.color}`}
               >
-                {m.value}
+                {m.tokenSymbol && <TokenIcon symbol={m.tokenSymbol} size={20} />}
+                <span>{m.value}</span>
               </p>
               <p className="mt-1.5 font-data text-[11px] tabular-nums text-white/55">
                 {m.sub}
@@ -1711,18 +1730,25 @@ export function TradingActivityDashboard() {
                     type="button"
                     onClick={() => setChartUnit(unitOption.id)}
                     aria-pressed={chartUnit === unitOption.id}
-                    className={`rounded-md px-2.5 py-1 font-data text-[11px] font-medium transition-colors ${
+                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-data text-[11px] font-medium transition-colors ${
                       chartUnit === unitOption.id
                         ? "bg-white/15 text-white"
                         : "text-white/60 hover:text-white"
                     }`}
                   >
-                    {unitOption.label}
+                    {unitOption.id === "pyth" && (
+                      <TokenIcon symbol="PYTH" size={13} />
+                    )}
+                    <span>{unitOption.label}</span>
                   </button>
                 ))}
               </div>
             </div>
           </div>
+
+          {chartData.length > 0 && chartUnit === "pyth" && (
+            <TokenUnitLabel symbol="PYTH" />
+          )}
 
           {chartData.length > 0 ? (
             <div className="h-64 w-full sm:h-72">
@@ -2104,7 +2130,17 @@ export function TradingActivityDashboard() {
                         {[pool.dex, pool.poolType].filter(Boolean).join(" ")}
                       </td>
                       <td className="py-2.5 pr-4 text-white/75">
-                        PYTH/{pool.quoteSymbol}
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="inline-flex items-center -space-x-1">
+                            <TokenIcon symbol="PYTH" size={14} />
+                            <MaybeTokenIcon
+                              symbol={pool.quoteSymbol}
+                              size={14}
+                              className="ring-1 ring-[#241b35]"
+                            />
+                          </span>
+                          <span>PYTH/{pool.quoteSymbol}</span>
+                        </span>
                       </td>
                       <td className="py-2.5 pr-4">
                         <a
@@ -2270,7 +2306,10 @@ export function TradingActivityDashboard() {
                       Type
                     </th>
                     <th className="px-2 py-3 font-normal first:pl-3 last:pr-3">
-                      PYTH
+                      <span className="inline-flex items-center gap-1.5">
+                        <TokenIcon symbol="PYTH" size={13} />
+                        <span>PYTH</span>
+                      </span>
                     </th>
                     <th className="px-2 py-3 font-normal first:pl-3 last:pr-3">
                       Counter Asset
@@ -2379,12 +2418,23 @@ export function TradingActivityDashboard() {
                           </span>
                         </td>
                         <td className="px-2 py-3.5 font-data tabular-nums text-white first:pl-3 last:pr-3">
-                          {formatTokenAmount(trade.pythAmount)}
+                          <span className="inline-flex items-center gap-1.5">
+                            <TokenIcon symbol="PYTH" size={14} />
+                            <span>{formatTokenAmount(trade.pythAmount)}</span>
+                          </span>
                         </td>
                         <td className="px-2 py-3.5 font-data tabular-nums text-white/80 first:pl-3 last:pr-3">
-                          {trade.counterAmount > 0
-                            ? `${formatTokenAmount(trade.counterAmount)} ${trade.counterSymbol}`
-                            : trade.counterSymbol}
+                          <span className="inline-flex items-center gap-1.5">
+                            <MaybeTokenIcon
+                              symbol={trade.counterSymbol}
+                              size={14}
+                            />
+                            <span>
+                              {trade.counterAmount > 0
+                                ? `${formatTokenAmount(trade.counterAmount)} ${trade.counterSymbol}`
+                                : trade.counterSymbol}
+                            </span>
+                          </span>
                         </td>
                         <td className="px-2 py-3.5 font-data tabular-nums text-white/65 first:pl-3 last:pr-3">
                           {trade.priceUsd !== null
@@ -2561,22 +2611,30 @@ export function TradingActivityDashboard() {
                         </span>
                       )}
                   </div>
-                  <p className="mt-2 font-data text-base text-white">
-                    {formatTokenAmount(
-                      rawToDecimal(selectedTrade.pythAmountRaw, 6),
-                    )}{" "}
-                    PYTH
+                  <p className="mt-2 flex flex-wrap items-center gap-1.5 font-data text-base text-white">
+                    <TokenIcon symbol="PYTH" size={16} />
+                    <span>
+                      {formatTokenAmount(
+                        rawToDecimal(selectedTrade.pythAmountRaw, 6),
+                      )}{" "}
+                      PYTH
+                    </span>
                     {selectedTrade.counterAmount > 0 && (
-                      <span className="text-white/60">
-                        {" "}
-                        ↔{" "}
-                        {formatTokenAmount(
-                          rawToDecimal(
-                            selectedTrade.counterAmountRaw,
-                            selectedTrade.counterDecimals,
-                          ),
-                        )}{" "}
-                        {selectedTrade.counterSymbol}
+                      <span className="inline-flex items-center gap-1.5 text-white/60">
+                        <span>↔</span>
+                        <MaybeTokenIcon
+                          symbol={selectedTrade.counterSymbol}
+                          size={16}
+                        />
+                        <span>
+                          {formatTokenAmount(
+                            rawToDecimal(
+                              selectedTrade.counterAmountRaw,
+                              selectedTrade.counterDecimals,
+                            ),
+                          )}{" "}
+                          {selectedTrade.counterSymbol}
+                        </span>
                       </span>
                     )}
                   </p>

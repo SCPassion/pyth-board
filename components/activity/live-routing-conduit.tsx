@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { Sparkles, X } from "lucide-react";
+import { MaybeTokenIcon, TokenIcon } from "@/components/token-icon";
 import { getKnownWallet } from "@/lib/trading/known-wallets";
 import {
   WHALE_THRESHOLD_USD,
@@ -1393,7 +1394,7 @@ export function LiveRoutingConduit({
         </svg>
 
         {/* Col 1: Tokens */}
-        <div className="relative z-10 w-[96px] shrink-0 space-y-1.5 lg:w-[110px]">
+        <div className="relative z-10 w-[108px] shrink-0 space-y-1.5 lg:w-[122px]">
           <p className="mb-1 font-data text-[10px] uppercase tracking-[0.16em] text-white/45">
             Token
           </p>
@@ -1429,7 +1430,10 @@ export function LiveRoutingConduit({
                       : "border-white/12 bg-[#241b35]/80 text-white/85 backdrop-blur-[2px] hover:border-white/30 hover:text-white"
                 }`}
               >
-                <span className="truncate font-medium">{node.label}</span>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <MaybeTokenIcon symbol={node.label} size={14} />
+                  <span className="truncate font-medium">{node.label}</span>
+                </span>
                 <span className="shrink-0 text-[10px] tabular-nums text-white/50">
                   {node.pythVolume > 0 ? `${sharePct}%` : "—"}
                 </span>
@@ -1537,8 +1541,9 @@ export function LiveRoutingConduit({
             <span className="font-data text-[10px] uppercase tracking-[0.2em] text-violet-200/70">
               Solana Token
             </span>
-            <span className="mt-1 font-display text-2xl italic text-white">
-              $PYTH
+            <span className="mt-1 inline-flex items-center gap-2 font-display text-2xl italic text-white">
+              <TokenIcon symbol="PYTH" size={22} />
+              <span>$PYTH</span>
             </span>
             <span className="mt-1 font-data text-xs font-medium tabular-nums text-cyan-200">
               {latestPriceUsd !== null ? `$${priceFmt.format(latestPriceUsd)}` : "—"}
@@ -1582,13 +1587,16 @@ export function LiveRoutingConduit({
       {/* Mobile Compact Fallback (<768px) */}
       <div className="relative z-10 space-y-3 md:hidden">
         <div className="flex items-center justify-between rounded-xl border border-violet-300/30 bg-[#241b35]/90 px-3.5 py-2.5">
-          <div>
-            <span className="font-data text-[10px] uppercase tracking-[0.18em] text-white/50">
-              $PYTH Spot
-            </span>
-            <p className="font-data text-sm font-medium tabular-nums text-cyan-200">
-              {latestPriceUsd !== null ? `$${priceFmt.format(latestPriceUsd)}` : "—"}
-            </p>
+          <div className="flex items-center gap-2.5">
+            <TokenIcon symbol="PYTH" size={18} />
+            <div>
+              <span className="font-data text-[10px] uppercase tracking-[0.18em] text-white/50">
+                $PYTH Spot
+              </span>
+              <p className="font-data text-sm font-medium tabular-nums text-cyan-200">
+                {latestPriceUsd !== null ? `$${priceFmt.format(latestPriceUsd)}` : "—"}
+              </p>
+            </div>
           </div>
           {lastNotableFlow && (
             <span className="inline-flex items-center gap-1 rounded-md border border-amber-300/35 bg-amber-300/12 px-2 py-1 font-data text-[10px] text-amber-100">

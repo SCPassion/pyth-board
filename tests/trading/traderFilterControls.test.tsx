@@ -7,6 +7,10 @@ import {
   toggleTraderSelection,
 } from "../../components/activity/trader-filter-controls";
 import { TradingActivityDashboard } from "../../components/activity/trading-activity-dashboard";
+import {
+  MaybeTokenIcon,
+  resolveTokenSymbol,
+} from "../../components/token-icon";
 
 const useQueryMock = vi.hoisted(() => vi.fn());
 const usePaginatedQueryMock = vi.hoisted(() => vi.fn());
@@ -246,5 +250,28 @@ describe("TradingActivityDashboard trader filter integration", () => {
     expect(html).toContain("Orca Whirlpool");
     expect(html).toContain("USDC");
     expect(html).toContain("PYTH");
+    expect(html).toContain('alt="PYTH"');
+    expect(html).toContain('alt="USDC"');
+  });
+});
+
+describe("resolveTokenSymbol & MaybeTokenIcon", () => {
+  it("resolves supported symbols including WSOL and returns null for unknown tokens", () => {
+    expect(resolveTokenSymbol("PYTH")).toBe("PYTH");
+    expect(resolveTokenSymbol(" usdc ")).toBe("USDC");
+    expect(resolveTokenSymbol("USDT")).toBe("USDT");
+    expect(resolveTokenSymbol("SOL")).toBe("SOL");
+    expect(resolveTokenSymbol("WSOL")).toBe("SOL");
+    expect(resolveTokenSymbol("JUP")).toBeNull();
+  });
+
+  it("renders an image for supported tokens and empty markup for unsupported tokens", () => {
+    expect(renderToStaticMarkup(<MaybeTokenIcon symbol="WSOL" />)).toContain(
+      'alt="SOL"',
+    );
+    expect(renderToStaticMarkup(<MaybeTokenIcon symbol="USDT" />)).toContain(
+      'alt="USDT"',
+    );
+    expect(renderToStaticMarkup(<MaybeTokenIcon symbol="JUP" />)).toBe("");
   });
 });
