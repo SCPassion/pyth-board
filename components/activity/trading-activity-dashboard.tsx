@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import {
   Activity,
@@ -8,7 +8,9 @@ import {
   ArrowUpDown,
   ArrowUpRight,
   ExternalLink,
+  History,
   RefreshCw,
+  X,
 } from "lucide-react";
 import {
   Bar,
@@ -41,6 +43,11 @@ import {
   type KnownWalletCategory,
 } from "@/lib/trading/known-wallets";
 import type { TradeKind } from "@/lib/trading/types";
+import {
+  TraderFilterBanner,
+  TraderFilterToggleButton,
+  toggleTraderSelection,
+} from "./trader-filter-controls";
 import { TradingMethodology } from "./trading-methodology";
 
 const WINDOWS: Array<{
@@ -446,6 +453,8 @@ export function TradingActivityDashboard() {
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [isTriggering, setIsTriggering] = useState(false);
   const [isTabVisible, setIsTabVisible] = useState(true);
+  const tradeTapeSectionRef = useRef<HTMLElement | null>(null);
+  const traderInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -531,6 +540,54 @@ export function TradingActivityDashboard() {
   const triggerSync = useMutation(api.pythTrading.triggerSync);
 
   const trimmedTrader = traderInput.trim();
+  const activeTrader = debouncedTrader;
+  const hasSecondaryTapeFilters = Boolean(
+    kindFilter || dexFilter || minUsdFilter !== undefined,
+  );
+
+  const applyTraderFilter = (
+    trader: string,
+    options?: { scrollToTape?: boolean },
+  ) => {
+    const normalized = trader.trim();
+    setTraderInput(normalized);
+    setDebouncedTrader(normalized);
+    if (options?.scrollToTape) {
+      tradeTapeSectionRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }
+  };
+
+  const clearTraderFilter = () => {
+    setTraderInput("");
+    setDebouncedTrader("");
+  };
+
+  const clearSecondaryTapeFilters = () => {
+    setKindFilter("");
+    setDexFilter("");
+    setMinUsdFilter(undefined);
+  };
+
+  const handleViewAllTransactions = () => {
+    clearTraderFilter();
+    clearSecondaryTapeFilters();
+  };
+
+  const handleToggleTraderFilter = (
+    trader: string,
+    options?: { scrollToTape?: boolean },
+  ) => {
+    const next = toggleTraderSelection(activeTrader, trader);
+    if (next) {
+      applyTraderFilter(next, options);
+    } else {
+      clearTraderFilter();
+    }
+  };
+
   const {
     results: tradeRows,
     status: paginationStatus,
@@ -1296,10 +1353,34 @@ export function TradingActivityDashboard() {
                           <KnownWalletBadge address={row.trader} />
                           <button
                             type="button"
-                            onClick={() => setTraderInput(row.trader)}
-                            className="rounded border border-white/15 px-1.5 py-0.5 text-[10px] text-white/65 hover:border-cyan-300/40 hover:text-white"
+                            onClick={() =>
+                              handleToggleTraderFilter(row.trader, {
+                                scrollToTape: true,
+                              })
+                            }
+                            aria-pressed={activeTrader === row.trader}
+                            title={
+                              activeTrader === row.trader
+                                ? `Clear trader filter (${row.trader})`
+                                : `View all transactions for ${row.trader}`
+                            }
+                            className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] transition-colors ${
+                              activeTrader === row.trader
+                                ? "border-cyan-300/45 bg-cyan-300/15 text-cyan-200"
+                                : "border-white/15 text-white/65 hover:border-cyan-300/40 hover:text-white"
+                            }`}
                           >
-                            Filter
+                            {activeTrader === row.trader ? (
+                              <>
+                                <X className="h-2.5 w-2.5" aria-hidden />
+                                Filtered
+                              </>
+                            ) : (
+                              <>
+                                <History className="h-2.5 w-2.5" aria-hidden />
+                                Filter
+                              </>
+                            )}
                           </button>
                         </div>
                         <p className="mt-1 font-data text-[11px] text-white/50">
@@ -1478,7 +1559,7 @@ export function TradingActivityDashboard() {
       </section>
 
       {/* Live Trade Tape */}
-      <section className="space-y-4">
+      <section ref={tradeTapeSectionRef} className="scroll-mt-24 space-y-4">
         <SectionRule
           index="03"
           title="Live trade tape"
@@ -1550,24 +1631,47 @@ export function TradingActivityDashboard() {
                 ))}
               </select>
 
-              <Input
-                value={traderInput}
-                onChange={(e) => setTraderInput(e.target.value)}
-                placeholder="Filter wallet address…"
-                aria-label="Filter by wallet address"
-                className="h-9 w-52 border-white/15 bg-[#241b35] font-data text-xs text-white placeholder:text-white/40"
-              />
-              {trimmedTrader && (
-                <button
-                  type="button"
-                  onClick={() => setTraderInput("")}
-                  className="text-xs text-cyan-200 underline underline-offset-4"
-                >
-                  Clear
-                </button>
-              )}
+              <div className="relative">
+                <Input
+                  ref={traderInputRef}
+                  value={traderInput}
+                  onChange={(e) => setTraderInput(e.target.value)}
+                  placeholder="Filter wallet address…"
+                  aria-label="Filter by wallet address"
+                  className="h-9 w-52 border-white/15 bg-[#241b35] pr-8 font-data text-xs text-white placeholder:text-white/40"
+                />
+                {trimmedTrader && (
+                  <button
+                    type="button"
+                    onClick={clearTraderFilter}
+                    aria-label="Clear wallet filter"
+                    title="Clear wallet filter"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-white/50 transition-colors hover:bg-white/10 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
+
+          {activeTrader && (
+            <TraderFilterBanner
+              trader={activeTrader}
+              displayAddress={shortAddr(activeTrader)}
+              badge={<KnownWalletBadge address={activeTrader} />}
+              loadedCount={tradeRows.length}
+              isLoadingFirstPage={paginationStatus === "LoadingFirstPage"}
+              hasMore={
+                paginationStatus === "CanLoadMore" ||
+                paginationStatus === "LoadingMore"
+              }
+              hasOtherFilters={hasSecondaryTapeFilters}
+              onClearTrader={clearTraderFilter}
+              onClearOtherFilters={clearSecondaryTapeFilters}
+              onViewAllTransactions={handleViewAllTransactions}
+            />
+          )}
 
           {tradeRows.length > 0 ? (
             <div className="overflow-x-auto">
@@ -1596,7 +1700,40 @@ export function TradingActivityDashboard() {
                       Venue &amp; Router
                     </th>
                     <th className="px-2 py-3 font-normal first:pl-3 last:pr-3">
-                      Trader
+                      <div className="inline-flex items-center gap-1.5">
+                        <span>Trader</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (activeTrader) {
+                              clearTraderFilter();
+                            } else {
+                              traderInputRef.current?.focus();
+                            }
+                          }}
+                          aria-label={
+                            activeTrader
+                              ? "Clear trader filter"
+                              : "Focus wallet address filter"
+                          }
+                          title={
+                            activeTrader
+                              ? "Clear trader filter (view all)"
+                              : "Filter by wallet address"
+                          }
+                          className={`inline-flex h-5 w-5 items-center justify-center rounded transition-colors ${
+                            activeTrader
+                              ? "bg-cyan-300/15 text-cyan-200 hover:bg-cyan-300/25"
+                              : "text-white/45 hover:bg-white/10 hover:text-white"
+                          }`}
+                        >
+                          {activeTrader ? (
+                            <X className="h-3 w-3" aria-hidden />
+                          ) : (
+                            <History className="h-3 w-3" aria-hidden />
+                          )}
+                        </button>
+                      </div>
                     </th>
                     <th className="px-2 py-3 font-normal first:pl-3 last:pr-3">
                       Tx
@@ -1689,6 +1826,13 @@ export function TradingActivityDashboard() {
                               {shortAddr(trade.trader)}
                             </a>
                             <KnownWalletBadge address={trade.trader} />
+                            <TraderFilterToggleButton
+                              trader={trade.trader}
+                              isActive={activeTrader === trade.trader}
+                              onToggle={(addr) =>
+                                handleToggleTraderFilter(addr)
+                              }
+                            />
                           </div>
                         </td>
                         <td className="px-2 py-3.5 font-data first:pl-3 last:pr-3">
@@ -1722,11 +1866,39 @@ export function TradingActivityDashboard() {
                 </tbody>
               </table>
             </div>
-          ) : (
+          ) : paginationStatus === "LoadingFirstPage" ? (
             <div className="flex min-h-40 items-center justify-center text-sm text-white/55">
-              {paginationStatus === "LoadingFirstPage"
-                ? "Loading trades…"
-                : "No matching trades found."}
+              Loading trades…
+            </div>
+          ) : (
+            <div className="flex min-h-40 flex-col items-center justify-center gap-3 py-6 text-center text-sm text-white/55">
+              <p>
+                {activeTrader
+                  ? hasSecondaryTapeFilters
+                    ? `No transactions found for ${shortAddr(activeTrader)} matching the active type, size, or venue filters.`
+                    : `No indexed transactions found for ${shortAddr(activeTrader)} in the 7-day rolling tape.`
+                  : "No matching trades found."}
+              </p>
+              {(activeTrader || hasSecondaryTapeFilters) && (
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {activeTrader && hasSecondaryTapeFilters && (
+                    <button
+                      type="button"
+                      onClick={clearSecondaryTapeFilters}
+                      className="rounded-lg border border-cyan-300/35 bg-cyan-300/10 px-3 py-1.5 font-data text-xs text-cyan-200 transition-colors hover:bg-cyan-300/20"
+                    >
+                      Show all for this trader
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleViewAllTransactions}
+                    className="rounded-lg border border-white/15 bg-white/[0.04] px-3 py-1.5 font-data text-xs text-white/85 transition-colors hover:border-cyan-300/40 hover:bg-white/10 hover:text-white"
+                  >
+                    View all transactions
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -1853,6 +2025,32 @@ export function TradingActivityDashboard() {
                       {selectedTrade.trader}
                     </a>
                     <KnownWalletBadge address={selectedTrade.trader} />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (activeTrader === selectedTrade.trader) {
+                          clearTraderFilter();
+                        } else {
+                          applyTraderFilter(selectedTrade.trader, {
+                            scrollToTape: true,
+                          });
+                        }
+                        setSelectedTrade(null);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-cyan-300/35 bg-cyan-300/10 px-2 py-0.5 text-[11px] font-medium text-cyan-200 transition-colors hover:bg-cyan-300/20"
+                    >
+                      {activeTrader === selectedTrade.trader ? (
+                        <>
+                          <X className="h-3 w-3" aria-hidden />
+                          View all transactions
+                        </>
+                      ) : (
+                        <>
+                          <History className="h-3 w-3" aria-hidden />
+                          View trader&apos;s trades
+                        </>
+                      )}
+                    </button>
                   </dd>
                 </div>
                 {selectedTrade.feePayer !== selectedTrade.trader && (
