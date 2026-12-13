@@ -228,4 +228,23 @@ describe("TradingActivityDashboard trader filter integration", () => {
     expect(html).toContain(`title="View all transactions for ${walletA}"`);
     expect(html).toContain("5yF2w…A2B3");
   });
+
+  it("renders monotonic Slot ticker, single top-strip Dev Test controls, GPU scaleX tug-of-war Pressure Bar, and Section 02 LiveRoutingConduit", () => {
+    const html = renderToStaticMarkup(<TradingActivityDashboard />);
+
+    expect(html).toContain("Slot");
+    expect(html).toContain("#123,456");
+    expect(html).toContain('aria-label="Top strip live simulator"');
+    expect(html).toContain("Dev Test:");
+    expect(html).toContain("+Buy");
+    expect(html).toContain("+Sell");
+    expect(html).not.toContain(">Stop</button>");
+    expect(html).toContain("66.7% Buy");
+    expect(html).toContain("33.3% Sell");
+    expect(html).toContain("w-[3px]");
+    expect(html).toContain("scaleX(");
+    expect(html).toContain("Orca Whirlpool");
+    expect(html).toContain("USDC");
+    expect(html).toContain("PYTH");
+  });
 });

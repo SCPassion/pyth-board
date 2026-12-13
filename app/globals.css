@@ -133,3 +133,169 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(196, 186, 229, 0.36);
 }
+
+/* Activity feed live-arrival micro-animations (GPU/color-only, zero layout shift) */
+@keyframes pyth-shockwave-buy {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateX(220%);
+    opacity: 0;
+  }
+}
+
+@keyframes pyth-shockwave-sell {
+  0% {
+    transform: translateX(220%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+}
+
+@keyframes pyth-row-flash-buy {
+  0% {
+    background-color: rgba(103, 232, 249, 0.16);
+    box-shadow: inset 2px 0 0 rgba(103, 232, 249, 0.9);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: inset 2px 0 0 rgba(103, 232, 249, 0);
+  }
+}
+
+@keyframes pyth-row-flash-sell {
+  0% {
+    background-color: rgba(253, 164, 175, 0.16);
+    box-shadow: inset 2px 0 0 rgba(253, 164, 175, 0.9);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: inset 2px 0 0 rgba(253, 164, 175, 0);
+  }
+}
+
+@keyframes pyth-row-flash-whale {
+  0% {
+    background-color: rgba(252, 211, 77, 0.22);
+    box-shadow: inset 3px 0 0 rgba(252, 211, 77, 0.95);
+  }
+  100% {
+    background-color: rgba(252, 211, 77, 0.045);
+    box-shadow: inset 2px 0 0 rgba(252, 211, 77, 0.75);
+  }
+}
+
+@keyframes pyth-dot-hit {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  40% {
+    transform: scale(1.9);
+    opacity: 0.45;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes pyth-orb-buy {
+  0% {
+    left: 0%;
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.75);
+  }
+  14% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.05);
+  }
+  84% {
+    left: var(--shot-target, 50%);
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.15);
+  }
+  100% {
+    left: var(--shot-target, 50%);
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.65);
+  }
+}
+
+@keyframes pyth-orb-sell {
+  0% {
+    left: 100%;
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.75);
+  }
+  14% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.05);
+  }
+  84% {
+    left: var(--shot-target, 50%);
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.15);
+  }
+  100% {
+    left: var(--shot-target, 50%);
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.65);
+  }
+}
+
+.pyth-shockwave-buy {
+  animation: pyth-shockwave-buy 700ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.pyth-shockwave-sell {
+  animation: pyth-shockwave-sell 700ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.pyth-orb-buy {
+  animation: pyth-orb-buy 480ms cubic-bezier(0.32, 0, 0.67, 0.9) forwards;
+}
+
+.pyth-orb-sell {
+  animation: pyth-orb-sell 480ms cubic-bezier(0.32, 0, 0.67, 0.9) forwards;
+}
+
+.pyth-row-flash-buy {
+  animation: pyth-row-flash-buy 1100ms ease-out forwards;
+}
+
+.pyth-row-flash-sell {
+  animation: pyth-row-flash-sell 1100ms ease-out forwards;
+}
+
+.pyth-row-flash-whale {
+  animation: pyth-row-flash-whale 1350ms ease-out forwards;
+}
+
+.pyth-dot-hit {
+  animation: pyth-dot-hit 650ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pyth-shockwave-buy,
+  .pyth-shockwave-sell,
+  .pyth-orb-buy,
+  .pyth-orb-sell,
+  .pyth-row-flash-buy,
+  .pyth-row-flash-sell,
+  .pyth-row-flash-whale,
+  .pyth-dot-hit {
+    animation: none !important;
+  }
+}

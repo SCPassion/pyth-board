@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import {
   Activity,
@@ -44,6 +50,22 @@ import {
 } from "@/lib/trading/known-wallets";
 import type { TradeKind } from "@/lib/trading/types";
 import {
+  createInitialLiveStreamState,
+  diffTradeRows,
+  injectSimulatedTrades,
+  pruneFlashingUntil,
+  WHALE_THRESHOLD_USD,
+  type LiveArrivalEvent,
+  type LiveStreamState,
+  type LiveTradeRow,
+} from "@/lib/trading/live-stream";
+import {
+  createSimulatedBatch,
+  createSimulatedSwap,
+  type SimPreset,
+} from "@/lib/trading/burst-simulator";
+import { LiveRoutingConduit } from "./live-routing-conduit";
+import {
   TraderFilterBanner,
   TraderFilterToggleButton,
   toggleTraderSelection,
@@ -72,9 +94,9 @@ const MIN_USD_OPTIONS: Array<{ label: string; value: number | undefined }> = [
   { label: "$10K+", value: 10_000 },
 ];
 
-const WHALE_THRESHOLD_USD = 1_000;
 const STALE_SYNC_MS = 75 * 60_000;
 const TRADER_DEBOUNCE_MS = 300;
+const MAX_SIM_TRADES = 30;
 
 type ChartUnit = "pyth" | "usd";
 
@@ -410,30 +432,44 @@ function formatTraderUsdSub(row: {
   };
 }
 
-interface TradeRow {
-  _id: string;
-  signature: string;
-  slot: number;
-  blockTime: number;
-  kind: TradeKind;
-  pythAmountRaw: string;
-  pythAmount: number;
-  counterMint: string;
-  counterSymbol: string;
-  counterAmountRaw: string;
-  counterAmount: number;
-  counterDecimals: number;
-  usdValue: number | null;
-  priceUsd: number | null;
-  trader: string;
-  feePayer: string;
-  dex: string;
-  router: string;
-  poolAddress: string;
-}
+type TradeRow = LiveTradeRow;
 
 const panelClass =
   "rounded-2xl border border-white/10 bg-white/[0.025] p-5 sm:p-6";
+
+const SIM_INTERVAL_MS: Record<SimPreset, number> = {
+  quiet: 4_500,
+  burst: 2_600,
+  whale: 3_800,
+};
+
+function computeDividerNudgePct(usdValue: number | null): number {
+  const raw = 1.5 + Math.log10(Math.max(10, usdValue ?? 100)) * 1.15;
+  return Math.min(7.5, Math.max(1.8, raw));
+}
+
+function matchesTapeFilters(
+  trade: TradeRow,
+  filters: {
+    kindFilter: TradeKind | "";
+    dexFilter: string;
+    debouncedTrader: string;
+    minUsdFilter: number | undefined;
+  },
+): boolean {
+  if (filters.kindFilter && trade.kind !== filters.kindFilter) return false;
+  if (filters.dexFilter && trade.dex !== filters.dexFilter) return false;
+  if (filters.debouncedTrader && trade.trader !== filters.debouncedTrader) {
+    return false;
+  }
+  if (
+    filters.minUsdFilter !== undefined &&
+    (trade.usdValue === null || trade.usdValue < filters.minUsdFilter)
+  ) {
+    return false;
+  }
+  return true;
+}
 
 export function TradingActivityDashboard() {
   const [selectedWindow, setSelectedWindow] = useState<TradeWindow>("all");
@@ -453,8 +489,36 @@ export function TradingActivityDashboard() {
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [isTriggering, setIsTriggering] = useState(false);
   const [isTabVisible, setIsTabVisible] = useState(true);
+  const [showSimControls, setShowSimControls] = useState(
+    () => process.env.NODE_ENV !== "production",
+  );
+  const [simMode, setSimMode] = useState<SimPreset | null>(null);
+  const [simTrades, setSimTrades] = useState<TradeRow[]>([]);
+  const [latestEvents, setLatestEvents] = useState<LiveArrivalEvent[]>([]);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const [dividerNudgePct, setDividerNudgePct] = useState(0);
+  const [dividerFlare, setDividerFlare] = useState<"BUY" | "SELL" | null>(null);
+  const [impactChip, setImpactChip] = useState<{
+    side: "BUY" | "SELL";
+    usdValue: number | null;
+    pythAmount: number;
+    key: number;
+  } | null>(null);
+  const [pressureOrbs, setPressureOrbs] = useState<
+    Array<{ id: number; side: "BUY" | "SELL"; targetPct: number }>
+  >([]);
+  const [dotPulseKey, setDotPulseKey] = useState(0);
   const tradeTapeSectionRef = useRef<HTMLElement | null>(null);
   const traderInputRef = useRef<HTMLInputElement | null>(null);
+  const simSeqRef = useRef(1);
+  const orbSeqRef = useRef(1);
+  const impactEpochRef = useRef(0);
+  const prefersReducedMotionRef = useRef(false);
+  const visualBuyPctRef = useRef(50);
+  const hasDirectionalFlowRef = useRef(false);
+  const pressureTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(
+    new Set(),
+  );
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -605,6 +669,290 @@ export function TradingActivityDashboard() {
     { initialNumItems: 20 },
   );
 
+  const filterKey = JSON.stringify([
+    kindFilter,
+    dexFilter,
+    debouncedTrader,
+    minUsdFilter ?? null,
+  ]);
+  const [liveStream, setLiveStream] = useState<LiveStreamState>(() =>
+    createInitialLiveStreamState(filterKey),
+  );
+  const liveStreamRef = useRef<LiveStreamState>(liveStream);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const hasSimParam =
+      new URLSearchParams(window.location.search).get("sim") === "1";
+    if (process.env.NODE_ENV !== "production" || hasSimParam) {
+      setShowSimControls(true);
+    }
+  }, []);
+
+  const clearPressureAnimations = () => {
+    for (const timer of pressureTimersRef.current) {
+      clearTimeout(timer);
+    }
+    pressureTimersRef.current.clear();
+    setPressureOrbs([]);
+    setDividerNudgePct(0);
+    setDividerFlare(null);
+  };
+
+  const schedulePressureTimer = useCallback((fn: () => void, delayMs: number) => {
+    const timer = setTimeout(() => {
+      pressureTimersRef.current.delete(timer);
+      fn();
+    }, delayMs);
+    pressureTimersRef.current.add(timer);
+    return timer;
+  }, []);
+
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => {
+      prefersReducedMotionRef.current = mq.matches;
+      setPrefersReducedMotion(mq.matches);
+      if (mq.matches) {
+        clearPressureAnimations();
+      }
+    };
+    update();
+    mq.addEventListener("change", update);
+    return () => {
+      mq.removeEventListener("change", update);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isTabVisible) {
+      clearPressureAnimations();
+    }
+  }, [isTabVisible]);
+
+  useEffect(() => {
+    const timers = pressureTimersRef.current;
+    return () => {
+      for (const timer of timers) {
+        clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
+
+  const emitArrivalFeedback = useCallback(
+    (newEvents: LiveArrivalEvent[]) => {
+      if (newEvents.length === 0) return;
+      setLatestEvents(newEvents);
+      setDotPulseKey((k) => k + 1);
+
+      const directionalEvents = newEvents.filter(
+        (e) => e.trade.kind === "BUY" || e.trade.kind === "SELL",
+      );
+      if (directionalEvents.length === 0) return;
+
+      for (const ev of directionalEvents) {
+        const side = ev.trade.kind as "BUY" | "SELL";
+        schedulePressureTimer(() => {
+          const eventSeq = orbSeqRef.current++;
+          if (prefersReducedMotionRef.current) {
+            const myEpoch = ++impactEpochRef.current;
+            setImpactChip({
+              side,
+              usdValue: ev.trade.usdValue,
+              pythAmount: ev.trade.pythAmount,
+              key: eventSeq,
+            });
+            schedulePressureTimer(() => {
+              if (impactEpochRef.current === myEpoch) {
+                setImpactChip(null);
+              }
+            }, 1_800);
+            return;
+          }
+
+          if (!hasDirectionalFlowRef.current) return;
+
+          const targetPct = visualBuyPctRef.current;
+          setPressureOrbs((prev) => [
+            ...prev.slice(-5),
+            { id: eventSeq, side, targetPct },
+          ]);
+          schedulePressureTimer(() => {
+            setPressureOrbs((prev) =>
+              prev.filter((item) => item.id !== eventSeq),
+            );
+          }, 560);
+
+          schedulePressureTimer(() => {
+            const myEpoch = ++impactEpochRef.current;
+            const nudge = computeDividerNudgePct(ev.trade.usdValue);
+            setDividerNudgePct(side === "BUY" ? nudge : -nudge);
+            setDividerFlare(side);
+            setImpactChip({
+              side,
+              usdValue: ev.trade.usdValue,
+              pythAmount: ev.trade.pythAmount,
+              key: eventSeq,
+            });
+
+            schedulePressureTimer(() => {
+              if (impactEpochRef.current === myEpoch) {
+                setDividerNudgePct(0);
+                setDividerFlare(null);
+              }
+            }, 420);
+
+            schedulePressureTimer(() => {
+              if (impactEpochRef.current === myEpoch) {
+                setImpactChip(null);
+              }
+            }, 1_800);
+          }, 290);
+        }, ev.staggerDelayMs);
+      }
+    },
+    [schedulePressureTimer],
+  );
+
+  useEffect(() => {
+    const { state: nextState, newEvents } = diffTradeRows(
+      liveStreamRef.current,
+      tradeRows as LiveTradeRow[],
+      {
+        filterKey,
+        isTabVisible,
+        nowMs: Date.now(),
+      },
+    );
+    liveStreamRef.current = nextState;
+    setLiveStream(nextState);
+    emitArrivalFeedback(newEvents);
+  }, [tradeRows, filterKey, isTabVisible, emitArrivalFeedback]);
+
+  const hasFlashingRows = Object.keys(liveStream.flashingUntil).length > 0;
+  useEffect(() => {
+    if (!hasFlashingRows) return;
+    const timer = setInterval(() => {
+      const pruned = pruneFlashingUntil(
+        liveStreamRef.current.flashingUntil,
+        Date.now(),
+      );
+      if (
+        Object.keys(pruned).length !==
+        Object.keys(liveStreamRef.current.flashingUntil).length
+      ) {
+        const next = { ...liveStreamRef.current, flashingUntil: pruned };
+        liveStreamRef.current = next;
+        setLiveStream(next);
+      }
+    }, 250);
+    return () => clearInterval(timer);
+  }, [hasFlashingRows]);
+
+  const triggerSimulatedBatch = (preset: SimPreset) => {
+    const now = Date.now();
+    const baseSlot =
+      liveStreamRef.current.latestSlot ?? tradeRows[0]?.slot ?? 312_000_000;
+    const basePriceUsd =
+      syncState?.latestPriceUsd ??
+      tradeRows.find((t) => t.priceUsd !== null)?.priceUsd ??
+      undefined;
+    const batch = createSimulatedBatch(preset, {
+      seqStart: simSeqRef.current,
+      nowMs: now,
+      baseSlot,
+      basePriceUsd,
+    });
+    simSeqRef.current += batch.length;
+    setSimTrades((prev) => [...batch, ...prev].slice(0, MAX_SIM_TRADES));
+    const { state: nextState, newEvents } = injectSimulatedTrades(
+      liveStreamRef.current,
+      batch,
+      now,
+    );
+    liveStreamRef.current = nextState;
+    setLiveStream(nextState);
+    emitArrivalFeedback(newEvents);
+  };
+
+  useEffect(() => {
+    if (!simMode || !isTabVisible) return;
+    const timer = setInterval(() => {
+      triggerSimulatedBatch(simMode);
+    }, SIM_INTERVAL_MS[simMode]);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [simMode, isTabVisible]);
+
+  const handleInjectSingleSwap = (side: "BUY" | "SELL") => {
+    const now = Date.now();
+    const baseSlot =
+      liveStreamRef.current.latestSlot ?? tradeRows[0]?.slot ?? 312_000_000;
+    const basePriceUsd =
+      syncState?.latestPriceUsd ??
+      tradeRows.find((t) => t.priceUsd !== null)?.priceUsd ??
+      undefined;
+    const swap = createSimulatedSwap(side, {
+      seq: simSeqRef.current,
+      nowMs: now,
+      baseSlot,
+      basePriceUsd,
+    });
+    simSeqRef.current += 1;
+    setSimTrades((prev) => [swap, ...prev].slice(0, MAX_SIM_TRADES));
+    const { state: nextState, newEvents } = injectSimulatedTrades(
+      liveStreamRef.current,
+      [swap],
+      now,
+    );
+    liveStreamRef.current = nextState;
+    setLiveStream(nextState);
+    emitArrivalFeedback(newEvents);
+  };
+
+  const handleToggleAutoSim = (preset: "burst" | "whale") => {
+    if (simMode === preset) {
+      setSimMode(null);
+      return;
+    }
+    setSimMode(preset);
+    triggerSimulatedBatch(preset);
+  };
+
+  const handleStopSim = () => {
+    setSimMode(null);
+    setSimTrades([]);
+    setLatestEvents([]);
+    setImpactChip(null);
+    clearPressureAnimations();
+    const { state: resetState } = diffTradeRows(
+      createInitialLiveStreamState(filterKey),
+      tradeRows as LiveTradeRow[],
+      {
+        filterKey,
+        isTabVisible,
+        nowMs: Date.now(),
+      },
+    );
+    liveStreamRef.current = resetState;
+    setLiveStream(resetState);
+  };
+
+  const handleSelectConduitDex = (dexName: string) => {
+    setDexFilter((prev) => (prev === dexName ? "" : dexName));
+    tradeTapeSectionRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
+  };
+
   const handleManualSync = async () => {
     setIsTriggering(true);
     setSyncMessage(null);
@@ -645,6 +993,12 @@ export function TradingActivityDashboard() {
     ? (summary!.buyPyth / totalDirectionalPyth) * 100
     : 0;
   const sellPressurePct = hasDirectionalFlow ? 100 - buyPressurePct : 0;
+  const visualBuyPct = hasDirectionalFlow
+    ? Math.min(96, Math.max(4, buyPressurePct + dividerNudgePct))
+    : 0;
+  const visualSellPct = hasDirectionalFlow ? 100 - visualBuyPct : 0;
+  visualBuyPctRef.current = visualBuyPct;
+  hasDirectionalFlowRef.current = hasDirectionalFlow;
 
   const chartData: FlowChartPoint[] = (() => {
     let runningNet = 0;
@@ -682,6 +1036,7 @@ export function TradingActivityDashboard() {
 
   const availableDexOptions = Array.from(
     new Set([
+      ...(dexFilter ? [dexFilter] : []),
       ...(breakdown?.venues.map((v) => v.name) ?? []),
       ...(statusData?.pools.map((p) =>
         [p.dex, p.poolType].filter(Boolean).join(" "),
@@ -739,6 +1094,22 @@ export function TradingActivityDashboard() {
     },
   ];
 
+  const filteredSimTrades =
+    simTrades.length > 0
+      ? simTrades.filter((trade) =>
+          matchesTapeFilters(trade, {
+            kindFilter,
+            dexFilter,
+            debouncedTrader,
+            minUsdFilter,
+          }),
+        )
+      : [];
+  const displayedTradeRows: TradeRow[] =
+    filteredSimTrades.length > 0
+      ? [...filteredSimTrades, ...(tradeRows as TradeRow[])]
+      : (tradeRows as TradeRow[]);
+
   const isTapeUnfiltered =
     !kindFilter &&
     !dexFilter &&
@@ -754,6 +1125,9 @@ export function TradingActivityDashboard() {
     latestTapePricedTrade.blockTime >= (syncState?.lastTradeAt ?? 0)
       ? latestTapePricedTrade.priceUsd
       : (syncState?.latestPriceUsd ?? latestTapePricedTrade?.priceUsd ?? null);
+  const displaySlot = liveStream.latestSlot ?? latestTapeTrade?.slot ?? null;
+  const displayIngestLagMs = liveStream.latestIngestLagMs;
+  const lastNotableFlow = liveStream.lastNotableFlow;
   const lastTradeCandidates = [
     syncState?.lastTradeAt ?? null,
     syncState?.lastWebhookReceivedAt ?? null,
@@ -797,8 +1171,11 @@ export function TradingActivityDashboard() {
               className="inline-flex items-center gap-2 font-medium"
             >
               <span className="relative flex h-2 w-2" aria-hidden>
-                {syncHealthy && (
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-300 opacity-60" />
+                {dotPulseKey > 0 && (
+                  <span
+                    key={dotPulseKey}
+                    className="pyth-dot-hit absolute inline-flex h-full w-full rounded-full bg-cyan-300/70"
+                  />
                 )}
                 <span
                   className={`relative inline-flex h-2 w-2 rounded-full ${
@@ -829,6 +1206,12 @@ export function TradingActivityDashboard() {
               </span>
             </span>
 
+            {(simMode !== null || simTrades.length > 0) && (
+              <span className="rounded-md border border-amber-300/40 bg-amber-300/15 px-1.5 py-0.5 font-data text-[10px] font-medium uppercase tracking-wider text-amber-200">
+                SIM
+              </span>
+            )}
+
             {latestPriceUsd !== null && (
               <>
                 <span aria-hidden className="hidden text-white/25 sm:inline">
@@ -844,6 +1227,32 @@ export function TradingActivityDashboard() {
                   </span>
                 </span>
               </>
+            )}
+
+            {displaySlot !== null && (
+              <>
+                <span aria-hidden className="hidden text-white/25 sm:inline">
+                  ·
+                </span>
+                <span
+                  className="font-data tabular-nums text-white/60"
+                  title="Most recent finalized Solana slot observed"
+                >
+                  Slot{" "}
+                  <span className="text-white/90">
+                    #{numFmt.format(displaySlot)}
+                  </span>
+                </span>
+              </>
+            )}
+
+            {displayIngestLagMs !== null && (
+              <span
+                className="rounded-md border border-cyan-300/25 bg-cyan-300/10 px-1.5 py-0.5 font-data text-[10px] tabular-nums text-cyan-200"
+                title="Solana block finalization to screen delivery latency (server-measured UTC)"
+              >
+                ~{(displayIngestLagMs / 1000).toFixed(1)}s from chain
+              </span>
             )}
 
             {trackingSince !== null && (
@@ -874,7 +1283,83 @@ export function TradingActivityDashboard() {
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 font-data text-[11px] text-white/55">
+          <div className="flex flex-wrap items-center gap-2.5 font-data text-[11px] text-white/55">
+            {showSimControls && (
+              <div
+                className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-white/15 bg-[#1a1328]/80 px-1.5 py-0.5 font-data text-[10px]"
+                role="group"
+                aria-label="Top strip live simulator"
+              >
+                <span className="px-1 text-white/50">Dev Test:</span>
+                <button
+                  type="button"
+                  onClick={() => handleInjectSingleSwap("BUY")}
+                  className="rounded px-1.5 py-0.5 text-cyan-200 transition-colors hover:bg-cyan-300/15"
+                >
+                  +Buy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleInjectSingleSwap("SELL")}
+                  className="rounded px-1.5 py-0.5 text-rose-200 transition-colors hover:bg-rose-300/15"
+                >
+                  +Sell
+                </button>
+                {(
+                  [
+                    { id: "burst", label: "Burst" },
+                    { id: "whale", label: "Whale" },
+                  ] as const
+                ).map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => handleToggleAutoSim(preset.id)}
+                    aria-pressed={simMode === preset.id}
+                    className={`rounded px-1.5 py-0.5 transition-colors ${
+                      simMode === preset.id
+                        ? "bg-amber-300/25 text-amber-100"
+                        : "text-white/65 hover:bg-white/10 hover:text-white"
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+                {(simMode !== null || simTrades.length > 0) && (
+                  <button
+                    type="button"
+                    onClick={handleStopSim}
+                    className="rounded px-1.5 py-0.5 text-rose-200 transition-colors hover:bg-rose-300/20"
+                  >
+                    Stop
+                  </button>
+                )}
+              </div>
+            )}
+            {lastNotableFlow && (
+              <button
+                type="button"
+                onClick={() =>
+                  applyTraderFilter(lastNotableFlow.trader, {
+                    scrollToTape: true,
+                  })
+                }
+                title={`Filter tape for ${lastNotableFlow.knownWalletLabel ?? shortAddr(lastNotableFlow.trader)}`}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300/35 bg-amber-300/10 px-2 py-0.5 text-[10px] text-amber-100 transition-colors hover:bg-amber-300/20"
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-amber-300"
+                  aria-hidden
+                />
+                <span>
+                  {lastNotableFlow.knownWalletLabel ?? "Whale"} ·{" "}
+                  {lastNotableFlow.kind}{" "}
+                  {lastNotableFlow.usdValue !== null
+                    ? formatSmartUsd(lastNotableFlow.usdValue)
+                    : `${compactFmt.format(lastNotableFlow.pythAmount)} PYTH`}
+                </span>
+              </button>
+            )}
             {syncMessage && <span className="text-cyan-200">{syncMessage}</span>}
             {lastTradeAt !== null && (
               <span title={`${formatUtcFull(lastTradeAt)} UTC`}>
@@ -1022,9 +1507,44 @@ export function TradingActivityDashboard() {
               )}
             </div>
 
-            <span className="hidden text-[10px] uppercase tracking-[0.2em] text-white/45 sm:inline">
-              Buy vs Sell Pressure
-            </span>
+            <div
+              className={
+                liveStream.sessionCount > 0 || impactChip
+                  ? "order-3 flex w-full flex-wrap items-center justify-center gap-2 sm:order-none sm:w-auto"
+                  : "hidden items-center gap-2 sm:inline-flex"
+              }
+            >
+              <span className="hidden text-[10px] uppercase tracking-[0.2em] text-white/45 sm:inline">
+                Buy vs Sell Pressure
+              </span>
+              {liveStream.sessionCount > 0 && (
+                <span
+                  className={`rounded-md border px-1.5 py-0.5 text-[10px] tabular-nums ${
+                    liveStream.sessionDeltaPyth >= 0
+                      ? "border-cyan-300/30 bg-cyan-300/10 text-cyan-200"
+                      : "border-rose-300/30 bg-rose-300/10 text-rose-200"
+                  }`}
+                >
+                  Session:{" "}
+                  {liveStream.sessionDeltaPyth >= 0 ? "+" : "-"}
+                  {compactFmt.format(Math.abs(liveStream.sessionDeltaPyth))} PYTH
+                </span>
+              )}
+              {impactChip && (
+                <span
+                  key={impactChip.key}
+                  className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium tabular-nums ${
+                    impactChip.side === "BUY"
+                      ? "border-cyan-300/45 bg-cyan-300/15 text-cyan-100"
+                      : "border-rose-300/45 bg-rose-300/15 text-rose-100"
+                  }`}
+                >
+                  {impactChip.side === "BUY"
+                    ? `Buy ${impactChip.usdValue !== null ? formatSmartUsd(impactChip.usdValue) : `${compactFmt.format(impactChip.pythAmount)} PYTH`} →`
+                    : `← Sell ${impactChip.usdValue !== null ? formatSmartUsd(impactChip.usdValue) : `${compactFmt.format(impactChip.pythAmount)} PYTH`}`}
+                </span>
+              )}
+            </div>
 
             <div className="ml-auto flex items-center gap-2 sm:ml-0">
               {summary && (
@@ -1043,7 +1563,7 @@ export function TradingActivityDashboard() {
           </div>
 
           <div
-            className="flex h-2.5 w-full overflow-hidden rounded-full bg-white/10"
+            className="relative flex h-3 w-full items-center"
             role="img"
             aria-label={
               hasDirectionalFlow
@@ -1051,27 +1571,77 @@ export function TradingActivityDashboard() {
                 : "No directional buy or sell flow in selected window"
             }
           >
-            {hasDirectionalFlow && (
-              <>
-                <div
-                  className="h-full bg-cyan-300 transition-all duration-300"
-                  style={{
-                    width: `${buyPressurePct}%`,
-                    background: "linear-gradient(90deg, #22d3ee, #67e8f9)",
-                  }}
-                />
-                {buyPressurePct > 0 && sellPressurePct > 0 && (
-                  <div className="h-full w-[2px] shrink-0 bg-[#181226]" />
-                )}
-                <div
-                  className="h-full bg-rose-300 transition-all duration-300"
-                  style={{
-                    width: `${sellPressurePct}%`,
-                    background: "linear-gradient(90deg, #fda4af, #fb7185)",
-                  }}
-                />
-              </>
+            <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-white/10">
+              {hasDirectionalFlow && (
+                <>
+                  <div
+                    className="absolute inset-y-0 left-0 w-full origin-left transition-transform duration-500 ease-out"
+                    style={{
+                      transform: `scaleX(${visualBuyPct / 100})`,
+                      background: "linear-gradient(90deg, #22d3ee, #67e8f9)",
+                    }}
+                  />
+                  <div
+                    className="absolute inset-y-0 right-0 w-full origin-right transition-transform duration-500 ease-out"
+                    style={{
+                      transform: `scaleX(${visualSellPct / 100})`,
+                      background: "linear-gradient(90deg, #fda4af, #fb7185)",
+                    }}
+                  />
+                </>
+              )}
+            </div>
+
+            {hasDirectionalFlow && buyPressurePct > 0 && sellPressurePct > 0 && (
+              <div
+                aria-hidden
+                className={`pointer-events-none absolute top-1/2 z-10 h-4 w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full transition-[left,background-color,box-shadow,transform] duration-500 ease-out ${
+                  dividerFlare === "BUY"
+                    ? "scale-y-125 bg-cyan-100 shadow-[0_0_16px_4px_rgba(103,232,249,0.95)]"
+                    : dividerFlare === "SELL"
+                      ? "scale-y-125 bg-rose-100 shadow-[0_0_16px_4px_rgba(253,164,175,0.95)]"
+                      : "bg-white/90 shadow-[0_0_8px_rgba(255,255,255,0.5)]"
+                }`}
+                style={{ left: `${visualBuyPct}%` }}
+              />
             )}
+
+            {hasDirectionalFlow &&
+              !prefersReducedMotion &&
+              pressureOrbs.map((orb) => (
+                <div
+                  key={orb.id}
+                  aria-hidden
+                  onAnimationEnd={() =>
+                    setPressureOrbs((prev) =>
+                      prev.filter((item) => item.id !== orb.id),
+                    )
+                  }
+                  style={
+                    {
+                      "--shot-target": `${orb.targetPct}%`,
+                    } as CSSProperties
+                  }
+                  className={`pointer-events-none absolute top-1/2 z-20 ${
+                    orb.side === "BUY" ? "pyth-orb-buy" : "pyth-orb-sell"
+                  }`}
+                >
+                  <span
+                    className={`absolute top-1/2 h-[3px] w-14 -translate-y-1/2 rounded-full ${
+                      orb.side === "BUY"
+                        ? "right-1/2 bg-gradient-to-r from-transparent via-cyan-300/80 to-white"
+                        : "left-1/2 bg-gradient-to-l from-transparent via-rose-300/80 to-white"
+                    }`}
+                  />
+                  <span
+                    className={`relative block h-3 w-3 rounded-full ${
+                      orb.side === "BUY"
+                        ? "bg-cyan-100 shadow-[0_0_14px_4px_rgba(103,232,249,0.95)]"
+                        : "bg-rose-100 shadow-[0_0_14px_4px_rgba(253,164,175,0.95)]"
+                    }`}
+                  />
+                </div>
+              ))}
           </div>
         </div>
       </div>
@@ -1277,7 +1847,22 @@ export function TradingActivityDashboard() {
         <SectionRule
           index="02"
           title="Participants & liquidity venues"
-          description="Top net directional traders and active Solana pools discovered for $PYTH."
+          description="Live Solana liquidity routing, top net directional traders, and active pools discovered for $PYTH."
+        />
+        <LiveRoutingConduit
+          trades={displayedTradeRows}
+          venues={breakdown?.venues ?? []}
+          routers={breakdown?.routers ?? []}
+          latestPriceUsd={latestPriceUsd}
+          recentArrivals={liveStream.recentArrivals}
+          latestEvents={latestEvents}
+          sessionDeltaPyth={liveStream.sessionDeltaPyth}
+          sessionCount={liveStream.sessionCount}
+          lastNotableFlow={lastNotableFlow}
+          activeDexFilter={dexFilter}
+          onSelectDex={handleSelectConduitDex}
+          isTabVisible={isTabVisible}
+          simMode={simMode}
         />
         <div className="grid gap-5 lg:grid-cols-2">
           {/* Top Net Buyers / Sellers */}
@@ -1660,7 +2245,7 @@ export function TradingActivityDashboard() {
               trader={activeTrader}
               displayAddress={shortAddr(activeTrader)}
               badge={<KnownWalletBadge address={activeTrader} />}
-              loadedCount={tradeRows.length}
+              loadedCount={displayedTradeRows.length}
               isLoadingFirstPage={paginationStatus === "LoadingFirstPage"}
               hasMore={
                 paginationStatus === "CanLoadMore" ||
@@ -1673,7 +2258,7 @@ export function TradingActivityDashboard() {
             />
           )}
 
-          {tradeRows.length > 0 ? (
+          {displayedTradeRows.length > 0 ? (
             <div className="overflow-x-auto">
               <table className="w-full whitespace-nowrap text-left text-xs">
                 <thead className="border-b border-white/15 text-white/55">
@@ -1741,19 +2326,33 @@ export function TradingActivityDashboard() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/10">
-                  {tradeRows.map((trade) => {
+                  {displayedTradeRows.map((trade) => {
                     const isWhale =
                       trade.usdValue !== null &&
                       trade.usdValue >= WHALE_THRESHOLD_USD;
+                    const knownTag = getKnownWallet(trade.trader);
+                    const isFlashing = Boolean(
+                      liveStream.flashingUntil[trade._id],
+                    );
+                    const isRouted =
+                      trade.kind === "ARB" || trade.kind === "INTERMEDIATE";
+                    const flashClass = isFlashing
+                      ? isRouted
+                        ? "shadow-[inset_2px_0_0_rgba(196,181,253,0.45)]"
+                        : isWhale || knownTag
+                          ? "pyth-row-flash-whale"
+                          : trade.kind === "BUY"
+                            ? "pyth-row-flash-buy"
+                            : "pyth-row-flash-sell"
+                      : "";
+                    const baseRowClass = isWhale
+                      ? "cursor-pointer bg-amber-300/[0.045] transition-colors hover:bg-amber-300/[0.08]"
+                      : "cursor-pointer transition-colors hover:bg-white/[0.02]";
                     return (
                       <tr
                         key={trade._id}
                         onClick={() => setSelectedTrade(trade)}
-                        className={
-                          isWhale
-                            ? "cursor-pointer bg-amber-300/[0.045] transition-colors hover:bg-amber-300/[0.08]"
-                            : "cursor-pointer transition-colors hover:bg-white/[0.02]"
-                        }
+                        className={`${baseRowClass} ${flashClass}`.trim()}
                       >
                         <td
                           className={`px-2 py-3.5 font-data tabular-nums text-white/65 first:pl-3 last:pr-3 ${
@@ -1761,7 +2360,14 @@ export function TradingActivityDashboard() {
                           }`}
                           title={`${formatUtcFull(trade.blockTime)} UTC`}
                         >
-                          {formatRelativeTime(trade.blockTime, nowMs)}
+                          <span className="inline-flex items-center gap-1.5">
+                            <span>{formatRelativeTime(trade.blockTime, nowMs)}</span>
+                            {trade.isSimulated && (
+                              <span className="rounded border border-amber-300/35 bg-amber-300/12 px-1 py-0.5 text-[9px] font-medium uppercase tracking-wider text-amber-200">
+                                SIM
+                              </span>
+                            )}
+                          </span>
                         </td>
                         <td className="px-2 py-3.5 first:pl-3 last:pr-3">
                           <span
