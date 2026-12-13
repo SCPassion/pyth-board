@@ -8,6 +8,7 @@ import { api } from "@/convex/_generated/api";
 import { ReservePythBoughtChart } from "@/components/reserve-pyth-bought-chart";
 import { PriceFeedsPanel } from "@/components/price-feeds-panel";
 import { RevenueTrendChart } from "@/components/revenue-trend-chart";
+import { TradingActivityOverview } from "@/components/activity/trading-activity-overview";
 import { buildDouroRevenueSeries } from "@/lib/pyth-pro/history";
 
 function RevenuePreview() {
@@ -21,7 +22,7 @@ function RevenuePreview() {
 
 export function DashboardProtocolCharts() {
   return (
-    <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       {[
         {
           label: "Price feeds",
@@ -40,6 +41,12 @@ export function DashboardProtocolCharts() {
           chart: <RevenuePreview />,
           href: "/revenue",
           link: "Explore revenue",
+        },
+        {
+          label: "Trading activity",
+          chart: <TradingActivityOverview />,
+          href: "/activity",
+          link: "Explore trading activity",
         },
       ].map(({ label, chart, href, link }) => (
         <article

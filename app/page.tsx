@@ -87,7 +87,7 @@ export default function Dashboard() {
         description={
           hasWallets
             ? "Track PYTH governance balances across your wallets, with active stake, warmup, unstaking, and current market value."
-            : "Price feed growth, on-chain PYTH buybacks and reported revenue, plus your own governance stake once you add a wallet."
+            : "Price feed growth, on-chain PYTH buybacks, reported revenue, and Solana DEX trading activity, plus your own governance stake once you add a wallet."
         }
       />
 
@@ -110,7 +110,7 @@ export default function Dashboard() {
           <SectionRule
             index="01"
             title="Protocol Overview"
-            description="Price feeds, on-chain buybacks, and reported revenue, at a glance."
+            description="Price feeds, on-chain buybacks, reported revenue, and Solana DEX trading activity, at a glance."
           />
           {protocolOverview}
         </section>
@@ -140,7 +140,7 @@ export default function Dashboard() {
           <SectionRule
             index="03"
             title="Protocol Overview"
-            description="Price feeds, on-chain buybacks, and reported revenue, at a glance."
+            description="Price feeds, on-chain buybacks, reported revenue, and Solana DEX trading activity, at a glance."
           />
           {protocolOverview}
         </section>
