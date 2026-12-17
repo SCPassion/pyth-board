@@ -9,6 +9,27 @@ export const tradeKindValidator = v.union(
   v.literal("INTERMEDIATE"),
 );
 
+export const tradeFields = {
+  signature: v.string(),
+  slot: v.number(),
+  blockTime: v.number(),
+  kind: tradeKindValidator,
+  pythAmountRaw: v.string(),
+  pythAmount: v.number(),
+  counterMint: v.string(),
+  counterSymbol: v.string(),
+  counterAmountRaw: v.string(),
+  counterAmount: v.number(),
+  counterDecimals: v.number(),
+  usdValue: v.union(v.number(), v.null()),
+  priceUsd: v.union(v.number(), v.null()),
+  trader: v.string(),
+  feePayer: v.string(),
+  dex: v.string(),
+  router: v.string(),
+  poolAddress: v.string(),
+};
+
 export default defineSchema({
   pythDexPools: defineTable({
     poolAddress: v.string(),
@@ -31,26 +52,12 @@ export default defineSchema({
     .index("by_poolAddress", ["poolAddress"])
     .index("by_active", ["active"]),
 
-  pythDexTrades: defineTable({
-    signature: v.string(),
-    slot: v.number(),
-    blockTime: v.number(),
-    kind: tradeKindValidator,
-    pythAmountRaw: v.string(),
-    pythAmount: v.number(),
-    counterMint: v.string(),
-    counterSymbol: v.string(),
-    counterAmountRaw: v.string(),
-    counterAmount: v.number(),
-    counterDecimals: v.number(),
-    usdValue: v.union(v.number(), v.null()),
-    priceUsd: v.union(v.number(), v.null()),
-    trader: v.string(),
-    feePayer: v.string(),
-    dex: v.string(),
-    router: v.string(),
-    poolAddress: v.string(),
-  })
+  pythDexTrades: defineTable(tradeFields)
+    .index("by_signature", ["signature"])
+    .index("by_blockTime", ["blockTime"])
+    .index("by_trader_and_blockTime", ["trader", "blockTime"]),
+
+  pythWhaleTrades: defineTable(tradeFields)
     .index("by_signature", ["signature"])
     .index("by_blockTime", ["blockTime"])
     .index("by_trader_and_blockTime", ["trader", "blockTime"]),
@@ -148,6 +155,7 @@ export default defineSchema({
     lastRolledUpCreationTime: v.optional(v.number()),
     webhookAddressesHash: v.optional(v.string()),
     webhookLastSyncedAt: v.optional(v.number()),
+    webhookConfigJson: v.optional(v.string()),
     lastWebhookReceivedAt: v.optional(v.number()),
     webhookTradeCount: v.optional(v.number()),
     lastShortCacheRefreshAt: v.optional(v.number()),

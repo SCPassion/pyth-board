@@ -32,6 +32,7 @@ const TIER1_POOL_COUNT = 3;
 // (#4-#30) runs every 120m (118m threshold avoids jitter skipping a 60m tick).
 const TIER2_POLL_INTERVAL_MS = 118 * 60_000;
 const SYSTEM_PROGRAM_ID = "11111111111111111111111111111111";
+const KNOWN_OWNER_LOOKUP_CHUNK_SIZE = 100;
 const SIGNATURE_DEDUPE_CHUNK_SIZE = 500;
 const INITIAL_POOL_SIGNATURE_LIMIT = 1;
 const INCREMENTAL_POOL_SIGNATURE_LIMIT = 100;
@@ -185,14 +186,6 @@ async function runTradeSync(
       lockReleased = true;
       return { poolsPolled: 0, checkedSignatures: 0, newTrades: 0 };
     }
-
-    const webhookCtx = await ctx.runQuery(
-      internal.pythTrading.getWebhookContext,
-      {},
-    );
-    const knownOwnersMap = new Map<string, string>(
-      webhookCtx.knownOwners.map((o) => [o.address, o.ownerProgram]),
-    );
 
     // Build classification lookup maps from ALL active pools (including Tier-2
     // pools skipped on this tick) so multi-pool routes stay accurately classified.
@@ -484,8 +477,9 @@ async function runTradeSync(
         })
       : new Map<string, ParsedSolanaTx>();
 
-    // Resolve ONLY owners not already cached in `pythKnownOwners`.
-    const unknownOwners = new Set<string>();
+    // Point-lookup ONLY candidate owners present in recovered transactions, then
+    // resolve any remaining unknown owners via Helius RPC (0 reads on 0-missed-sig ticks).
+    const candidateOwnerSet = new Set<string>();
     for (const tx of parsedTxs.values()) {
       const firstKey = tx.transaction?.message?.accountKeys?.[0];
       const feePayer = typeof firstKey === "string" ? firstKey : firstKey?.pubkey;
@@ -499,19 +493,44 @@ async function runTradeSync(
           owner &&
           owner !== feePayer &&
           !knownPoolAddresses.has(owner) &&
-          !SHARED_POOL_AUTHORITIES.has(owner) &&
-          !knownOwnersMap.has(owner)
+          !SHARED_POOL_AUTHORITIES.has(owner)
         ) {
-          unknownOwners.add(owner);
+          candidateOwnerSet.add(owner);
         }
       }
     }
 
+    const candidateOwners = [...candidateOwnerSet];
+    const knownOwnersMap = new Map<string, string>();
+    for (
+      let offset = 0;
+      offset < candidateOwners.length;
+      offset += KNOWN_OWNER_LOOKUP_CHUNK_SIZE
+    ) {
+      const dbHits = await ctx.runQuery(
+        internal.pythTrading.lookupKnownOwners,
+        {
+          addresses: candidateOwners.slice(
+            offset,
+            offset + KNOWN_OWNER_LOOKUP_CHUNK_SIZE,
+          ),
+        },
+      );
+      for (const item of dbHits) {
+        knownOwnersMap.set(item.address, item.ownerProgram);
+      }
+    }
+
+    const unknownOwners = candidateOwners.filter(
+      (owner) => !knownOwnersMap.has(owner),
+    );
+
     const newOwners: Array<{ address: string; ownerProgram: string }> = [];
-    if (unknownOwners.size > 0) {
-      const fetchedOwners = await fetchAccountOwnerPrograms(endpoint, [
-        ...unknownOwners,
-      ]);
+    if (unknownOwners.length > 0) {
+      const fetchedOwners = await fetchAccountOwnerPrograms(
+        endpoint,
+        unknownOwners,
+      );
       for (const [address, ownerProgram] of fetchedOwners.entries()) {
         knownOwnersMap.set(address, ownerProgram);
         if (ownerProgram !== SYSTEM_PROGRAM_ID) {

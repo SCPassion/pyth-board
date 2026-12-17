@@ -593,12 +593,8 @@ export function TradingActivityDashboard() {
 
   const to = snapWindowEnd(nowMs, activeWindow);
 
-  const overview = useQuery(
-    api.pythTrading.overview,
-    isTabVisible ? { window: activeWindow, to } : "skip",
-  );
-  const breakdown = useQuery(
-    api.pythTrading.breakdown,
+  const dashboardSummary = useQuery(
+    api.pythTrading.dashboardSummary,
     isTabVisible
       ? {
           window: activeWindow,
@@ -607,6 +603,8 @@ export function TradingActivityDashboard() {
         }
       : "skip",
   );
+  const overview = dashboardSummary?.overview;
+  const breakdown = dashboardSummary?.breakdown;
   const triggerSync = useMutation(api.pythTrading.triggerSync);
 
   const trimmedTrader = traderInput.trim();
@@ -2529,9 +2527,42 @@ export function TradingActivityDashboard() {
                 </tbody>
               </table>
             </div>
-          ) : paginationStatus === "LoadingFirstPage" ? (
+          ) : paginationStatus === "LoadingFirstPage" ||
+            paginationStatus === "LoadingMore" ? (
             <div className="flex min-h-40 items-center justify-center text-sm text-white/55">
-              Loading trades…
+              {paginationStatus === "LoadingMore"
+                ? "Searching older trades…"
+                : "Loading trades…"}
+            </div>
+          ) : paginationStatus === "CanLoadMore" ? (
+            <div className="flex min-h-40 flex-col items-center justify-center gap-3 py-6 text-center text-sm text-white/55">
+              <p>
+                {activeTrader
+                  ? hasSecondaryTapeFilters
+                    ? `No matching transactions for ${shortAddr(activeTrader)} in the latest scanned window.`
+                    : `No transactions for ${shortAddr(activeTrader)} in the latest scanned window.`
+                  : "No matching trades in the latest scanned window."}
+              </p>
+              {(activeTrader || hasSecondaryTapeFilters) && (
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {activeTrader && hasSecondaryTapeFilters && (
+                    <button
+                      type="button"
+                      onClick={clearSecondaryTapeFilters}
+                      className="rounded-lg border border-cyan-300/35 bg-cyan-300/10 px-3 py-1.5 font-data text-xs text-cyan-200 transition-colors hover:bg-cyan-300/20"
+                    >
+                      Show all for this trader
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleViewAllTransactions}
+                    className="rounded-lg border border-white/15 bg-white/[0.04] px-3 py-1.5 font-data text-xs text-white/85 transition-colors hover:border-cyan-300/40 hover:bg-white/10 hover:text-white"
+                  >
+                    View all transactions
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="flex min-h-40 flex-col items-center justify-center gap-3 py-6 text-center text-sm text-white/55">
@@ -2572,11 +2603,13 @@ export function TradingActivityDashboard() {
                 onClick={() => loadMore(20)}
                 className="border-white/15 bg-white/[0.03] text-xs text-white hover:bg-white/10"
               >
-                Load more trades
+                {displayedTradeRows.length === 0
+                  ? "Search older trades"
+                  : "Load more trades"}
               </Button>
             </div>
           )}
-          {paginationStatus === "LoadingMore" && (
+          {displayedTradeRows.length > 0 && paginationStatus === "LoadingMore" && (
             <p className="mt-4 text-center text-xs text-white/55">
               Loading more trades…
             </p>

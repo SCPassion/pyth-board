@@ -93,17 +93,18 @@ export function TradingMethodology() {
             the stablecoin leg; SOL pairs use live SOL spot pricing; other SPL
             pairs fall back to live PYTH spot pricing at ingestion time, with a
             cached last-known-good spot price fallback if live feeds are briefly
-            unavailable. A 15-minute incremental rollup job folds indexed trades
+            unavailable. A 30-minute incremental rollup job folds indexed trades
             into hourly volume/venue/router buckets and daily trader buckets,
-            refreshing short-window (1h/6h/12h/24h) summary caches every 15
-            minutes and long-window (7d/30d/all) summary caches hourly (with 2h
-            computed on demand), alongside the 60m/120m reconciliation safety
-            net. Public queries overlay newly arrived webhook trades since the
-            latest rollup watermark in real time (~1–2s) with zero
-            double-counting, so KPIs, charts, rankings, and the trade tape all
-            stay live simultaneously. Rollups are retained indefinitely while
-            individual raw trade rows are kept for 7 days via a daily pruning
-            job.
+            refreshing short-window (1h/6h/12h/24h) summary caches every 30
+            minutes and long-window (7d/30d/all) summary caches every 2 hours
+            (with 2h computed on demand), alongside the 60m/120m reconciliation
+            safety net. A unified dashboard summary query overlays newly arrived
+            trades since the latest rollup creation-time watermark in real time
+            (~1–2s) with zero double-counting, while a dedicated{" "}
+            <code className={inlineCodeClass}>$100+</code> whale trade index
+            powers instant large-trade filtering. Rollups are retained
+            indefinitely while individual raw and whale trade rows are kept for
+            7 days via a daily pruning job.
           </p>
         </div>
       </div>

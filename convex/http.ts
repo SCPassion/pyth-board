@@ -21,6 +21,7 @@ const PRICE_FETCH_TIMEOUT_MS = 400;
 const OWNER_FETCH_TIMEOUT_MS = 450;
 const SYSTEM_PROGRAM_ID = "11111111111111111111111111111111";
 const MAX_IN_MEMORY_KNOWN_OWNERS = 5_000;
+const MAX_OWNER_LOOKUPS_PER_REQUEST = 100;
 
 interface WebhookContextCache {
   fetchedAt: number;
@@ -109,11 +110,11 @@ function resolveFallbackPoolAddress(
   return context.firstPoolAddress;
 }
 
-function collectUnknownOwners(
+function collectCandidateOwners(
   txs: ParsedSolanaTx[],
-  context: WebhookContextCache,
+  excludeSet?: { has(value: string): boolean },
 ): string[] {
-  const unknown = new Set<string>();
+  const candidates = new Set<string>();
   for (const tx of txs) {
     const firstKey = tx.transaction?.message?.accountKeys?.[0];
     const feePayer = typeof firstKey === "string" ? firstKey : firstKey?.pubkey;
@@ -126,15 +127,23 @@ function collectUnknownOwners(
       if (
         owner &&
         owner !== feePayer &&
-        !context.knownPoolAddresses.has(owner) &&
         !SHARED_POOL_AUTHORITIES.has(owner) &&
-        !context.knownOwners.has(owner)
+        (!excludeSet || !excludeSet.has(owner))
       ) {
-        unknown.add(owner);
+        candidates.add(owner);
       }
     }
   }
-  return [...unknown];
+  return [...candidates];
+}
+
+function collectUnknownOwners(
+  txs: ParsedSolanaTx[],
+  context: WebhookContextCache,
+): string[] {
+  return collectCandidateOwners(txs, context.knownOwners).filter(
+    (owner) => !context.knownPoolAddresses.has(owner),
+  );
 }
 
 const http = httpRouter();
@@ -180,15 +189,23 @@ http.route({
     }
 
     const now = Date.now();
+    let checkedDbThisRequest = false;
     if (!cachedContext || now - cachedContext.fetchedAt >= CONTEXT_CACHE_TTL_MS) {
       const prevPrices: PriceSnapshot = cachedContext?.prices ?? {
         pythPrice: 0,
         solPrice: 0,
       };
+      const candidateOwners = collectCandidateOwners(
+        txs,
+        cachedContext?.knownOwners,
+      ).slice(0, MAX_OWNER_LOOKUPS_PER_REQUEST);
       const [dbContext, livePrices] = await Promise.all([
-        ctx.runQuery(internal.pythTrading.getWebhookContext, {}),
+        ctx.runQuery(internal.pythTrading.getWebhookContext, {
+          candidateOwners,
+        }),
         fetchPricesFast(prevPrices),
       ]);
+      checkedDbThisRequest = true;
 
       const knownPoolAddresses = new Set<string>();
       const knownPoolVaults = new Set<string>();
@@ -210,13 +227,18 @@ http.route({
       }
 
       const knownOwners = new Map<string, string>();
-      // Retain in-memory System-Program EOA lookups across 30m context refreshes
-      // so active EOAs never re-hit RPC while staying out of the DB table.
+      // Retain prior in-memory known owners across 30m refreshes: copy non-System-Program
+      // PDAs first (so EOAs never evict PDAs), then EOAs up to MAX_IN_MEMORY_KNOWN_OWNERS.
       if (cachedContext) {
         for (const [address, ownerProgram] of cachedContext.knownOwners.entries()) {
-          if (ownerProgram === SYSTEM_PROGRAM_ID) {
+          if (ownerProgram !== SYSTEM_PROGRAM_ID) {
             knownOwners.set(address, ownerProgram);
+          }
+        }
+        for (const [address, ownerProgram] of cachedContext.knownOwners.entries()) {
+          if (ownerProgram === SYSTEM_PROGRAM_ID) {
             if (knownOwners.size >= MAX_IN_MEMORY_KNOWN_OWNERS) break;
+            knownOwners.set(address, ownerProgram);
           }
         }
       }
@@ -251,12 +273,28 @@ http.route({
     const newOwners: Array<{ address: string; ownerProgram: string }> = [];
     const unknownOwners = collectUnknownOwners(txs, context);
 
-    if (unknownOwners.length > 0) {
+    if (unknownOwners.length > 0 && !checkedDbThisRequest) {
+      const dbHits = await ctx.runQuery(
+        internal.pythTrading.lookupKnownOwners,
+        {
+          addresses: unknownOwners.slice(0, MAX_OWNER_LOOKUPS_PER_REQUEST),
+        },
+      );
+      for (const item of dbHits) {
+        context.knownOwners.set(item.address, item.ownerProgram);
+      }
+    }
+
+    const stillUnknown = unknownOwners.filter(
+      (addr) => !context.knownOwners.has(addr),
+    );
+
+    if (stillUnknown.length > 0) {
       try {
         const endpoint = resolveHeliusRpcEndpoint();
         const resolved = await fetchAccountOwnerPrograms(
           endpoint,
-          unknownOwners.slice(0, 100),
+          stillUnknown.slice(0, MAX_OWNER_LOOKUPS_PER_REQUEST),
           fastOwnerFetcher,
           { baseDelayMs: 50 },
         );

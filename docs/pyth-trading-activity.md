@@ -20,11 +20,11 @@ The `/activity` tracker monitors real-time on-chain DEX trading activity for **`
 flowchart LR
   Solana["Solana Mainnet Confirmed Swaps"] -->|"Helius Raw Webhook (txnStatus=success)"| HTTP["POST /helius/pyth-trades"]
   HTTP --> Norm["raw-normalizer + Balance-Delta Classifier"]
-  Norm --> Trades[("pythDexTrades & pythSeenNonSwapSigs")]
-  CronRollup["15m Rollup Cron"] -->|"Folds new trades"| Buckets[("Hourly/Daily Rollup Buckets")]
-  CronRollup -->|"15m short / 60m long"| Cache[("pythDexSummaryCache")]
-  Cache -->|"1-doc read + live delta overlay"| UI["/activity Dashboard (~1-2s live)"]
-  Trades -->|"Live Feed + Live Delta Tail"| UI
+  Norm --> Trades[("pythDexTrades, pythWhaleTrades & pythSeenNonSwapSigs")]
+  CronRollup["30m Rollup Cron"] -->|"Folds new trades"| Buckets[("Hourly/Daily Rollup Buckets")]
+  CronRollup -->|"30m short / 2h long"| Cache[("pythDexSummaryCache")]
+  Cache -->|"1-doc read + unified live delta overlay"| UI["/activity Dashboard (~1-2s live)"]
+  Trades -->|"Live Feed, Whale Index & Live Delta Tail"| UI
   Discovery["6h Discovery Cron (GeckoTerminal + DexScreener)"] -->|"7-DEX Batch Vault Decode + Sync"| HeliusAPI["Helius Webhook PUT"]
   Reconcile["60m / 120m Reconciliation Cron"] -->|"Backfills any missed sigs"| Trades
 ```
@@ -64,22 +64,24 @@ Every **6 hours** (`discover pyth dex pools` cron in `convex/crons.ts`):
 ### Schema Tables (`convex/schema.ts`)
 - **`pythDexPools`** (`by_poolAddress`, `by_active`): Tracked Solana pools, resolved `$PYTH` vaults, 24h metrics, hysteresis streak, and reconciliation cursors.
 - **`pythDexTrades`** (`by_signature`, `by_blockTime`, `by_trader_and_blockTime`): Raw verified swaps with 3 lean indexes; automatically pruned after **7 days**.
+- **`pythWhaleTrades`** (`by_signature`, `by_blockTime`, `by_trader_and_blockTime`): Dedicated mirror of `>= $100` swaps populated idempotently on ingest (and via paginated `backfillWhaleTrades`) and pruned alongside `pythDexTrades` after **7 days**.
 - **Incremental Rollup Tables** (retained permanently):
   - `pythDexBuckets` (`by_bucketStart`): Hourly flow totals (`pyth` & `usd` volume and counts by kind).
   - `pythDexVenueBuckets` (`by_bucketStart`, `by_bucketStart_and_name`): Hourly venue splits.
   - `pythDexRouterBuckets` (`by_bucketStart`, `by_bucketStart_and_name`): Hourly router/aggregator splits.
   - `pythDexTraderBuckets` (`by_dayStart`, `by_dayStart_and_trader`): Daily per-trader buy/sell/volume rollups eliminating truncation on `24h`/`7d`/`30d` rankings.
 - **`pythDexSummaryCache`** (`by_key`): Single-document cached `overview` and directional/all `breakdown` snapshots per window plus `watermarkCreationTime` / `watermarkBlockTime`.
-- **`pythDexSyncState`** (`by_key`): Singleton `"main"` state tracking `trackingSince`, `latestPriceUsd`, `lastTradeAt`, `summaryCacheIds`, `webhookAddressesHash`, sync lease locks, and fallback prices.
-- **`pythKnownOwners`** (`by_address`, `by_ownerProgram`): Stores non-System-Program owners (PDAs/vaults) while plain EOAs stay cached in isolate memory (`MAX_IN_MEMORY_KNOWN_OWNERS = 5,000`).
+- **`pythDexSyncState`** (`by_key`): Singleton `"main"` state tracking `trackingSince`, `latestPriceUsd`, `lastTradeAt`, `summaryCacheIds`, `webhookAddressesHash`, compact `webhookConfigJson`, sync lease locks, and fallback prices.
+- **`pythKnownOwners`** (`by_address`, `by_ownerProgram`): Stores non-System-Program owners (PDAs/vaults) fetched via `by_address` point lookups (`lookupKnownOwners` / `getWebhookContext({ candidateOwners })`) while plain EOAs stay cached in isolate memory (`MAX_IN_MEMORY_KNOWN_OWNERS = 5,000`).
 - **`pythSeenNonSwapSigs`** (`by_signature`, `by_seenAt`): 48-hour cache of inspected non-swap transactions so reconciliation skips redundant RPC lookups.
 
 ### Key DB & RPC Optimizations
-1. **15-Minute Unified Rollup + Patch-by-ID**: `runIncrementalRollups` runs every 15 minutes (`SHORT_CACHE_REFRESH_MS = 15m` for `1h`/`6h`/`12h`/`24h`; `LONG_CACHE_REFRESH_MS = 60m` for `7d`/`30d`/`all`; `2h` computed on demand with 5m bars) and patches `pythDexSummaryCache` directly via `state.summaryCacheIds` with 0 KB cache re-reads.
-2. **Bucket-Only `6h`/`12h`/`24h`**: Medium windows read strictly indexed hourly/daily rollup buckets with zero raw boundary trade scans; `1h` reads bounded `<= 1h` trades at most 4,320×/mo (at 10–15m cadence) instead of 21,600×/mo.
-3. **Cache + Live Delta Overlay (~1–2s Real-Time Metrics)**: `overview` and `breakdown` read 1 cached summary doc plus only newly arrived trades (`_creationTime > cache.watermarkCreationTime`), folding deltas in memory for instant KPIs, chart bars, cumulative line, trader rankings, and venue splits with **0% double-counting** and **0 extra background DB I/O**.
-4. **Reconciliation Efficiency**: Runs every **60m** (Tier-1 top 3 pools) / **120m** (Tier-2 pools #4–#30), skips both `pythDexTrades` and `pythSeenNonSwapSigs` in one batched `filterExistingSignatures` call, and shares a 30m in-memory context cache on `/helius/pyth-trades`.
-5. **Client Visibility Pause**: The React dashboard pauses Convex subscriptions (`"skip"`) when `document.visibilityState === "hidden"`.
+1. **1-Doc Webhook Context + Point Lookups**: `upsertPools` serializes active pools (`{ a, d, t, v }`) into `pythDexSyncState.webhookConfigJson` so `getWebhookContext` reads 1 document instead of scanning `pythDexPools` + `pythKnownOwners`; candidate owners from incoming transactions are resolved via bounded `by_address` point lookups (`lookupKnownOwners`), and warm isolates retain PDAs ahead of EOAs across 30m refreshes.
+2. **Dedicated `pythWhaleTrades` (`>= $100`) & Bounded Filtered Pagination**: `recentTrades` routes `minUsd >= 100` to `pythWhaleTrades` (skipping redundant `usdValue >= 100` post-filtering on `$100+` queries) and applies `maximumRowsRead <= 600` whenever any `.filter()` predicate is active, with explicit empty-window `"Search older trades"` UX when a scanned window has 0 matches.
+3. **30-Minute Unified Rollup + Patch-by-ID**: `runIncrementalRollups` runs every 30 minutes (`SHORT_CACHE_REFRESH_MS = 30m` / `40m` TTL for `1h`/`6h`/`12h`/`24h`; `LONG_CACHE_REFRESH_MS = 120m` / `135m` TTL for `7d`/`30d`/`all`; `2h` computed on demand with 5m bars), aggregates capped rollup buckets without triggering raw trade scans, and patches `pythDexSummaryCache` directly via `state.summaryCacheIds` with 0 KB cache re-reads.
+4. **Unified `dashboardSummary` Live Delta Overlay (`by_creation_time`)**: `/activity` subscribes to one `dashboardSummary` query that reads `pythDexSummaryCache` once and `loadLiveDeltaTrades` once via `.withIndex("by_creation_time", q => q.gt("_creationTime", watermarkCreationTime))` (eliminating 2m lookback re-reads and catching late reconciliation trades while keeping KPIs, charts, and breakdowns ~1–2s live with 0% double-counting). Standalone `overview` and `breakdown` queries remain available for homepage widgets and CLI checks.
+5. **Reconciliation Efficiency**: Runs every **60m** (Tier-1 top 3 pools) / **120m** (Tier-2 pools #4–#30), skips both `pythDexTrades` and `pythSeenNonSwapSigs` in one batched `filterExistingSignatures` call, and only invokes `lookupKnownOwners` when recovered transactions exist (0 owner reads on 0-missed-sig ticks).
+6. **Client Visibility Pause**: The React dashboard pauses Convex subscriptions (`"skip"`) when `document.visibilityState === "hidden"`.
 
 ---
 
@@ -104,8 +106,8 @@ Every **6 hours** (`discover pyth dex pools` cron in `convex/crons.ts`):
 | Classifier | `lib/trading/classifier.ts` | Balance-delta swap classification, routing attribution, USD valuation |
 | Pool & Vault Discovery | `lib/trading/pools.ts`, `rpc.ts`, `helius-webhook.ts` | Multi-source discovery, 7-DEX vault decoder, paced RPC, FNV-1a webhook sync |
 | Wallet Labels | `lib/trading/known-wallets.ts` | Maps Pyth Treasury, Council Ops, and tracked entity addresses |
-| Convex Backend | `convex/schema.ts`, `convex/crons.ts`, `convex/http.ts` | Tables, 6h/15m/60m/daily crons, `/helius/pyth-trades` webhook endpoint |
-| Queries & Rollups | `convex/pythTrading.ts`, `convex/pythTradingSync.ts` | `overview`/`breakdown` live delta overlay, `recentTrades`, `status`, rollups, pruning, reconciliation |
+| Convex Backend | `convex/schema.ts`, `convex/crons.ts`, `convex/http.ts` | Tables (`pythWhaleTrades`, `webhookConfigJson`), 6h/30m/60m/daily crons, `/helius/pyth-trades` webhook endpoint |
+| Queries & Rollups | `convex/pythTrading.ts`, `convex/pythTradingSync.ts` | `dashboardSummary`/`overview`/`breakdown` live delta overlay, `recentTrades` whale routing, `lookupKnownOwners`, `backfillWhaleTrades`, rollups, pruning, reconciliation |
 | Frontend UI | `app/activity/page.tsx`, `components/activity/trading-activity-dashboard.tsx`, `trading-methodology.tsx` | Masthead, Pulse strip, KPIs, `ComposedChart`, rankings, trade tape, methodology |
 | Tests | `tests/trading/*.test.ts` | 6 unit/integration test suites (`classifier`, `convex`, `known-wallets`, `pools`, `raw-normalizer`, `rpc`) |
 
@@ -144,8 +146,11 @@ Every **6 hours** (`discover pyth dex pools` cron in `convex/crons.ts`):
 
 ### Maintenance Commands (Production: `--prod`)
 ```bash
-# Discover pools, decode vaults, and sync Helius webhook target + addresses
+# Discover pools, decode vaults, refresh webhookConfigJson, and sync Helius webhook target + addresses
 npx convex run --prod pythTradingSync:discoverPools '{"force":true}'
+
+# Paginated idempotent backfill of existing >= $100 trades into pythWhaleTrades
+npx convex run --prod pythTrading:backfillWhaleTrades '{}'
 
 # Manually trigger incremental trade reconciliation or forced rollup cache rebuild
 npx convex run --prod pythTradingSync:syncTrades '{"force":true}'

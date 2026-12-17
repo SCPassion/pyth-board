@@ -151,46 +151,46 @@ describe("TradingActivityDashboard trader filter integration", () => {
           pools: [],
         };
       }
-      if (name === "pythTrading:overview") {
+      if (name === "pythTrading:dashboardSummary") {
         return {
-          granularity: "1h",
-          truncated: false,
-          series: [],
-          summary: {
-            buyPyth: 100,
-            sellPyth: 50,
-            netPyth: 50,
-            buyUsd: 12,
-            sellUsd: 6,
-            arbPyth: 0,
-            arbUsd: 0,
-            intermediatePyth: 0,
-            intermediateUsd: 0,
-            buyCount: 1,
-            sellCount: 1,
-            arbCount: 0,
-            intermediateCount: 0,
-          },
-        };
-      }
-      if (name === "pythTrading:breakdown") {
-        return {
-          tradersExact: true,
-          venuesExact: true,
-          truncated: false,
-          buyers: [
-            {
-              trader: walletA,
+          overview: {
+            granularity: "1h",
+            truncated: false,
+            series: [],
+            summary: {
               buyPyth: 100,
-              sellPyth: 0,
-              netPyth: 100,
-              usdVolume: 12,
-              tradeCount: 1,
+              sellPyth: 50,
+              netPyth: 50,
+              buyUsd: 12,
+              sellUsd: 6,
+              arbPyth: 0,
+              arbUsd: 0,
+              intermediatePyth: 0,
+              intermediateUsd: 0,
+              buyCount: 1,
+              sellCount: 1,
+              arbCount: 0,
+              intermediateCount: 0,
             },
-          ],
-          sellers: [],
-          venues: [],
-          routers: [],
+          },
+          breakdown: {
+            tradersExact: true,
+            venuesExact: true,
+            truncated: false,
+            buyers: [
+              {
+                trader: walletA,
+                buyPyth: 100,
+                sellPyth: 0,
+                netPyth: 100,
+                usdVolume: 12,
+                tradeCount: 1,
+              },
+            ],
+            sellers: [],
+            venues: [],
+            routers: [],
+          },
         };
       }
       return undefined;
@@ -253,6 +253,40 @@ describe("TradingActivityDashboard trader filter integration", () => {
     expect(html).toContain("PYTH");
     expect(html).toContain('alt="PYTH"');
     expect(html).toContain('alt="USDC"');
+  });
+
+  it("renders honest empty-window pagination UX when maximumRowsRead returns 0 matches with CanLoadMore, LoadingMore, and Exhausted", () => {
+    usePaginatedQueryMock.mockReturnValue({
+      results: [],
+      status: "CanLoadMore",
+      loadMore: vi.fn(),
+    });
+    const canLoadMoreHtml = renderToStaticMarkup(<TradingActivityDashboard />);
+    expect(canLoadMoreHtml).toContain(
+      "No matching trades in the latest scanned window.",
+    );
+    expect(canLoadMoreHtml).toContain("Search older trades");
+    expect(canLoadMoreHtml).not.toContain("No matching trades found.");
+    expect(canLoadMoreHtml).not.toContain("Load more trades");
+
+    usePaginatedQueryMock.mockReturnValue({
+      results: [],
+      status: "LoadingMore",
+      loadMore: vi.fn(),
+    });
+    const loadingMoreHtml = renderToStaticMarkup(<TradingActivityDashboard />);
+    expect(loadingMoreHtml).toContain("Searching older trades…");
+    expect(loadingMoreHtml).not.toContain("No matching trades found.");
+    expect(loadingMoreHtml).not.toContain("Loading more trades…");
+
+    usePaginatedQueryMock.mockReturnValue({
+      results: [],
+      status: "Exhausted",
+      loadMore: vi.fn(),
+    });
+    const exhaustedHtml = renderToStaticMarkup(<TradingActivityDashboard />);
+    expect(exhaustedHtml).toContain("No matching trades found.");
+    expect(exhaustedHtml).not.toContain("Search older trades");
   });
 });
 
