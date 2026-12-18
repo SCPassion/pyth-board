@@ -70,11 +70,15 @@ export function TopHeader({
             ? "DAO Reserve"
             : pathname.startsWith("/revenue")
               ? "Protocol Revenue"
-              : pathname.startsWith("/news")
-                ? "News"
-                : pathname.startsWith("/about")
-                  ? "About"
-            : "Pyth Dashboard";
+              : pathname.startsWith("/growth")
+                ? "Growth"
+                : pathname.startsWith("/activity")
+                  ? "Trading Activity"
+                  : pathname.startsWith("/news")
+                    ? "News"
+                    : pathname.startsWith("/about")
+                      ? "About"
+                      : "Pyth Board";
 
   const walletRefreshStatus =
     walletRefreshError

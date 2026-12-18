@@ -23,7 +23,7 @@ interface AppLayoutProps {
 export function AppLayout({ children }: AppLayoutProps) {
   const isGrowthPage = usePathname() === "/growth";
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading] = useState(false);
   const [isRefreshingWallets, setIsRefreshingWallets] = useState(false);
   const [lastWalletRefreshAt, setLastWalletRefreshAt] = useState<number | null>(
     null
@@ -42,7 +42,6 @@ export function AppLayout({ children }: AppLayoutProps) {
   useEffect(() => {
     let isMounted = true;
     let refreshGeneration = 0;
-    setIsLoading(false);
 
     async function refreshWalletsInBackground(
       storedWallets: WalletInfo[],

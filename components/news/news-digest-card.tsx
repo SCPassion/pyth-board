@@ -7,6 +7,18 @@ type NewsDigestCardProps = {
   digest: NewsDigest;
 };
 
+function formatGeneratedUtc(timestampMs: number) {
+  return `${new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "UTC",
+  }).format(new Date(timestampMs))} UTC`;
+}
+
 export function NewsDigestCard({ digest }: NewsDigestCardProps) {
   const cleanText = (text: string) =>
     text
@@ -112,7 +124,7 @@ export function NewsDigestCard({ digest }: NewsDigestCardProps) {
         <div className="font-data flex flex-wrap items-center gap-3 text-xs text-[#9f97b8]">
           <span>{digest.sourceCounts.forumTopics} topics reviewed</span>
           <span>{digest.sourceCounts.forumPosts} posts retained</span>
-          <span>Generated {new Date(digest.generatedAtMs).toLocaleString()}</span>
+          <span>Generated {formatGeneratedUtc(digest.generatedAtMs)}</span>
         </div>
       </CardContent>
     </Card>

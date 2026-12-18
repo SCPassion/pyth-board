@@ -1,10 +1,13 @@
 import { Badge } from "@/components/ui/badge";
+import { JsonLd } from "@/components/json-ld";
 import { PageMasthead } from "@/components/page-masthead";
 import { TradingActivityDashboard } from "@/components/activity/trading-activity-dashboard";
+import { buildPageJsonLd } from "@/lib/seo";
 
 export default function ActivityPage() {
   return (
     <div className="mx-auto w-full max-w-7xl space-y-8">
+      <JsonLd data={buildPageJsonLd("/activity")} />
       <PageMasthead
         eyebrow="Solana / On-chain Flow"
         title={

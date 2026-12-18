@@ -6,8 +6,9 @@ import { PageMasthead } from "@/components/page-masthead";
 import { PriceFeedsPanel } from "@/components/price-feeds-panel";
 import { SectionRule } from "@/components/section-rule";
 import Link from "next/link";
+import { JsonLd } from "@/components/json-ld";
 import { priceFeedPreview } from "@/lib/growth/priceFeedPreview";
-import { createPageMetadata } from "@/lib/seo";
+import { buildPageJsonLd, createPageMetadata } from "@/lib/seo";
 
 export async function generateMetadata({ searchParams }: { searchParams: Promise<{ preview?: string }> }) {
   const preview = (await searchParams).preview === "sample";
@@ -19,6 +20,7 @@ export default async function GrowthPage({ searchParams }: { searchParams: Promi
   const samples = preview ? priceFeedPreview(new Date().toISOString().slice(0, 10)) : undefined;
   return (
     <div className="mx-auto w-full max-w-7xl space-y-8">
+      <JsonLd data={buildPageJsonLd("/growth")} />
       <PageMasthead
         eyebrow="Network / Growth"
         title="Network growth"

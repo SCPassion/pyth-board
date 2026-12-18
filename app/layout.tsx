@@ -7,22 +7,38 @@ import { PwaInstallProvider } from "@/components/pwa-install-context";
 import { Analytics } from "@vercel/analytics/react";
 import { Toaster } from "react-hot-toast";
 import { uiSansFont, displayFont, monoFont } from "@/lib/fonts";
-import { createPageMetadata, SITE_URL } from "@/lib/seo";
+import { createPageMetadata, buildWebsiteJsonLd, SITE_URL } from "@/lib/seo";
+import { JsonLd } from "@/components/json-ld";
 
 export const metadata: Metadata = {
   ...createPageMetadata("/"),
   metadataBase: new URL(SITE_URL),
+  applicationName: "Pyth Board",
   verification: {
     google: "R6I4YyG4_hy7Xm_ZXhoXrk7yeLFonsMdz8ebMjJAHI8",
   },
   manifest: "/manifest.json",
+  icons: {
+    icon: [
+      { url: "/favicon.ico" },
+      { url: "/pyth-96.png", sizes: "96x96", type: "image/png" },
+    ],
+    apple: [
+      { url: "/pyth-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/pyth-512.png", sizes: "512x512", type: "image/png" },
+    ],
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "Pyth Dashboard",
+    title: "Pyth Board",
   },
   formatDetection: {
     telephone: false,
+  },
+  other: {
+    "msapplication-TileColor": "#8b5cf6",
+    "msapplication-tap-highlight": "no",
   },
 };
 
@@ -40,23 +56,10 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className="dark">
-      <head>
-        <link rel="manifest" href="/manifest.json" />
-        <link rel="icon" href="/pyth-96.png" />
-        <link rel="apple-touch-icon" href="/pyth-192.png" />
-        <link rel="apple-touch-icon" sizes="192x192" href="/pyth-192.png" />
-        <link rel="apple-touch-icon" sizes="512x512" href="/pyth-512.png" />
-        <meta name="apple-mobile-web-app-capable" content="yes" />
-        <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-        <meta name="apple-mobile-web-app-title" content="Pyth Dashboard" />
-        <meta name="mobile-web-app-capable" content="yes" />
-        <meta name="application-name" content="Pyth Dashboard" />
-        <meta name="msapplication-TileColor" content="#8b5cf6" />
-        <meta name="msapplication-tap-highlight" content="no" />
-      </head>
       <body
         className={`${uiSansFont.className} ${uiSansFont.variable} ${displayFont.variable} ${monoFont.variable}`}
       >
+        <JsonLd data={buildWebsiteJsonLd()} />
         <PwaInstallProvider>
           <ConvexClientProvider>
             <AppLayout>{children}</AppLayout>
@@ -95,8 +98,8 @@ export default function RootLayout({
             },
           }}
         />
+        <Analytics />
       </body>
-      <Analytics />
     </html>
   );
 }

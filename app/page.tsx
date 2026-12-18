@@ -4,15 +4,15 @@ import Link from "next/link";
 import { ArrowUpRight, WalletCards } from "lucide-react";
 import { PortfolioSummary } from "@/components/portfolio-summary";
 import { MetricCards } from "@/components/metric-cards";
-import { DashboardSkeleton } from "@/components/dashboard-skeleton";
 import { PageMasthead } from "@/components/page-masthead";
 import { SectionRule } from "@/components/section-rule";
-import { useAppLoading } from "@/components/app-loading-context";
+import { JsonLd } from "@/components/json-ld";
 import { useWalletInfosStore } from "@/store/store";
 import { usePythPrice } from "@/hooks/use-pyth-price";
 import { usePythPriceHistory } from "@/hooks/use-pyth-price-history";
 import { getGovernancePortfolioTotal } from "@/lib/wallet-storage";
 import { getPriceChange } from "@/lib/pyth-price-history";
+import { buildPageJsonLd } from "@/lib/seo";
 import { DashboardProtocolCharts } from "@/components/dashboard-protocol-charts";
 
 function AddWalletPrompt() {
@@ -50,11 +50,6 @@ export default function Dashboard() {
   // CoinGecko's live quote is often rate-limited in the browser; fall back to
   // the latest hourly point from the server-fetched 24h history.
   const pythPrice = livePythPrice ?? priceHistory.at(-1)?.price ?? null;
-  const { isLoading } = useAppLoading();
-
-  // Show skeleton only briefly while initial load (don't block forever)
-  // If wallets are empty, show skeleton, otherwise show content
-  const showSkeleton = isLoading && wallets.length === 0;
 
   const totalStaked = getGovernancePortfolioTotal(wallets);
   const priceChange = getPriceChange(priceHistory, livePythPrice);
@@ -62,15 +57,11 @@ export default function Dashboard() {
   const connectedWallets = wallets.length;
   const hasWallets = connectedWallets > 0;
 
-  // Show skeleton only if loading and no wallets
-  if (showSkeleton) {
-    return <DashboardSkeleton />;
-  }
-
   const protocolOverview = <DashboardProtocolCharts />;
 
   return (
     <div className="w-full min-w-0 space-y-16 sm:space-y-20">
+      <JsonLd data={buildPageJsonLd("/")} />
       <PageMasthead
         eyebrow={hasWallets ? "Portfolio Overview" : "Pyth Network Overview"}
         title={

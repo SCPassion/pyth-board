@@ -11,6 +11,18 @@ type NewsHeroProps = {
   };
 };
 
+function formatGeneratedUtc(timestampMs: number) {
+  return `${new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "UTC",
+  }).format(new Date(timestampMs))} UTC`;
+}
+
 export function NewsHero({ digest }: NewsHeroProps) {
   return (
     <section className="relative overflow-hidden rounded-[30px] border border-white/10 bg-[linear-gradient(135deg,rgba(47,34,82,0.96)_0%,rgba(93,47,141,0.88)_54%,rgba(181,88,152,0.72)_100%)] px-6 py-8 shadow-[0_28px_70px_rgba(9,5,20,0.28)] sm:px-8 sm:py-9">
@@ -56,7 +68,7 @@ export function NewsHero({ digest }: NewsHeroProps) {
 
       <div className="font-data relative mt-6 flex flex-wrap items-center gap-3 text-xs text-white/70 sm:text-sm">
         <span>
-          Generated {new Date(digest.generatedAtMs).toLocaleString()}
+          Generated {formatGeneratedUtc(digest.generatedAtMs)}
         </span>
         <span className="hidden h-1 w-1 rounded-full bg-white/35 sm:block" />
         <span>Powered by OpenAI</span>

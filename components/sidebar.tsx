@@ -47,14 +47,16 @@ export function Sidebar({
       >
         <div className="flex h-full flex-col px-3 py-6 md:px-4">
           <div className="mb-8 flex items-center px-4">
-            <Image
-              src="/PythLight.svg"
-              width={3285}
-              height={1120}
-              alt="Pyth Network"
-              className="h-9 w-auto object-contain"
-              priority
-            />
+            <Link href="/" aria-label="Pyth Board Home" className="inline-flex items-center">
+              <Image
+                src="/PythLight.svg"
+                width={3285}
+                height={1120}
+                alt="Pyth Network"
+                className="h-9 w-auto object-contain"
+                priority
+              />
+            </Link>
           </div>
 
           <nav className="flex flex-col gap-3">
@@ -95,28 +97,28 @@ export function Sidebar({
           </nav>
 
           <div className="mt-auto w-full space-y-4 md:space-y-3">
-            <button
+            <a
               className="flex w-full items-center justify-between rounded-2xl bg-[#342645] px-4 py-3 text-left text-white ring-1 ring-white/8 transition-colors hover:bg-[#3a2b4d]"
-              onClick={() =>
-                window.open("https://staking.pyth.network/", "_blank")
-              }
-              type="button"
+              href="https://staking.pyth.network/"
+              target="_blank"
+              rel="noopener noreferrer"
               title="Start Staking"
             >
               <span className="text-sm font-semibold">Start Staking</span>
               <ArrowUpRight className="h-4 w-4 shrink-0" />
-            </button>
+            </a>
 
             <div className="flex flex-row items-center gap-2">
-              <button
+              <a
                 className="flex h-10 w-10 items-center justify-center rounded-full text-[#978fb1] transition-colors hover:bg-white/5 hover:text-white"
-                onClick={() => window.open("https://x.com/scp_web3", "_blank")}
-                type="button"
+                href="https://x.com/scp_web3"
+                target="_blank"
+                rel="noopener noreferrer"
                 title="X"
               >
                 <TwitterIcon className="h-5 w-5" />
                 <span className="sr-only">X</span>
-              </button>
+              </a>
             </div>
           </div>
         </div>

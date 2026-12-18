@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { SectionRule } from "@/components/section-rule";
@@ -9,7 +10,7 @@ import type { NewsDigest } from "@/lib/news/types";
 type NewsArchiveProps = {
   digests: NewsDigest[];
   selectedWeekKey: string;
-  onSelect: (weekKey: string) => void;
+  onSelect?: (weekKey: string) => void;
 };
 
 export function NewsArchive({
@@ -28,7 +29,7 @@ export function NewsArchive({
       <SectionRule
         index="02"
         title="Archive"
-        description="Browse recent digests without leaving the page."
+        description="Browse recent weekly Pyth forum digests."
         right={
           <Badge
             variant="outline"
@@ -45,11 +46,11 @@ export function NewsArchive({
           const summaryParagraphs = formatSummaryParagraphs(digest.summary);
 
           return (
-            <button
+            <Link
               key={digest.weekKey}
-              className="text-left"
-              onClick={() => onSelect(digest.weekKey)}
-              type="button"
+              href={`/news/${digest.weekKey}`}
+              className="block text-left"
+              onClick={onSelect ? () => onSelect(digest.weekKey) : undefined}
             >
               <Card
                 className={cn(
@@ -92,7 +93,7 @@ export function NewsArchive({
                   </div>
                 </CardContent>
               </Card>
-            </button>
+            </Link>
           );
         })}
       </div>

@@ -2,7 +2,8 @@ import { PageMasthead } from "@/components/page-masthead";
 import { Badge } from "@/components/ui/badge";
 import { AlertTriangle, ExternalLink, Info, ShieldCheck } from "lucide-react";
 import Link from "next/link";
-import { createPageMetadata } from "@/lib/seo";
+import { JsonLd } from "@/components/json-ld";
+import { buildPageJsonLd, createPageMetadata } from "@/lib/seo";
 
 export const metadata = createPageMetadata("/about");
 
@@ -27,6 +28,7 @@ const disclosures = [
 export default function AboutPage() {
   return (
     <div className="w-full min-w-0 space-y-10 sm:space-y-14">
+      <JsonLd data={buildPageJsonLd("/about")} />
       <PageMasthead
         eyebrow="About This Project"
         title="Independent community dashboard."

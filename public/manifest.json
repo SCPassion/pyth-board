@@ -1,6 +1,6 @@
 {
-  "name": "Pyth Dashboard",
-  "short_name": "Pyth Dashboard",
+  "name": "Pyth Board",
+  "short_name": "Pyth Board",
   "description": "Monitor your Pyth staking portfolio and network statistics",
   "version": "1.0.1",
   "start_url": "/",

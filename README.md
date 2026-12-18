@@ -67,20 +67,23 @@ Trading Activity uses the HTTP webhook endpoint (`POST /helius/pyth-trades`) alo
 ## Search visibility
 
 The canonical production site is `https://pyth.scptech.xyz`. Page titles,
-descriptions, canonical URLs, and social metadata are defined in `lib/seo.ts`.
-The public pages are listed at `/sitemap.xml`, and `/robots.txt` allows crawling
-and points to that sitemap. Growth's `?preview=sample` view and Vercel preview
-deployments use `noindex`; all public pages including `/activity` are indexable
-and included in `/sitemap.xml`. These metadata settings do not change wallet storage, data fetching,
-calculations, charts, or page interactions.
+descriptions, keywords, canonical URLs, JSON-LD structured data (`WebSite`,
+`Organization`, `WebPage`, `BreadcrumbList`, and `NewsArticle`), and social
+metadata are defined in `lib/seo.ts`. Public routes—including `/pythenians`,
+`/revenue`, `/news`, and permanent weekly digest pages at `/news/[weekKey]`—are
+server-rendered so search crawlers receive full HTML on first load. `/sitemap.xml`
+lists all public pages alongside dynamic `/news/[weekKey]` entries with
+`changeFrequency` and `priority`, while `/robots.txt` allows crawling (excluding
+`/api/`) and points to the sitemap. Growth's `?preview=sample` view and Vercel
+preview deployments use `noindex` (with preview deployments also disallowed in
+`/robots.txt`). These metadata settings do not change wallet storage, data
+fetching, calculations, charts, or page interactions.
 
 After deployment, verify `pyth.scptech.xyz` in Google Search Console, submit
 `https://pyth.scptech.xyz/sitemap.xml`, and inspect the home, reserve, revenue,
-and growth URLs to request indexing. Search Console verification requires the
-site owner's account and either the requested DNS record or verification tag.
-Submission does not guarantee indexing or rankings. This first SEO pass keeps
-the existing client-side rendering; public data snapshots and permanent URLs
-for individual news digests remain possible future improvements.
+growth, activity, and news URLs to request indexing. Search Console verification
+requires the site owner's account and either the requested DNS record or
+verification tag. Submission does not guarantee indexing or rankings.
 
 ## Run locally
 

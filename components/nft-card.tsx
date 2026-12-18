@@ -71,24 +71,36 @@ export function NFTCard({ role }: NFTCardProps) {
         <div className="flex flex-col sm:flex-row gap-2 justify-center">
           {role.projectUrl && (
             <Button
+              asChild
               variant="outline"
               size="sm"
               className="flex-1 rounded-xl border-blue-500/70 bg-[#2f2942] text-blue-300 hover:border-blue-400 hover:bg-blue-600 hover:text-white transition-all duration-200"
-              onClick={() => window.open(role.projectUrl, "_blank")}
             >
-              <TwitterIcon className="w-4 h-4 mr-2" />
-              Twitter
+              <a
+                href={role.projectUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <TwitterIcon className="w-4 h-4 mr-2" />
+                Twitter
+              </a>
             </Button>
           )}
           {role.discordInviteUrl && (
             <Button
+              asChild
               variant="outline"
               size="sm"
               className="flex-1 rounded-xl border-purple-500/70 bg-[#2f2942] text-purple-300 hover:border-purple-400 hover:bg-purple-600 hover:text-white transition-all duration-200"
-              onClick={() => window.open(role.discordInviteUrl, "_blank")}
             >
-              <DiscordIcon className="w-4 h-4 mr-2" />
-              Join Discord
+              <a
+                href={role.discordInviteUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <DiscordIcon className="w-4 h-4 mr-2" />
+                Join Discord
+              </a>
             </Button>
           )}
         </div>
