@@ -43,21 +43,6 @@ export const SEO_PAGES = {
       "PYTH warmup unstaking",
     ],
   },
-  "/pythenians": {
-    title: "Pythenians NFT Roles & Partners | Pyth Board",
-    description:
-      "Explore the Pythenians NFT role and partner directory in Pyth Board, an independent Pyth Network community dashboard.",
-    index: true,
-    breadcrumbLabel: "Pythenians",
-    changeFrequency: "monthly" as const,
-    priority: 0.8,
-    keywords: [
-      "Pythenians NFT",
-      "Pyth Network partners",
-      "Pythenians Discord roles",
-      "Pyth community NFT",
-    ],
-  },
   "/reserve": {
     title: "Pyth Strategic Reserve & PYTH Buybacks | Pyth Board",
     description:
@@ -124,7 +109,7 @@ export const SEO_PAGES = {
   "/about": {
     title: "About Pyth Board — Independent Community Dashboard",
     description:
-      "Learn about Pyth Board, an independent, unofficial Pyth Network dashboard, its public data sources, project disclosures, and data limitations.",
+      "Learn about Pyth Board, an independent, unofficial Pyth Network dashboard, its public data sources, disclosures, data limits, and voluntary support.",
     index: true,
     breadcrumbLabel: "About",
     changeFrequency: "monthly" as const,

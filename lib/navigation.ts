@@ -3,7 +3,6 @@ import {
   Activity,
   BriefcaseBusiness,
   Building2,
-  Image as ImageIcon,
   Info,
   LayoutDashboard,
   Newspaper,
@@ -21,7 +20,6 @@ export interface NavItem {
 export const navItems: NavItem[] = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
   { href: "/wallets", label: "Wallets", icon: Wallet },
-  { href: "/pythenians", label: "Pythenians", icon: ImageIcon },
   { href: "/reserve", label: "DAO Reserve", icon: Building2 },
   { href: "/revenue", label: "Protocol Revenue", icon: BriefcaseBusiness },
   { href: "/growth", label: "Growth", icon: TrendingUp },

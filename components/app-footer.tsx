@@ -25,6 +25,12 @@ export function AppFooter({ className }: { className?: string }) {
               {item.label}
             </Link>
           ))}
+          <Link
+            href="/about#support"
+            className="transition-colors hover:text-white"
+          >
+            Support
+          </Link>
         </nav>
         <div className="flex max-w-none items-start gap-3 sm:items-center sm:gap-4">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-cyan-300/10 text-cyan-100 ring-1 ring-cyan-200/20 sm:h-9 sm:w-9">

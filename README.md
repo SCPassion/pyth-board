@@ -10,13 +10,12 @@ Current app version: **0.7.0**.
 | --- | --- |
 | `/` | Governance staking portfolio, market metrics for tracked wallets, and total listed price-feed history. |
 | `/wallets` | Per-wallet governance stake, active balances, warmup, cooldown, and staking accounts. Wallets are saved in the browser. |
-| `/pythenians` | Pythenians NFT role and partner directory. |
 | `/reserve` | DAO Treasury and Pythian Council Ops balances, tracked asset valuations, PYTH swaps, buyback metrics, and reserve history. |
 | `/revenue` | Douro Labs reports from the Pyth forum: DAO distributions, revenue trends, product breakdowns, and a report archive. |
 | `/growth` | Daily price-feed counts by status; native PYTH holder counts and top-100 balance changes; governance staker counts, top stakes, and unstaking cooldowns. |
 | `/activity` | Beta: live Solana DEX trading activity for `$PYTH` across tracked Orca, Raydium, and Meteora pools, with buy/sell flows, whale filters, top net traders, venues, and execution details. |
 | `/news` | Weekly Pyth digest and archive when digests are available. |
-| `/about` | Project disclosures and data limitations. |
+| `/about` | Project disclosures, data limitations, and voluntary community support. |
 
 The desktop header also shows the network-wide governance stake independently of tracked wallets, plus SOL and PYTH prices and 24-hour changes. The layout supports mobile screens, and the site includes a web manifest and install prompt.
 
@@ -69,8 +68,8 @@ Trading Activity uses the HTTP webhook endpoint (`POST /helius/pyth-trades`) alo
 The canonical production site is `https://pyth.scptech.xyz`. Page titles,
 descriptions, keywords, canonical URLs, JSON-LD structured data (`WebSite`,
 `Organization`, `WebPage`, `BreadcrumbList`, and `NewsArticle`), and social
-metadata are defined in `lib/seo.ts`. Public routes—including `/pythenians`,
-`/revenue`, `/news`, and permanent weekly digest pages at `/news/[weekKey]`—are
+metadata are defined in `lib/seo.ts`. Public routes—including `/revenue`,
+`/news`, `/about`, and permanent weekly digest pages at `/news/[weekKey]`—are
 server-rendered so search crawlers receive full HTML on first load. `/sitemap.xml`
 lists all public pages alongside dynamic `/news/[weekKey]` entries with
 `changeFrequency` and `priority`, while `/robots.txt` allows crawling (excluding

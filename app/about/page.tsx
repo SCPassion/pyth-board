@@ -1,4 +1,5 @@
 import { PageMasthead } from "@/components/page-masthead";
+import { SupportCardContent } from "@/components/support-card-content";
 import { Badge } from "@/components/ui/badge";
 import { AlertTriangle, ExternalLink, Info, ShieldCheck } from "lucide-react";
 import Link from "next/link";
@@ -121,6 +122,17 @@ export default function AboutPage() {
             <ExternalLink className="h-4 w-4" />
           </Link>
         </div>
+      </section>
+
+      <section
+        id="support"
+        className="scroll-mt-8 relative overflow-hidden rounded-[30px] border border-white/10 bg-[linear-gradient(148deg,rgba(255,255,255,0.07)_0%,rgba(255,255,255,0.02)_100%)] p-6 shadow-[0_24px_60px_rgba(9,5,20,0.22)] sm:p-8"
+      >
+        <div
+          aria-hidden
+          className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-cyan-300/70 via-fuchsia-300/50 to-transparent"
+        />
+        <SupportCardContent variant="page" />
       </section>
     </div>
   );

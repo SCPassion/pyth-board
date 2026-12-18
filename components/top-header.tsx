@@ -64,21 +64,19 @@ export function TopHeader({
       ? "Dashboard"
       : pathname.startsWith("/wallets")
         ? "Wallets"
-        : pathname.startsWith("/pythenians")
-          ? "Pythenians"
-          : pathname.startsWith("/reserve")
-            ? "DAO Reserve"
-            : pathname.startsWith("/revenue")
-              ? "Protocol Revenue"
-              : pathname.startsWith("/growth")
-                ? "Growth"
-                : pathname.startsWith("/activity")
-                  ? "Trading Activity"
-                  : pathname.startsWith("/news")
-                    ? "News"
-                    : pathname.startsWith("/about")
-                      ? "About"
-                      : "Pyth Board";
+        : pathname.startsWith("/reserve")
+          ? "DAO Reserve"
+          : pathname.startsWith("/revenue")
+            ? "Protocol Revenue"
+            : pathname.startsWith("/growth")
+              ? "Growth"
+              : pathname.startsWith("/activity")
+                ? "Trading Activity"
+                : pathname.startsWith("/news")
+                  ? "News"
+                  : pathname.startsWith("/about")
+                    ? "About"
+                    : "Pyth Board";
 
   const walletRefreshStatus =
     walletRefreshError

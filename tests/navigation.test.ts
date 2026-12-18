@@ -18,4 +18,9 @@ describe("sidebar navigation", () => {
       "/about"
     );
   });
+
+  it("does not include removed /pythenians route in primary navigation", () => {
+    expect(navItems.some((item) => item.href === "/pythenians")).toBe(false);
+    expect(navItems.some((item) => item.label === "Pythenians")).toBe(false);
+  });
 });

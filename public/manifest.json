@@ -69,18 +69,6 @@
           "sizes": "96x96"
         }
       ]
-    },
-    {
-      "name": "Pythenians",
-      "short_name": "Pythenians",
-      "description": "View Pythenians partnerships",
-      "url": "/pythenians",
-      "icons": [
-        {
-          "src": "/pyth.png",
-          "sizes": "96x96"
-        }
-      ]
     }
   ]
 }

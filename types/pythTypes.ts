@@ -23,16 +23,6 @@ export type WalletInfo = {
   stakingInfo: PythStakingInfo | null;
 };
 
-export type NFTRole = {
-  id: string;
-  name: string;
-  description: string;
-  image: string;
-  projectUrl: string;
-  discordInviteUrl: string;
-  claimable: boolean;
-};
-
 export type TokenBalance = {
   mint: string;
   symbol: string;

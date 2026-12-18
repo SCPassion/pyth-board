@@ -1,14 +1,19 @@
 "use client";
 
-import {
-  ArrowUpRight,
-} from "lucide-react";
+import { useState } from "react";
+import dynamic from "next/dynamic";
+import { ArrowUpRight, Heart } from "lucide-react";
 import { TwitterIcon } from "@/components/icons/twitter-icon";
 import { navItems } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+
+const SupportDialog = dynamic(
+  () => import("@/components/support-dialog"),
+  { ssr: false }
+);
 
 interface SidebarProps {
   isMobileMenuOpen: boolean;
@@ -20,6 +25,16 @@ export function Sidebar({
   onMobileMenuToggle,
 }: SidebarProps) {
   const pathname = usePathname();
+  const [hasOpenedSupport, setHasOpenedSupport] = useState(false);
+  const [isSupportOpen, setIsSupportOpen] = useState(false);
+
+  const handleOpenSupport = () => {
+    if (isMobileMenuOpen) {
+      onMobileMenuToggle();
+    }
+    setHasOpenedSupport(true);
+    setIsSupportOpen(true);
+  };
 
   const isActive = (path: string) => {
     if (path === "/" && pathname === "/") return true;
@@ -108,9 +123,9 @@ export function Sidebar({
               <ArrowUpRight className="h-4 w-4 shrink-0" />
             </a>
 
-            <div className="flex flex-row items-center gap-2">
+            <div className="flex flex-row items-center justify-between gap-2">
               <a
-                className="flex h-10 w-10 items-center justify-center rounded-full text-[#978fb1] transition-colors hover:bg-white/5 hover:text-white"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#978fb1] transition-colors hover:bg-white/5 hover:text-white"
                 href="https://x.com/scp_web3"
                 target="_blank"
                 rel="noopener noreferrer"
@@ -119,10 +134,30 @@ export function Sidebar({
                 <TwitterIcon className="h-5 w-5" />
                 <span className="sr-only">X</span>
               </a>
+
+              <button
+                type="button"
+                onClick={handleOpenSupport}
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 text-xs font-medium text-[#b8b0d0] transition-colors hover:border-cyan-300/25 hover:bg-white/[0.08] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+                title="Support Pyth Board"
+              >
+                <Heart
+                  className="h-3.5 w-3.5 shrink-0 text-fuchsia-300/80"
+                  aria-hidden="true"
+                />
+                <span>Support</span>
+              </button>
             </div>
           </div>
         </div>
       </div>
+
+      {hasOpenedSupport ? (
+        <SupportDialog
+          open={isSupportOpen}
+          onOpenChange={setIsSupportOpen}
+        />
+      ) : null}
     </>
   );
 }

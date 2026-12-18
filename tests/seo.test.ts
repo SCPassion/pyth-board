@@ -46,16 +46,18 @@ import {
   buildWebsiteJsonLd,
   createNewsDigestMetadata,
   createPageMetadata,
+  OG_SLUGS,
   pathToOgSlug,
   SEO_PAGES,
   serializeJsonLd,
   SITE_URL,
   type SeoPath,
 } from "@/lib/seo";
+import { SUPPORT_SOLANA_ADDRESS, SUPPORT_SOLSCAN_URL } from "@/lib/support";
 import robots from "@/app/robots";
 import sitemap from "@/app/sitemap";
 import Dashboard from "@/app/page";
-import PytheniansPage from "@/app/pythenians/page";
+import AboutPage from "@/app/about/page";
 import { RevenueDashboard, type PythProReport } from "@/components/revenue-dashboard";
 import { NewsDashboard } from "@/components/news/news-dashboard";
 import type { NewsDigest } from "@/lib/news/types";
@@ -174,6 +176,11 @@ describe("robots.txt and sitemap.xml", () => {
       .map(([path]) => new URL(path, SITE_URL).href);
 
     expect(entries.map((entry) => entry.url)).toEqual(expectedUrls);
+    expect(Object.keys(SEO_PAGES)).not.toContain("/pythenians");
+    expect(OG_SLUGS).not.toContain("pythenians");
+    expect(entries.map((entry) => entry.url)).not.toContain(
+      `${SITE_URL}/pythenians`
+    );
     for (const entry of entries) {
       expect(entry.changeFrequency).toBeDefined();
       expect(entry.priority).toBeDefined();
@@ -250,11 +257,13 @@ describe("SSR crawlable HTML rendering", () => {
     expect(html).toContain('href="/reserve"');
   });
 
-  it("renders h1 and partner directory content on /pythenians during SSR", () => {
-    const html = renderToStaticMarkup(createElement(PytheniansPage));
+  it("renders h1, #support section, Solana tip address, and JSON-LD on /about during SSR", () => {
+    const html = renderToStaticMarkup(createElement(AboutPage));
     expect(html).toContain("<h1");
-    expect(html).toContain("Pythenians");
-    expect(html).toContain("Poply");
+    expect(html).toContain('id="support"');
+    expect(html).toContain(SUPPORT_SOLANA_ADDRESS);
+    expect(html).toContain(SUPPORT_SOLSCAN_URL);
+    expect(html).toContain("Solana network only");
     expect(html).toContain('type="application/ld+json"');
   });
 
