@@ -2184,7 +2184,7 @@ export function TradingActivityDashboard() {
         <SectionRule
           index="03"
           title="Live trade tape"
-          description="Real-time 7-day rolling feed of verified Solana swaps, arbitrage cycles, and intermediate routed hops (independent of the time window above)."
+          description="Real-time 3-day rolling feed of all verified Solana swaps (7 days for $100+ whale trades), independent of the time window above."
         />
         <div className={panelClass}>
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -2570,7 +2570,7 @@ export function TradingActivityDashboard() {
                 {activeTrader
                   ? hasSecondaryTapeFilters
                     ? `No transactions found for ${shortAddr(activeTrader)} matching the active type, size, or venue filters.`
-                    : `No indexed transactions found for ${shortAddr(activeTrader)} in the 7-day rolling tape.`
+                    : `No indexed transactions found for ${shortAddr(activeTrader)} in the 3-day rolling tape.`
                   : "No matching trades found."}
               </p>
               {(activeTrader || hasSecondaryTapeFilters) && (

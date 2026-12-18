@@ -68,7 +68,8 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_address", ["address"])
-    .index("by_ownerProgram", ["ownerProgram"]),
+    .index("by_ownerProgram", ["ownerProgram"])
+    .index("by_updatedAt", ["updatedAt"]),
 
   pythSeenNonSwapSigs: defineTable({
     signature: v.string(),

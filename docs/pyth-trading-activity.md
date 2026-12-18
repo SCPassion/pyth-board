@@ -63,8 +63,8 @@ Every **6 hours** (`discover pyth dex pools` cron in `convex/crons.ts`):
 
 ### Schema Tables (`convex/schema.ts`)
 - **`pythDexPools`** (`by_poolAddress`, `by_active`): Tracked Solana pools, resolved `$PYTH` vaults, 24h metrics, hysteresis streak, and reconciliation cursors.
-- **`pythDexTrades`** (`by_signature`, `by_blockTime`, `by_trader_and_blockTime`): Raw verified swaps with 3 lean indexes; automatically pruned after **7 days**.
-- **`pythWhaleTrades`** (`by_signature`, `by_blockTime`, `by_trader_and_blockTime`): Dedicated mirror of `>= $100` swaps populated idempotently on ingest (and via paginated `backfillWhaleTrades`) and pruned alongside `pythDexTrades` after **7 days**.
+- **`pythDexTrades`** (`by_signature`, `by_blockTime`, `by_trader_and_blockTime`): Raw verified swaps with 3 lean indexes; automatically pruned after **3 days**.
+- **`pythWhaleTrades`** (`by_signature`, `by_blockTime`, `by_trader_and_blockTime`): Dedicated mirror of `>= $100` swaps populated idempotently on ingest (and via paginated `backfillWhaleTrades`) and retained for **7 days** (independent of the 3-day raw window).
 - **Incremental Rollup Tables** (retained permanently):
   - `pythDexBuckets` (`by_bucketStart`): Hourly flow totals (`pyth` & `usd` volume and counts by kind).
   - `pythDexVenueBuckets` (`by_bucketStart`, `by_bucketStart_and_name`): Hourly venue splits.
@@ -72,7 +72,7 @@ Every **6 hours** (`discover pyth dex pools` cron in `convex/crons.ts`):
   - `pythDexTraderBuckets` (`by_dayStart`, `by_dayStart_and_trader`): Daily per-trader buy/sell/volume rollups eliminating truncation on `24h`/`7d`/`30d` rankings.
 - **`pythDexSummaryCache`** (`by_key`): Single-document cached `overview` and directional/all `breakdown` snapshots per window plus `watermarkCreationTime` / `watermarkBlockTime`.
 - **`pythDexSyncState`** (`by_key`): Singleton `"main"` state tracking `trackingSince`, `latestPriceUsd`, `lastTradeAt`, `summaryCacheIds`, `webhookAddressesHash`, compact `webhookConfigJson`, sync lease locks, and fallback prices.
-- **`pythKnownOwners`** (`by_address`, `by_ownerProgram`): Stores non-System-Program owners (PDAs/vaults) fetched via `by_address` point lookups (`lookupKnownOwners` / `getWebhookContext({ candidateOwners })`) while plain EOAs stay cached in isolate memory (`MAX_IN_MEMORY_KNOWN_OWNERS = 5,000`).
+- **`pythKnownOwners`** (`by_address`, `by_ownerProgram`, `by_updatedAt`): Stores non-System-Program owners (PDAs/vaults) fetched via `by_address` point lookups (`lookupKnownOwners` / `getWebhookContext({ candidateOwners })`) with a **14-day TTL** pruned in `pruneOldTrades`, while plain EOAs stay cached in isolate memory (`MAX_IN_MEMORY_KNOWN_OWNERS = 5,000`).
 - **`pythSeenNonSwapSigs`** (`by_signature`, `by_seenAt`): 48-hour cache of inspected non-swap transactions so reconciliation skips redundant RPC lookups.
 
 ### Key DB & RPC Optimizations
@@ -93,7 +93,7 @@ Every **6 hours** (`discover pyth dex pools` cron in `convex/crons.ts`):
 - **Section 01 — Flow Chart**: Recharts `ComposedChart` plotting diverging Buy/Sell bars (`PYTH` or `USD` toggle), an optional Arb/Routed bar, a right-axis **Cumulative Net** line, and explicit aligned `0` ticks on both axes.
 - **Progressive Timeframe Unlocking**: `1h` and `All` are always visible; `2h`, `6h`, `12h`, `24h`, `7d`, and `30d` unlock automatically once `now - trackingSince` reaches each window duration (defaulting to `All` during the first 24h, then `24h`).
 - **Section 02 — Participants & Venues**: Un-truncated Top Net Buyers/Sellers (with USD estimates and repo-verified known wallet tags like `Pythian Council Ops` / `DAO Treasury` from [lib/trading/known-wallets.ts](file:///Users/scp/Documents/Github/pyth-board/lib/trading/known-wallets.ts)), Observed Venues & Routers, and expandable Tracked Pool Inventory.
-- **Section 03 — Live Trade Tape**: 7-day rolling feed with kind pills (`BUY`/`SELL`/`ARB`/`INTERMEDIATE`), **Min Size whale pills** (`All`, `$100+`, `$1K+`, `$10K+`), `$1K+` row highlighting, venue/wallet filters, relative timestamps (UTC hover), and clickable rows opening the Trade Execution Details dialog.
+- **Section 03 — Live Trade Tape**: 3-day rolling raw feed (7-day rolling feed for `$100+` whale filters) with kind pills (`BUY`/`SELL`/`ARB`/`INTERMEDIATE`), **Min Size whale pills** (`All`, `$100+`, `$1K+`, `$10K+`), `$1K+` row highlighting, venue/wallet filters, relative timestamps (UTC hover), and clickable rows opening the Trade Execution Details dialog.
 
 ---
 
@@ -140,7 +140,7 @@ Every **6 hours** (`discover pyth dex pools` cron in `convex/crons.ts`):
 | `HELIUS_WEBHOOK_ID` | Target Helius Raw Webhook UUID for the deployment |
 | `HELIUS_WEBHOOK_SECRET` | Optional dedicated webhook `Authorization` header secret (recommended in production) |
 | `NEXT_PUBLIC_CONVEX_SITE_URL` | Convex HTTP actions origin (`https://<deployment>.convex.site`) used when syncing webhook URL |
-| `PYTH_TRADING_SYNC_ENABLED` | Set `"false"` to pause webhook ingest, discovery, reconciliation, and rollups cleanly (returns `HTTP 200 "Paused"`) |
+| `PYTH_TRADING_SYNC_ENABLED` | Set `"false"` to pause webhook ingest, discovery, reconciliation, rollups, and pruning cleanly (returns `HTTP 200 "Paused"`) |
 
 > **Important (Helius Free Limit):** Helius Free V3 supports **1 active webhook** per key. Always keep the **dev** webhook (`active: false`) and Convex dev (`PYTH_TRADING_SYNC_ENABLED=false`) paused whenever **production** is active.
 

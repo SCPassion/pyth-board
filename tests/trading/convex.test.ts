@@ -1363,82 +1363,263 @@ describe("pythTrading Convex backend", () => {
     ]);
   });
 
-  it("prunes only raw trades older than 7 days by default while preserving all rollup buckets and reporting hasMore", async () => {
+  it("prunes raw trades at 3d and whale trades at 7d independently by default while preserving rollups and exact 7d/30d/all summaries", async () => {
     const t = convexTest(schema, modules);
     const DAY_MS = 24 * HOUR_MS;
     const now = Math.floor(1_760_000_000_000 / DAY_MS) * DAY_MS + 6 * HOUR_MS;
 
     await t.mutation(internal.pythTrading.insertWebhookTrades, {
       trades: [
-        makeBaseTrade({ signature: "SigOld1", blockTime: now - 12 * DAY_MS, trader: "OldTrader1" }),
-        makeBaseTrade({ signature: "SigOld2", blockTime: now - 9 * DAY_MS, trader: "OldTrader2" }),
-        makeBaseTrade({ signature: "SigOld3", blockTime: now - 8 * DAY_MS, trader: "OldTrader3" }),
-        makeBaseTrade({ signature: "SigRecent1", blockTime: now - 6 * DAY_MS, trader: "RecentTrader1" }),
-        makeBaseTrade({ signature: "SigRecent2", blockTime: now - 1 * HOUR_MS, trader: "RecentTrader2" }),
+        // Raw trades (< $100) — only pythDexTrades
+        makeBaseTrade({ signature: "SigRaw12d", blockTime: now - 12 * DAY_MS, trader: "RawTrader12d", pythAmount: 100, usdValue: 10 }),
+        makeBaseTrade({ signature: "SigRaw5d", blockTime: now - 5 * DAY_MS, trader: "RawTrader5d", pythAmount: 200, usdValue: 20 }),
+        makeBaseTrade({ signature: "SigRaw4d", blockTime: now - 4 * DAY_MS, trader: "RawTrader4d", pythAmount: 300, usdValue: 30 }),
+        makeBaseTrade({ signature: "SigRaw2d", blockTime: now - 2 * DAY_MS, trader: "RawTrader2d", pythAmount: 400, usdValue: 40 }),
+        makeBaseTrade({ signature: "SigRaw1h", blockTime: now - 1 * HOUR_MS, trader: "RawTrader1h", pythAmount: 500, usdValue: 50 }),
+        // Whale trades (>= $100) — stored in BOTH pythDexTrades and pythWhaleTrades
+        makeBaseTrade({ signature: "SigWhale8d", blockTime: now - 8 * DAY_MS, trader: "WhaleTrader8d", kind: "SELL", pythAmount: 1_500, usdValue: 150 }),
+        makeBaseTrade({ signature: "SigWhale5d", blockTime: now - 5 * DAY_MS, trader: "WhaleTrader5d", kind: "BUY", pythAmount: 2_500, usdValue: 250 }),
+        makeBaseTrade({ signature: "SigWhale1h", blockTime: now - 1 * HOUR_MS, trader: "WhaleTrader1h", kind: "SELL", pythAmount: 3_500, usdValue: 350 }),
       ],
       source: "webhook",
       receivedAt: now,
     });
-    await t.mutation(internal.pythTrading.runIncrementalRollups, { now });
+    await t.mutation(internal.pythTrading.runIncrementalRollups, {
+      now,
+      force: true,
+    });
 
     const countsBefore = await t.run(async (ctx) => ({
       trades: (await ctx.db.query("pythDexTrades").collect()).length,
+      whales: (await ctx.db.query("pythWhaleTrades").collect()).length,
       buckets: (await ctx.db.query("pythDexBuckets").collect()).length,
       venues: (await ctx.db.query("pythDexVenueBuckets").collect()).length,
       routers: (await ctx.db.query("pythDexRouterBuckets").collect()).length,
       traders: (await ctx.db.query("pythDexTraderBuckets").collect()).length,
     }));
-    expect(countsBefore.trades).toBe(5);
+    expect(countsBefore.trades).toBe(8);
+    expect(countsBefore.whales).toBe(3);
     expect(countsBefore.buckets).toBeGreaterThan(0);
     expect(countsBefore.venues).toBeGreaterThan(0);
     expect(countsBefore.routers).toBeGreaterThan(0);
     expect(countsBefore.traders).toBeGreaterThan(0);
 
+    // Snapshot pre-prune 7d, 30d, and all summaries (overview, breakdown, dashboardSummary)
+    const beforeSummaries = Object.fromEntries(
+      await Promise.all(
+        (["7d", "30d", "all"] as const).map(async (window) => [
+          window,
+          {
+            overview: await t.query(api.pythTrading.overview, {
+              window,
+              to: now,
+            }),
+            breakdown: await t.query(api.pythTrading.breakdown, {
+              window,
+              to: now,
+              includeNonDirectional: false,
+            }),
+            dashboard: await t.query(api.pythTrading.dashboardSummary, {
+              window,
+              to: now,
+              includeNonDirectional: false,
+            }),
+          },
+        ]),
+      ),
+    );
+
     vi.useFakeTimers();
     try {
-      // Default retention is 7 days: 3 rows (12d, 9d, 8d) should be pruned; 6d & 1h kept!
-      const firstPass = await t.mutation(internal.pythTrading.pruneOldTrades, {
+      // Default retention: 3d raw (5 expired: Raw12d, Raw5d, Raw4d, Whale8d, Whale5d)
+      // and 7d whale (1 expired: Whale8d; Whale5d & Whale1h retained!).
+      const pass1 = await t.mutation(internal.pythTrading.pruneOldTrades, {
         batchSize: 2,
         now,
       });
-      expect(firstPass).toEqual({ deletedCount: 2, hasMore: true });
-
+      expect(pass1).toEqual({ deletedCount: 2, hasMore: true });
       vi.clearAllTimers();
 
-      const secondPass = await t.mutation(internal.pythTrading.pruneOldTrades, {
+      const pass2 = await t.mutation(internal.pythTrading.pruneOldTrades, {
         batchSize: 2,
         now,
       });
-      expect(secondPass).toEqual({ deletedCount: 1, hasMore: false });
+      expect(pass2).toEqual({ deletedCount: 2, hasMore: true });
+      vi.clearAllTimers();
+
+      const pass3 = await t.mutation(internal.pythTrading.pruneOldTrades, {
+        batchSize: 2,
+        now,
+      });
+      expect(pass3).toEqual({ deletedCount: 1, hasMore: false });
     } finally {
       vi.clearAllTimers();
       vi.useRealTimers();
     }
 
     const after = await t.run(async (ctx) => ({
-      trades: (await ctx.db.query("pythDexTrades").collect()).map(
-        (r) => r.signature,
-      ),
+      trades: (await ctx.db.query("pythDexTrades").collect())
+        .map((r) => r.signature)
+        .sort(),
+      whales: (await ctx.db.query("pythWhaleTrades").collect())
+        .map((r) => r.signature)
+        .sort(),
       buckets: (await ctx.db.query("pythDexBuckets").collect()).length,
       venues: (await ctx.db.query("pythDexVenueBuckets").collect()).length,
       routers: (await ctx.db.query("pythDexRouterBuckets").collect()).length,
       traders: (await ctx.db.query("pythDexTraderBuckets").collect()).length,
     }));
-    expect(after.trades.sort()).toEqual(["SigRecent1", "SigRecent2"]);
+    expect(after.trades).toEqual(["SigRaw1h", "SigRaw2d", "SigWhale1h"]);
+    expect(after.whales).toEqual(["SigWhale1h", "SigWhale5d"]);
     expect(after.buckets).toBe(countsBefore.buckets);
     expect(after.venues).toBe(countsBefore.venues);
     expect(after.routers).toBe(countsBefore.routers);
     expect(after.traders).toBe(countsBefore.traders);
 
-    // 30d breakdown still reflects all 5 trades from preserved rollups
-    const res30d = await t.query(api.pythTrading.breakdown, {
-      window: "30d",
-      to: now,
-      includeNonDirectional: false,
+    // Whale tape (minUsd >= 100) still serves the 5d and 1h whale trades after >3d raw prune
+    const whaleTape = await t.query(api.pythTrading.recentTrades, {
+      minUsd: 100,
+      paginationOpts: { numItems: 20, cursor: null },
     });
-    expect(res30d.tradersExact).toBe(true);
-    expect(res30d.venuesExact).toBe(true);
-    expect(res30d.buyers).toHaveLength(5);
+    expect(whaleTape.page.map((r) => r.signature).sort()).toEqual([
+      "SigWhale1h",
+      "SigWhale5d",
+    ]);
+
+    // 7d, 30d, and all overview, breakdown, and dashboardSummary stay 100% exact after pruning >3d raw trades
+    for (const window of ["7d", "30d", "all"] as const) {
+      const ovAfter = await t.query(api.pythTrading.overview, {
+        window,
+        to: now,
+      });
+      const bdAfter = await t.query(api.pythTrading.breakdown, {
+        window,
+        to: now,
+        includeNonDirectional: false,
+      });
+      const dashAfter = await t.query(api.pythTrading.dashboardSummary, {
+        window,
+        to: now,
+        includeNonDirectional: false,
+      });
+
+      expect(ovAfter).toEqual(beforeSummaries[window].overview);
+      expect(bdAfter).toEqual(beforeSummaries[window].breakdown);
+      expect(dashAfter).toEqual(beforeSummaries[window].dashboard);
+      expect(bdAfter.tradersExact).toBe(true);
+      expect(bdAfter.venuesExact).toBe(true);
+    }
+
+    // Rebuilding summary caches AFTER >3d raw trades are pruned also stays 100% exact from rollups alone
+    await t.mutation(internal.pythTrading.runIncrementalRollups, {
+      now,
+      force: true,
+    });
+    for (const window of ["7d", "30d", "all"] as const) {
+      const rebuiltDash = await t.query(api.pythTrading.dashboardSummary, {
+        window,
+        to: now,
+        includeNonDirectional: false,
+      });
+      expect(rebuiltDash.overview).toEqual(beforeSummaries[window].overview);
+      expect(rebuiltDash.breakdown).toEqual(beforeSummaries[window].breakdown);
+    }
+
+    // Verify exact expected 7d and 30d/all totals explicitly (including pruned 4d/5d trades!)
+    // 7d trades: Raw5d (200B), Raw4d (300B), Raw2d (400B), Raw1h (500B), Whale5d (2500B), Whale1h (3500S)
+    expect(beforeSummaries["7d"].dashboard.overview.summary).toMatchObject({
+      buyPyth: 3_900,
+      sellPyth: 3_500,
+      buyCount: 5,
+      sellCount: 1,
+    });
+    expect(beforeSummaries["30d"].breakdown.buyers).toHaveLength(6);
+    expect(beforeSummaries["30d"].breakdown.sellers).toHaveLength(2);
+    expect(beforeSummaries["all"].dashboard.overview.summary).toMatchObject({
+      buyPyth: 4_000,
+      sellPyth: 5_000,
+      buyCount: 6,
+      sellCount: 2,
+    });
+  });
+
+  it("prunes pythKnownOwners older than 14 days in bounded batches with hasMore and respects PYTH_TRADING_SYNC_ENABLED=false", async () => {
+    const ORCA_PROGRAM = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc";
+    const t = convexTest(schema, modules);
+    const DAY_MS = 24 * HOUR_MS;
+    const now = Math.floor(1_775_000_000_000 / DAY_MS) * DAY_MS + 6 * HOUR_MS;
+    const prevToggle = process.env.PYTH_TRADING_SYNC_ENABLED;
+
+    await t.run(async (ctx) => {
+      // Seed 205 expired PDA owners (>14d old) and 2 fresh PDA owners (<=14d old)
+      for (let i = 0; i < 205; i++) {
+        await ctx.db.insert("pythKnownOwners", {
+          address: `ExpiredPda_${i}`,
+          ownerProgram: ORCA_PROGRAM,
+          updatedAt: now - 15 * DAY_MS - i,
+        });
+      }
+      await ctx.db.insert("pythKnownOwners", {
+        address: "FreshPda_13d",
+        ownerProgram: ORCA_PROGRAM,
+        updatedAt: now - 13 * DAY_MS,
+      });
+      await ctx.db.insert("pythKnownOwners", {
+        address: "FreshPda_1h",
+        ownerProgram: ORCA_PROGRAM,
+        updatedAt: now - HOUR_MS,
+      });
+    });
+
+    vi.useFakeTimers();
+    try {
+      // 1. When PYTH_TRADING_SYNC_ENABLED === "false", pruneOldTrades is a strict no-op without force: true
+      process.env.PYTH_TRADING_SYNC_ENABLED = "false";
+      const pausedRes = await t.mutation(internal.pythTrading.pruneOldTrades, {
+        now,
+      });
+      expect(pausedRes).toEqual({ deletedCount: 0, hasMore: false });
+      vi.clearAllTimers();
+
+      const countWhilePaused = await t.run(async (ctx) =>
+        (await ctx.db.query("pythKnownOwners").collect()).length,
+      );
+      expect(countWhilePaused).toBe(207);
+
+      // 2. With force: true while paused, pass 1 prunes bounded 200-row batch and reports hasMore: true
+      const forcedPass1 = await t.mutation(internal.pythTrading.pruneOldTrades, {
+        now,
+        force: true,
+      });
+      expect(forcedPass1).toEqual({ deletedCount: 0, hasMore: true });
+      vi.clearAllTimers();
+
+      const midCount = await t.run(async (ctx) =>
+        (await ctx.db.query("pythKnownOwners").collect()).length,
+      );
+      // 205 expired - 200 deleted + 2 fresh = 7 remaining
+      expect(midCount).toBe(7);
+
+      // 3. Re-enable sync and finish pass 2 (deletes remaining 5 expired PDAs, keeps <=14d PDAs)
+      delete process.env.PYTH_TRADING_SYNC_ENABLED;
+      const pass2 = await t.mutation(internal.pythTrading.pruneOldTrades, {
+        now,
+      });
+      expect(pass2).toEqual({ deletedCount: 0, hasMore: false });
+      vi.clearAllTimers();
+
+      const remainingAddresses = await t.run(async (ctx) =>
+        (await ctx.db.query("pythKnownOwners").collect())
+          .map((o) => o.address)
+          .sort(),
+      );
+      expect(remainingAddresses).toEqual(["FreshPda_13d", "FreshPda_1h"]);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+      if (prevToggle === undefined) delete process.env.PYTH_TRADING_SYNC_ENABLED;
+      else process.env.PYTH_TRADING_SYNC_ENABLED = prevToggle;
+    }
   });
 
   it("enforces 60s cooldown on triggerSync and respects PYTH_TRADING_SYNC_ENABLED=false", async () => {

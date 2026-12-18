@@ -32,9 +32,12 @@ const MAX_LONG_NAMED_BUCKETS = 3_000;
 const MAX_LONG_TRADER_BUCKETS = 3_000;
 const MAX_FILTER_SIGNATURES = 500;
 const FILTER_SIGNATURES_CHUNK_SIZE = 100;
-const DEFAULT_TRADE_RETENTION_DAYS = 7;
+const DEFAULT_TRADE_RETENTION_DAYS = 3;
+const WHALE_TRADE_RETENTION_DAYS = 7;
+const KNOWN_OWNER_RETENTION_DAYS = 14;
 const DEFAULT_PRUNE_BATCH_SIZE = 500;
 const LEGACY_EOA_PRUNE_BATCH_SIZE = 200;
+const KNOWN_OWNER_PRUNE_BATCH_SIZE = 200;
 const NON_SWAP_SIG_RETENTION_MS = 48 * HOUR_MS;
 const NON_SWAP_SIG_PRUNE_BATCH_SIZE = 500;
 const MAX_NON_SWAP_SIGNATURES_PER_CALL = 200;
@@ -2773,17 +2776,32 @@ export const recordSyncBatch = internalMutation({
 export const pruneOldTrades = internalMutation({
   args: {
     retentionDays: v.optional(v.number()),
+    whaleRetentionDays: v.optional(v.number()),
+    knownOwnerRetentionDays: v.optional(v.number()),
     batchSize: v.optional(v.number()),
     now: v.optional(v.number()),
+    force: v.optional(v.boolean()),
   },
   returns: v.object({
     deletedCount: v.number(),
     hasMore: v.boolean(),
   }),
   handler: async (ctx, args) => {
+    if (process.env.PYTH_TRADING_SYNC_ENABLED === "false" && !args.force) {
+      return { deletedCount: 0, hasMore: false };
+    }
+
     const retentionDays = Math.max(
       1,
       args.retentionDays ?? DEFAULT_TRADE_RETENTION_DAYS,
+    );
+    const whaleRetentionDays = Math.max(
+      1,
+      args.whaleRetentionDays ?? WHALE_TRADE_RETENTION_DAYS,
+    );
+    const knownOwnerRetentionDays = Math.max(
+      1,
+      args.knownOwnerRetentionDays ?? KNOWN_OWNER_RETENTION_DAYS,
     );
     const batchSize = Math.min(
       1_000,
@@ -2791,6 +2809,8 @@ export const pruneOldTrades = internalMutation({
     );
     const now = args.now ?? Date.now();
     const cutoff = now - retentionDays * DAY_MS;
+    const whaleCutoff = now - whaleRetentionDays * DAY_MS;
+    const knownOwnerCutoff = now - knownOwnerRetentionDays * DAY_MS;
 
     const [rows, whaleRows] = await Promise.all([
       ctx.db
@@ -2799,7 +2819,7 @@ export const pruneOldTrades = internalMutation({
         .take(batchSize),
       ctx.db
         .query("pythWhaleTrades")
-        .withIndex("by_blockTime", (q) => q.lt("blockTime", cutoff))
+        .withIndex("by_blockTime", (q) => q.lt("blockTime", whaleCutoff))
         .take(batchSize),
     ]);
 
@@ -2822,6 +2842,26 @@ export const pruneOldTrades = internalMutation({
       await ctx.db.delete(legacy._id);
     }
 
+    // Bounded TTL cleanup of inactive pythKnownOwners rows (runs sequentially
+    // after legacy EOA cleanup so expired EOAs are never double-deleted).
+    const remainingOwnerBudget =
+      legacyEoas.length === LEGACY_EOA_PRUNE_BATCH_SIZE
+        ? 0
+        : Math.min(KNOWN_OWNER_PRUNE_BATCH_SIZE, batchSize);
+    const expiredKnownOwners =
+      remainingOwnerBudget > 0
+        ? await ctx.db
+            .query("pythKnownOwners")
+            .withIndex("by_updatedAt", (q) =>
+              q.lt("updatedAt", knownOwnerCutoff),
+            )
+            .take(remainingOwnerBudget)
+        : [];
+
+    for (const staleOwner of expiredKnownOwners) {
+      await ctx.db.delete(staleOwner._id);
+    }
+
     // Bounded cleanup of seen non-swap signatures older than 48 hours.
     const nonSwapBatchSize = Math.min(NON_SWAP_SIG_PRUNE_BATCH_SIZE, batchSize);
     const nonSwapCutoff = now - NON_SWAP_SIG_RETENTION_MS;
@@ -2838,12 +2878,17 @@ export const pruneOldTrades = internalMutation({
       rows.length === batchSize ||
       whaleRows.length === batchSize ||
       legacyEoas.length === LEGACY_EOA_PRUNE_BATCH_SIZE ||
+      (remainingOwnerBudget > 0 &&
+        expiredKnownOwners.length === remainingOwnerBudget) ||
       expiredNonSwaps.length === nonSwapBatchSize;
     if (hasMore) {
       await ctx.scheduler.runAfter(0, internal.pythTrading.pruneOldTrades, {
         retentionDays,
+        whaleRetentionDays,
+        knownOwnerRetentionDays,
         batchSize,
         now,
+        ...(args.force ? { force: true } : {}),
       });
     }
 

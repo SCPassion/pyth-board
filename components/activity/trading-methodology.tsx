@@ -87,7 +87,7 @@ export function TradingMethodology() {
           </p>
           <p>
             <strong className="text-white/85">
-              USD Valuation, Live Overlay &amp; 7-Day Retention:
+              USD Valuation, Live Overlay &amp; Tiered Retention:
             </strong>{" "}
             Trades against USDC, USDT, PYUSD, or USDG are valued directly from
             the stablecoin leg; SOL pairs use live SOL spot pricing; other SPL
@@ -103,8 +103,8 @@ export function TradingMethodology() {
             (~1–2s) with zero double-counting, while a dedicated{" "}
             <code className={inlineCodeClass}>$100+</code> whale trade index
             powers instant large-trade filtering. Rollups are retained
-            indefinitely while individual raw and whale trade rows are kept for
-            7 days via a daily pruning job.
+            indefinitely while individual raw trade rows are kept for 3 days and
+            $100+ whale trade rows are kept for 7 days via a daily pruning job.
           </p>
         </div>
       </div>
