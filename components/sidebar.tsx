@@ -70,7 +70,7 @@ export function Sidebar({
         )}
       >
         <div className="flex h-full flex-col px-3 py-6 md:px-4">
-          <div className="mb-7 border-b border-[rgba(232,236,244,0.05)] px-2 pb-5">
+          <div className="mb-5 border-b border-[rgba(232,236,244,0.05)] px-2 pb-4">
             <Link
               href="/"
               aria-label="Sightline Home"
@@ -93,6 +93,19 @@ export function Sidebar({
                 </span>
               </span>
             </Link>
+          </div>
+
+          <div className="mb-2 flex items-center gap-2 px-3">
+            <Image
+              src="/pyth.svg"
+              width={14}
+              height={14}
+              alt=""
+              className="h-3.5 w-3.5 shrink-0 opacity-90"
+            />
+            <span className="font-data text-[10px] font-medium uppercase tracking-[0.22em] text-[#A6ADBC]">
+              Pyth Network
+            </span>
           </div>
 
           <nav aria-label="Primary navigation" className="flex flex-col gap-1.5">

@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { ArrowUpRight, WalletCards } from "lucide-react";
 import { PortfolioSummary } from "@/components/portfolio-summary";
@@ -63,7 +64,11 @@ export default function Dashboard() {
     <div className="w-full min-w-0 space-y-16 sm:space-y-20">
       <JsonLd data={buildPageJsonLd("/")} />
       <PageMasthead
-        eyebrow={hasWallets ? "Portfolio Overview" : "Pyth Network Overview"}
+        eyebrow={
+          hasWallets
+            ? "Sightline · Portfolio Overview"
+            : "Sightline · Independent Pyth Analytics"
+        }
         title={
           hasWallets ? (
             <>
@@ -77,8 +82,30 @@ export default function Dashboard() {
         }
         description={
           hasWallets
-            ? "Track PYTH governance balances across your wallets, with active stake, warmup, unstaking, and current market value."
-            : "Price feed growth, on-chain PYTH buybacks, reported revenue, and Solana DEX trading activity, plus your own governance stake once you add a wallet."
+            ? "Sightline tracks your PYTH governance balances across wallets — active stake, warmup, unstaking, and current market value — alongside live Pyth Network telemetry."
+            : "Sightline is an independent analytics terminal for Pyth Network — tracking price feed growth, on-chain PYTH buybacks, protocol revenue, Solana DEX activity, and your governance stake."
+        }
+        right={
+          <Link
+            href="/about"
+            title="Independent community dashboard — view disclosures"
+            className="inline-flex items-center gap-2 rounded-full border border-[rgba(232,236,244,0.12)] bg-[#151921] px-3.5 py-1.5 text-xs text-[#F3F1EC] transition-colors hover:border-[#E6B85C]/45 hover:bg-[#1B202A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E6B85C]"
+          >
+            <Image
+              src="/pyth.svg"
+              width={16}
+              height={16}
+              alt=""
+              className="h-4 w-4 shrink-0"
+            />
+            <span>Pyth Network</span>
+            <span aria-hidden className="text-[#6E7687]">
+              ·
+            </span>
+            <span className="font-data text-[10px] uppercase tracking-[0.14em] text-[#E6B85C]">
+              Unofficial
+            </span>
+          </Link>
         }
       />
 

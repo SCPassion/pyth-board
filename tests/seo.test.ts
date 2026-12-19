@@ -245,7 +245,9 @@ describe("SSR crawlable HTML rendering", () => {
   it("renders h1 and internal links on / without waiting for useEffect", () => {
     const html = renderToStaticMarkup(createElement(Dashboard));
     expect(html).toContain("<h1");
+    expect(html).toContain("Sightline");
     expect(html).toContain("Pyth Network");
+    expect(html).toContain('href="/about"');
     expect(html).toContain('href="/wallets"');
     expect(html).toContain('href="/reserve"');
   });
