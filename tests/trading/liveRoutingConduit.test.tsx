@@ -274,6 +274,58 @@ describe("LiveRoutingConduit", () => {
     expect(html).toContain("SIM");
   });
 
+  it("renders header and notable-flow SIM badges for single injected simulated swaps (simMode === null)", () => {
+    const html = renderToStaticMarkup(
+      <LiveRoutingConduit
+        {...baseProps({
+          simMode: null,
+          hasSimulatedTrades: true,
+          lastNotableFlow: {
+            id: "sim-99",
+            kind: "BUY",
+            usdValue: 5_000,
+            pythAmount: 40_000,
+            trader: "44P5Ct5JkPz76Rs2K6juC65zXMpFRDrHatxcASJ4Dyra",
+            knownWalletLabel: "Wintermute",
+            dex: "Orca Whirlpool",
+            router: "Jupiter",
+            arrivedAt: 1_750_100_001_500,
+            isSimulated: true,
+          },
+        })}
+      />,
+    );
+
+    const simMatches = html.match(/>SIM</g) ?? [];
+    // Header SIM pill + desktop notable-flow SIM pill + mobile notable-flow SIM pill
+    expect(simMatches.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("does not render SIM badge on non-simulated notable flow when simMode is null", () => {
+    const html = renderToStaticMarkup(
+      <LiveRoutingConduit
+        {...baseProps({
+          simMode: null,
+          hasSimulatedTrades: false,
+          lastNotableFlow: {
+            id: "real-1",
+            kind: "BUY",
+            usdValue: 5_000,
+            pythAmount: 40_000,
+            trader: "5yF2w9W1v2h7g4m3k8p9q1r2s3t4u5v6w7x8y9z1A2B3",
+            knownWalletLabel: null,
+            dex: "Orca Whirlpool",
+            router: "Jupiter",
+            arrivedAt: 1_750_100_001_500,
+            isSimulated: false,
+          },
+        })}
+      />,
+    );
+
+    expect(html).not.toContain(">SIM<");
+  });
+
   it("renders graceful placeholder nodes when trades and venues are empty", () => {
     const html = renderToStaticMarkup(
       <LiveRoutingConduit

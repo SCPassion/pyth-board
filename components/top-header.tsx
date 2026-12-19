@@ -8,7 +8,6 @@ import { WalletDropdown } from "@/components/wallet-dropdown";
 import { PriceTicker } from "@/components/price-ticker";
 import { GovernanceHeaderStat } from "@/components/governance-header-stat";
 import { useAppLoading } from "@/components/app-loading-context";
-import packageJson from "@/package.json";
 
 interface TopHeaderProps {
   isMobileMenuOpen: boolean;
@@ -70,7 +69,13 @@ export function TopHeader({
                 ? "Trading Activity"
                 : pathname.startsWith("/about")
                   ? "About"
-                  : "Sightline";
+                  : pathname.startsWith("/terms")
+                    ? "Terms of Use"
+                    : pathname.startsWith("/privacy")
+                      ? "Privacy Policy"
+                      : pathname.startsWith("/licenses")
+                        ? "Third-Party Licenses"
+                        : "Sightline";
 
   const walletRefreshStatus =
     walletRefreshError
@@ -108,7 +113,7 @@ export function TopHeader({
             {pageTitle}
           </p>
           <span className="font-data hidden rounded-lg border border-[rgba(232,236,244,0.08)] bg-[#151921] px-2 py-0.5 text-[11px] tracking-[0.1em] text-[#A6ADBC] sm:inline-flex">
-            v{packageJson.version}
+            v{process.env.NEXT_PUBLIC_APP_VERSION ?? "0.7.0"}
           </span>
           {walletRefreshStatus ? (
             <div

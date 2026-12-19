@@ -43,6 +43,7 @@ export interface LiveRoutingConduitProps {
   onSelectDex: (dexName: string) => void;
   isTabVisible: boolean;
   showSimControls?: boolean;
+  hasSimulatedTrades?: boolean;
   simMode: SimPreset | null;
   onTriggerSim?: (preset: SimPreset) => void;
   onStopSim?: () => void;
@@ -483,6 +484,7 @@ export function LiveRoutingConduit({
   activeDexFilter,
   onSelectDex,
   isTabVisible,
+  hasSimulatedTrades = false,
   simMode,
 }: LiveRoutingConduitProps) {
   const [highlight, setHighlight] = useState<HighlightSelection>(null);
@@ -1272,7 +1274,7 @@ export function LiveRoutingConduit({
           <span className="hidden font-data text-[11px] text-[#6E7687] md:inline">
             Token → Router → Pool → $PYTH
           </span>
-          {simMode !== null && (
+          {(simMode !== null || hasSimulatedTrades) && (
             <span className="inline-flex items-center gap-1 rounded-md border border-[#E6B85C]/45 bg-[#E6B85C]/15 px-2 py-0.5 font-data text-[10px] font-medium uppercase tracking-wider text-[#F5D58E]">
               SIM
             </span>
@@ -1590,6 +1592,11 @@ export function LiveRoutingConduit({
                   ? formatCompactUsd(lastNotableFlow.usdValue)
                   : `${compactFmt.format(lastNotableFlow.pythAmount)} PYTH`}
               </span>
+              {lastNotableFlow.isSimulated && (
+                <span className="shrink-0 rounded border border-[#E6B85C]/45 bg-[#E6B85C]/15 px-1 py-0.5 text-[9px] font-medium uppercase tracking-wider text-[#F5D58E]">
+                  SIM
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -1619,8 +1626,15 @@ export function LiveRoutingConduit({
           {lastNotableFlow && (
             <span className="inline-flex items-center gap-1 rounded-md border border-[#E6B85C]/35 bg-[#E6B85C]/12 px-2 py-1 font-data text-[10px] text-[#F5D58E]">
               <Sparkles className="h-2.5 w-2.5 text-[#E6B85C]" aria-hidden />
-              {lastNotableFlow.knownWalletLabel ?? "Whale"}{" "}
-              {formatCompactUsd(lastNotableFlow.usdValue)}
+              <span>
+                {lastNotableFlow.knownWalletLabel ?? "Whale"}{" "}
+                {formatCompactUsd(lastNotableFlow.usdValue)}
+              </span>
+              {lastNotableFlow.isSimulated && (
+                <span className="shrink-0 rounded border border-[#E6B85C]/45 bg-[#E6B85C]/15 px-1 py-0.5 text-[9px] font-medium uppercase tracking-wider text-[#F5D58E]">
+                  SIM
+                </span>
+              )}
             </span>
           )}
         </div>

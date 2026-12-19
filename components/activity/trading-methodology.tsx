@@ -1,6 +1,9 @@
 const inlineCodeClass =
   "rounded border border-[rgba(232,236,244,0.12)] bg-[#232936] px-1.5 py-0.5 font-data text-[11px] text-[#F3F1EC]";
 
+const extLinkClass =
+  "text-[#8CE6DD] underline decoration-[#4FD1C5]/40 underline-offset-2 transition-colors hover:text-[#4FD1C5]";
+
 const kindCodeClass = {
   BUY: "rounded border border-[#4FD1C5]/35 bg-[#4FD1C5]/14 px-1.5 py-0.5 font-data text-[10px] font-medium text-[#8CE6DD]",
   SELL: "rounded border border-[#FB7185]/35 bg-[#FB7185]/14 px-1.5 py-0.5 font-data text-[10px] font-medium text-[#FDA4AF]",
@@ -39,14 +42,39 @@ export function TradingMethodology() {
             </h3>
             <p>
               Every 6 hours, the backend discovers up to 30 top active Solana
-              $PYTH liquidity pools across GeckoTerminal and DexScreener
+              $PYTH liquidity pools across{" "}
+              <a
+                href="https://www.geckoterminal.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className={extLinkClass}
+              >
+                GeckoTerminal
+              </a>{" "}
+              and{" "}
+              <a
+                href="https://dexscreener.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className={extLinkClass}
+              >
+                DexScreener
+              </a>{" "}
               (covering Orca Whirlpool, Raydium CLMM/CPMM/AMM, Meteora
               DLMM/Pools/DAMM v2, and emerging venues), resolves each
               pool&apos;s on-chain PYTH vault token accounts in a batched RPC
               call, and applies 4-cycle (24h) hysteresis (or immediate exit on
               verified zero-PYTH vaults) to prevent pool flapping. Whenever
-              active vaults change, the Helius Raw Webhook watch list is
-              auto-synced via diff-only update.
+              active vaults change, the{" "}
+              <a
+                href="https://www.helius.dev/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className={extLinkClass}
+              >
+                Helius
+              </a>{" "}
+              Raw Webhook watch list is auto-synced via diff-only update.
             </p>
           </section>
           <section className="space-y-2">
@@ -56,13 +84,21 @@ export function TradingMethodology() {
             </h3>
             <p>
               Finalized Solana transactions touching any tracked PYTH vault are
-              pushed by Helius Raw Webhooks (and verified against finalized
-              Helius RPC state) to Convex in real time (~1–2 seconds), updating
-              the live trade tape, KPIs, flow chart, and participant breakdowns
-              simultaneously. Each event is normalized
-              in-memory (flattening lookup-table addresses and instruction
-              program IDs) and classified from actual SPL token and native SOL
-              balance deltas without extra{" "}
+              pushed by{" "}
+              <a
+                href="https://www.helius.dev/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className={extLinkClass}
+              >
+                Helius
+              </a>{" "}
+              Raw Webhooks (and verified against finalized Helius RPC state) to
+              Convex in real time (~1–2 seconds), updating the live trade tape,
+              KPIs, flow chart, and participant breakdowns simultaneously. Each
+              event is normalized in-memory (flattening lookup-table addresses
+              and instruction program IDs) and classified from actual SPL token
+              and native SOL balance deltas without extra{" "}
               <code className={inlineCodeClass}>getTransaction</code> RPC calls.
               As a completeness safety net, Convex reconciles Tier-1 pools (top
               3) every 60 minutes (hourly) and Tier-2 pools (#4–#30) every 120
@@ -89,22 +125,34 @@ export function TradingMethodology() {
             <strong className="text-[#F3F1EC]">
               USD Valuation, Live Overlay &amp; Tiered Retention:
             </strong>{" "}
-            Trades against USDC, USDT, PYUSD, or USDG are valued directly from
-            the stablecoin leg; SOL pairs use live SOL spot pricing; other SPL
-            pairs fall back to live PYTH spot pricing at ingestion time, with a
-            cached last-known-good spot price fallback if live feeds are briefly
-            unavailable. A 30-minute incremental rollup job folds indexed trades
-            into hourly volume/venue/router buckets and daily trader buckets,
-            refreshing short-window (1h/6h/12h/24h) summary caches every 30
-            minutes and long-window (7d/30d/all) summary caches every 2 hours
-            (with 2h computed on demand), alongside the 60m/120m reconciliation
-            safety net. A unified dashboard summary query overlays newly arrived
-            trades since the latest rollup creation-time watermark in real time
-            (~1–2s) with zero double-counting, while a dedicated{" "}
-            <code className={inlineCodeClass}>$100+</code> whale trade index
-            powers instant large-trade filtering. Rollups are retained
+            Trades against USDC, USDT, PYUSD, USDG, USDS, or USD1 are valued
+            directly from the stablecoin leg; SOL pairs use live SOL spot
+            pricing and other SPL pairs fall back to live PYTH spot pricing
+            from{" "}
+            <a
+              href="https://defillama.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={extLinkClass}
+            >
+              DeFiLlama
+            </a>{" "}
+            (<code className={inlineCodeClass}>coins.llama.fi</code>) at
+            ingestion time, with a cached last-known-good spot price fallback if
+            live feeds are briefly unavailable. A 30-minute incremental rollup job
+            folds indexed trades into hourly volume/venue/router buckets and
+            daily trader buckets, refreshing short-window (1h/6h/12h/24h)
+            summary caches every 30 minutes and long-window (7d/30d/all) summary
+            caches every 2 hours (with 2h computed on demand), alongside the
+            60m/120m reconciliation safety net. A unified dashboard summary query
+            overlays newly arrived trades since the latest rollup creation-time
+            watermark in real time (~1–2s) with zero double-counting, while a
+            dedicated <code className={inlineCodeClass}>$100+</code> whale trade
+            index powers instant large-trade filtering. Rollups are retained
             indefinitely while individual raw trade rows are kept for 3 days and
             $100+ whale trade rows are kept for 7 days via a daily pruning job.
+            Wallet labels are Solscan public attributions and do not establish
+            beneficial ownership.
           </p>
         </div>
       </div>

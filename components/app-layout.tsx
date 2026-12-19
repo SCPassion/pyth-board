@@ -36,7 +36,10 @@ export function AppLayout({ children }: AppLayoutProps) {
               ? "growth"
               : pathname.startsWith("/activity")
                 ? "activity"
-                : pathname.startsWith("/about")
+                : pathname.startsWith("/about") ||
+                    pathname.startsWith("/terms") ||
+                    pathname.startsWith("/privacy") ||
+                    pathname.startsWith("/licenses")
                   ? "about"
                   : "dashboard";
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -194,7 +197,7 @@ export function AppLayout({ children }: AppLayoutProps) {
           />
 
           <main
-            className={`min-h-0 min-w-0 flex-1 overflow-auto overflow-x-hidden bg-[#101318] ${isGrowthPage ? "p-4 sm:p-6 lg:p-8" : "p-4 sm:p-8 lg:p-12"}`}
+            className={`min-h-0 min-w-0 flex-1 overflow-auto overflow-x-hidden bg-[#101318] ${isGrowthPage ? "p-4 sm:p-6 lg:p-8" : "flex flex-col"}`}
             style={{ backgroundImage: "var(--page-glow)" }}
           >
             {isLoading && (
@@ -202,13 +205,20 @@ export function AppLayout({ children }: AppLayoutProps) {
                 Loading wallet data...
               </div>
             )}
-            <div className="mx-auto max-w-[1360px]">
-              {children}
-              <AppFooter className={isGrowthPage ? "mt-10 rounded-2xl shadow-none" : "-mx-4 mt-12 shadow-none sm:hidden"} />
-            </div>
+            {isGrowthPage ? (
+              <div className="mx-auto max-w-[1360px]">
+                {children}
+                <AppFooter className="mt-10 rounded-2xl shadow-none" />
+              </div>
+            ) : (
+              <>
+                <div className="w-full flex-1 p-4 sm:p-8 lg:p-12">
+                  <div className="mx-auto max-w-[1360px]">{children}</div>
+                </div>
+                <AppFooter className="mt-auto shadow-none" />
+              </>
+            )}
           </main>
-
-          {!isGrowthPage && <AppFooter className="hidden md:block" />}
         </div>
       </div>
     </AppLoadingContext.Provider>

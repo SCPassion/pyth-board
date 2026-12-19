@@ -298,18 +298,91 @@ function knownWalletBadgeClass(category: KnownWalletCategory): string {
   }
 }
 
-function KnownWalletBadge({ address }: { address: string }) {
+export function KnownWalletBadge({ address }: { address: string }) {
   const tag = getKnownWallet(address);
   if (!tag) return null;
+  const className = `inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-data text-[10px] font-medium leading-none ${knownWalletBadgeClass(
+    tag.category,
+  )}`;
+  if (tag.source) {
+    return (
+      <a
+        href={tag.source}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={(e) => e.stopPropagation()}
+        title={`${tag.description} — Solscan public attribution; does not establish beneficial ownership`}
+        className={`${className} transition-opacity hover:opacity-85 hover:underline`}
+      >
+        <span>{tag.label}</span>
+        <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-70" aria-hidden />
+      </a>
+    );
+  }
   return (
-    <span
-      title={tag.description}
-      className={`inline-flex items-center rounded-md border px-1.5 py-0.5 font-data text-[10px] font-medium leading-none ${knownWalletBadgeClass(
-        tag.category,
-      )}`}
-    >
+    <span title={tag.description} className={className}>
       {tag.label}
     </span>
+  );
+}
+
+export function ActivityDataAttribution() {
+  const linkClass =
+    "text-[#8CE6DD] underline decoration-[#4FD1C5]/40 underline-offset-2 transition-colors hover:text-[#4FD1C5]";
+  return (
+    <div
+      data-testid="activity-data-attribution"
+      className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 rounded-xl border border-[rgba(232,236,244,0.08)] bg-[#151921]/70 px-4 py-2.5 font-data text-[11px] leading-relaxed text-[#A6ADBC] sm:px-5"
+    >
+      <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+        <span className="text-[#6E7687]">Data:</span>
+        <a
+          href="https://www.geckoterminal.com/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className={linkClass}
+        >
+          Powered by GeckoTerminal
+        </a>
+        <span aria-hidden className="text-[#6E7687]">
+          ·
+        </span>
+        <a
+          href="https://dexscreener.com/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className={linkClass}
+        >
+          DexScreener
+        </a>
+        <span aria-hidden className="text-[#6E7687]">
+          ·
+        </span>
+        <a
+          href="https://defillama.com/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className={linkClass}
+        >
+          DeFiLlama
+        </a>
+        <span aria-hidden className="text-[#6E7687]">
+          ·
+        </span>
+        <a
+          href="https://www.helius.dev/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className={linkClass}
+        >
+          Helius
+        </a>
+      </p>
+      <p className="text-[#A6ADBC]">
+        Wallet labels sourced from Solscan public attributions — not proof of
+        beneficial ownership.
+      </p>
+    </div>
   );
 }
 
@@ -1375,6 +1448,11 @@ export function TradingActivityDashboard() {
                     ? formatSmartUsd(lastNotableFlow.usdValue)
                     : `${compactFmt.format(lastNotableFlow.pythAmount)} PYTH`}
                 </span>
+                {lastNotableFlow.isSimulated && (
+                  <span className="rounded border border-[#E6B85C]/45 bg-[#E6B85C]/15 px-1 py-0.5 text-[9px] font-medium uppercase tracking-wider text-[#F5D58E]">
+                    SIM
+                  </span>
+                )}
               </button>
             )}
             {syncMessage && <span className="text-[#8CE6DD]">{syncMessage}</span>}
@@ -1887,6 +1965,7 @@ export function TradingActivityDashboard() {
           activeDexFilter={dexFilter}
           onSelectDex={handleSelectConduitDex}
           isTabVisible={isTabVisible}
+          hasSimulatedTrades={simMode !== null || simTrades.length > 0}
           simMode={simMode}
         />
         <div className="grid gap-5 lg:grid-cols-2">
@@ -2179,6 +2258,8 @@ export function TradingActivityDashboard() {
             </div>
           </details>
         )}
+
+        <ActivityDataAttribution />
       </section>
 
       {/* Live Trade Tape */}
@@ -2656,6 +2737,11 @@ export function TradingActivityDashboard() {
                           Whale
                         </span>
                       )}
+                    {selectedTrade.isSimulated && (
+                      <span className="inline-block rounded-md border border-[#E6B85C]/40 bg-[#E6B85C]/14 px-2 py-0.5 font-data text-[10px] font-medium uppercase tracking-wider text-[#F5D58E]">
+                        SIM
+                      </span>
+                    )}
                   </div>
                   <p className="mt-2 flex flex-wrap items-center gap-1.5 font-data text-base tabular-nums text-[#F3F1EC]">
                     <TokenIcon symbol="PYTH" size={16} />
@@ -2774,7 +2860,14 @@ export function TradingActivityDashboard() {
                   <div className="sm:col-span-2">
                     <dt className="text-[#6E7687]">Fee Payer / Relayer</dt>
                     <dd className="mt-0.5 flex flex-wrap items-center gap-2 break-all text-[#A6ADBC]">
-                      <span>{selectedTrade.feePayer}</span>
+                      <a
+                        href={`https://solscan.io/account/${selectedTrade.feePayer}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[#8CE6DD] hover:underline"
+                      >
+                        {selectedTrade.feePayer}
+                      </a>
                       <KnownWalletBadge address={selectedTrade.feePayer} />
                     </dd>
                   </div>

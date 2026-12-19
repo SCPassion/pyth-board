@@ -35,13 +35,23 @@ describe("voluntary community support", () => {
     expect(html).toContain("+ SPL tokens");
     expect(html).toContain("Send only on the Solana network.");
     expect(html).toContain("NOT affiliated with the Pyth DAO");
+    expect(html).toContain("open-source");
   });
 
-  it("links to /about#support in the footer without linking to removed routes", () => {
+  it("links to /about#support and legal pages in the footer with expanded disclaimers", () => {
     const html = renderToStaticMarkup(createElement(AppFooter));
 
     expect(html).toContain('href="/about#support"');
     expect(html).toContain(">Support<");
+    expect(html).toContain('href="/terms"');
+    expect(html).toContain('href="/privacy"');
+    expect(html).toContain('href="/licenses"');
+    expect(html).toContain("https://www.coingecko.com/");
+    expect(html).toContain("https://www.geckoterminal.com/");
+    expect(html).toContain("https://dexscreener.com/");
+    expect(html).toContain("https://defillama.com/");
+    expect(html).toContain("Orca, Raydium, Meteora");
+    expect(html).toContain("Jupiter");
     expect(html).not.toContain("/pythenians");
     expect(html).not.toContain("/news");
   });

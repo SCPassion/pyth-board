@@ -131,6 +131,51 @@ export const SEO_PAGES = {
       "PYTH buy sell flow",
     ],
   },
+  "/terms": {
+    title: "Terms of Use | Sightline by SCPTech",
+    description:
+      "Terms of Use for Sightline, an independent Pyth Network dashboard by SCPTech covering data limits, disclaimers, third-party APIs, and voluntary tips.",
+    index: true,
+    breadcrumbLabel: "Terms of Use",
+    changeFrequency: "monthly" as const,
+    priority: 0.3,
+    keywords: [
+      "Sightline Terms of Use",
+      "Sightline disclaimers",
+      "SCPTech legal terms",
+      "Pyth community dashboard terms",
+    ],
+  },
+  "/privacy": {
+    title: "Privacy Policy | Sightline by SCPTech",
+    description:
+      "Privacy Policy for Sightline explaining browser localStorage, Convex snapshots, cookieless Vercel Analytics, server logs, and third-party external links.",
+    index: true,
+    breadcrumbLabel: "Privacy Policy",
+    changeFrequency: "monthly" as const,
+    priority: 0.3,
+    keywords: [
+      "Sightline Privacy Policy",
+      "Sightline localStorage",
+      "Vercel Analytics privacy",
+      "SCPTech privacy",
+    ],
+  },
+  "/licenses": {
+    title: "Third-Party Licenses & Notices | Sightline",
+    description:
+      "Open-source licenses, SIL OFL 1.1 font notices, CC-BY-4.0 attributions, data-provider credits, and trademark disclaimers for Sightline by SCPTech.",
+    index: true,
+    breadcrumbLabel: "Third-Party Licenses",
+    changeFrequency: "monthly" as const,
+    priority: 0.3,
+    keywords: [
+      "Sightline licenses",
+      "third-party notices",
+      "SIL OFL 1.1 fonts",
+      "open-source attributions",
+    ],
+  },
 } as const;
 
 export type SeoPath = keyof typeof SEO_PAGES;

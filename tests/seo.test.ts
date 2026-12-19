@@ -59,6 +59,9 @@ import robots from "@/app/robots";
 import sitemap from "@/app/sitemap";
 import Dashboard from "@/app/page";
 import AboutPage from "@/app/about/page";
+import TermsPage from "@/app/terms/page";
+import PrivacyPage from "@/app/privacy/page";
+import LicensesPage from "@/app/licenses/page";
 import { RevenueDashboard, type PythProReport } from "@/components/revenue-dashboard";
 
 const originalVercelEnv = process.env.VERCEL_ENV;
@@ -301,5 +304,38 @@ describe("SSR crawlable HTML rendering", () => {
     );
     expect(hydratedHtml).toContain("Pyth Pro: Nov 2026 Revenue Report");
     expect(hydratedHtml).toContain("Revenue Breakdown");
+  });
+
+  it("renders h1, JSON-LD, and required disclosures on /terms, /privacy, and /licenses during SSR", () => {
+    const termsHtml = renderToStaticMarkup(createElement(TermsPage));
+    expect(termsHtml).toContain("<h1");
+    expect(termsHtml).toContain("Terms of Use.");
+    expect(termsHtml).toContain("CoinGecko");
+    expect(termsHtml).toContain("GeckoTerminal");
+    expect(termsHtml).toContain("DexScreener");
+    expect(termsHtml).toContain("DeFiLlama");
+    expect(termsHtml).toContain("Helius");
+    expect(termsHtml).toContain("Jupiter");
+    expect(termsHtml).toContain("Pyth Network");
+    expect(termsHtml).toContain('type="application/ld+json"');
+
+    const privacyHtml = renderToStaticMarkup(createElement(PrivacyPage));
+    expect(privacyHtml).toContain("<h1");
+    expect(privacyHtml).toContain("Privacy Policy.");
+    expect(privacyHtml).toContain("localStorage");
+    expect(privacyHtml).toContain("Convex");
+    expect(privacyHtml).toContain("Vercel Web Analytics");
+    expect(privacyHtml).toContain('type="application/ld+json"');
+
+    const licensesHtml = renderToStaticMarkup(createElement(LicensesPage));
+    expect(licensesHtml).toContain("<h1");
+    expect(licensesHtml).toContain("Third-Party Licenses");
+    expect(licensesHtml).toContain("Archivo");
+    expect(licensesHtml).toContain("Fraunces");
+    expect(licensesHtml).toContain("IBM Plex Mono");
+    expect(licensesHtml).toContain("Plex");
+    expect(licensesHtml).toContain("caniuse-lite");
+    expect(licensesHtml).toContain("CC-BY-4.0");
+    expect(licensesHtml).toContain('type="application/ld+json"');
   });
 });

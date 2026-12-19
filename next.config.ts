@@ -1,6 +1,14 @@
+import { readFileSync } from "node:fs";
 import type { NextConfig } from "next";
 
+const packageVersion = (
+  JSON.parse(readFileSync("./package.json", "utf8")) as { version?: string }
+).version ?? "0.7.0";
+
 const nextConfig: NextConfig = {
+  env: {
+    NEXT_PUBLIC_APP_VERSION: packageVersion,
+  },
   experimental: {
     optimizePackageImports: [
       "lucide-react",
