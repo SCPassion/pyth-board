@@ -1,6 +1,6 @@
-# Pyth Board
+# Sightline
 
-Pyth Board is an independent, read-only community dashboard for PYTH staking, token activity, DAO reserves, and protocol revenue. It is a personal, unofficial project and is not affiliated with or endorsed by the Pyth Data Association, Douro Labs, the Pythian Council, or Pyth Network data publishers. Figures can be incomplete, delayed, or incorrect and are not financial advice. Verify important information with official sources.
+**Sightline by SCPTech** (`https://sightline.scptech.xyz`, formerly **Pyth Board** / `pyth.scptech.xyz`) is an independent, read-only community analytics dashboard for Pyth Network (`$PYTH`) governance staking, DAO reserves, protocol revenue, network growth, and live Solana DEX trading activity. It is a personal, unofficial project and is not affiliated with or endorsed by the Pyth Data Association, Douro Labs, the Pythian Council, or Pyth Network data publishers. Figures can be incomplete, delayed, or incorrect and are not financial advice. Verify important information with official sources.
 
 Current app version: **0.7.0**.
 
@@ -14,7 +14,10 @@ Current app version: **0.7.0**.
 | `/revenue` | Douro Labs reports from the Pyth forum: DAO distributions, revenue trends, product breakdowns, and a report archive. |
 | `/growth` | Daily price-feed counts by status; native PYTH holder counts and top-100 balance changes; governance staker counts, top stakes, and unstaking cooldowns. |
 | `/activity` | Live Solana DEX trading activity for `$PYTH` across tracked Orca, Raydium, and Meteora pools, with buy/sell flows, whale filters, top net traders, venues, and execution details. |
-| `/about` | Project disclosures, data limitations, and voluntary community support. |
+| `/about` | Project disclosures, data limitations, third-party links, and voluntary community support. |
+| `/terms` | Terms of use, API disclaimers, and liability notices (linked from footer and `/about`). |
+| `/privacy` | Privacy policy covering `localStorage`, Convex, Vercel Web Analytics, and external links (linked from footer and `/about`). |
+| `/licenses` | Third-party software, SIL OFL 1.1 font credits, CC-BY-4.0 notices, and trademark disclaimers (linked from footer and `/about`). |
 
 The desktop header also shows the network-wide governance stake independently of tracked wallets, plus SOL and PYTH prices and 24-hour changes. The layout supports mobile screens, and the site includes a web manifest and install prompt.
 
@@ -32,7 +35,7 @@ The holder view includes sourced entity labels and an optional **Exclude pooled 
 
 The **governance stakers** job runs daily at **15:00 UTC**. It shows the top 10 voting-eligible governance stakes and the top 10 amounts in pending or active unstaking cooldown, grouped by owner. Expanding an unstaking row shows when its cooldown starts and when the PYTH becomes available to withdraw. Pending cooldown can still carry voting power, so an owner may appear in both lists. Oracle Integrity Staking and fully unlocked positions are outside these rankings.
 
-### Trading Activity (Beta)
+### Trading Activity
 
 Trading Activity monitors live Solana DEX swaps for **`$PYTH`** (`HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3`) through a **Helius Raw Webhook** (`POST /helius/pyth-trades`, `txnStatus: "success"`) watching active pool `$PYTH` vaults, paired with a balance-delta classifier (`lib/trading/classifier.ts`) that classifies `BUY`, `SELL`, `ARB`, and `INTERMEDIATE` executions directly from pre/post balance changes without brittle per-router instruction decoders.
 
@@ -45,10 +48,10 @@ See [docs/pyth-trading-activity.md](docs/pyth-trading-activity.md) for the compl
 ## Data sources
 
 - Governance positions come from the Pyth staking SDK and Solana RPC through server actions. Wallet totals include active, warming up, and pending or active unstaking positions across all owned accounts; OIS and fully unlocked positions are excluded. Legacy saved wallets retain their names and addresses, but cached OIS balances are discarded before refreshing governance data. Tracked wallet addresses are stored in browser `localStorage`; the site does not request wallet signing or store private keys.
-- Reserve balances and swaps come from tracked Solana accounts. Convex jobs maintain reserve holdings and hourly buyback snapshots.
+- Reserve balances, Jupiter DCA vaults, and swaps come from tracked Solana accounts. Convex jobs maintain reserve holdings and hourly buyback snapshots.
 - Revenue reports come from the Pyth forum and are synced to Convex.
-- Growth uses scheduled holder and governance staker collections. Trading Activity ingests live Solana DEX swaps via Helius Raw Webhooks into Convex, backed by scheduled pool discovery, incremental rollups, and reconciliation.
-- The SOL/PYTH header ticker uses DefiLlama current and historical prices. Other market views may use separate price sources.
+- Growth uses scheduled holder, governance staker, and price-feed collections. Trading Activity ingests live Solana DEX swaps via **Helius** Raw Webhooks into Convex, backed by pool discovery via **GeckoTerminal** and **DexScreener**, incremental rollups, and reconciliation.
+- Spot pricing uses **DeFiLlama** (header ticker and server-side trading snapshots) and **CoinGecko** (browser live PYTH quote on `/`). Public wallet attribution labels link to **Solscan** and do not establish beneficial ownership.
 
 Third-party APIs, RPC availability, collection schedules, and supported asset lists can affect freshness and coverage. Reserve valuation focuses on tracked assets such as SOL, PYTH, USDC, and USDT. Wallet onboarding requires both a Solana wallet address and a staking account address.
 
@@ -64,11 +67,11 @@ Trading Activity uses the HTTP webhook endpoint (`POST /helius/pyth-trades`) alo
 
 ## Search visibility
 
-The canonical production site is `https://pyth.scptech.xyz`. Page titles,
-descriptions, keywords, canonical URLs, JSON-LD structured data (`WebSite`,
+The canonical production site is `https://sightline.scptech.xyz`. A permanent (`308`) host redirect in `next.config.ts` forwards all legacy `pyth.scptech.xyz/:path*` traffic (preserving path and query string) to `https://sightline.scptech.xyz/:path*`. Page titles,
+descriptions, keywords, canonical URLs, OpenGraph/X `1200×630` preview cards (`/og/[slug]`), JSON-LD structured data (`WebSite`,
 `Organization`, `WebPage`, and `BreadcrumbList`), and social
-metadata are defined in `lib/seo.ts`. Public routes—including `/revenue` and
-`/about`—are server-rendered so search crawlers receive full HTML on first load. `/sitemap.xml`
+metadata are defined in `lib/seo.ts`. Public routes—including `/revenue`,
+`/about`, `/terms`, `/privacy`, and `/licenses`—are server-rendered so search crawlers receive full HTML on first load. `/sitemap.xml`
 lists all public pages with
 `changeFrequency` and `priority`, while `/robots.txt` allows crawling (excluding
 `/api/`) and points to the sitemap. Growth's `?preview=sample` view and Vercel
@@ -76,8 +79,8 @@ preview deployments use `noindex` (with preview deployments also disallowed in
 `/robots.txt`). These metadata settings do not change wallet storage, data
 fetching, calculations, charts, or page interactions.
 
-After deployment, verify `pyth.scptech.xyz` in Google Search Console, submit
-`https://pyth.scptech.xyz/sitemap.xml`, and inspect the home, reserve, revenue,
+After deployment, keep `pyth.scptech.xyz` attached in Vercel Domains so the redirect fires, verify `sightline.scptech.xyz` in Google Search Console, submit
+`https://sightline.scptech.xyz/sitemap.xml`, and inspect the home, reserve, revenue,
 growth, and activity URLs to request indexing. Search Console verification
 requires the site owner's account and either the requested DNS record or
 verification tag. Submission does not guarantee indexing or rankings.
@@ -112,3 +115,7 @@ npm run dev:all
 ## Stack
 
 Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4, Radix UI primitives, Zustand, Convex, Solana Web3.js, the Pyth staking SDK, Recharts, and Vitest.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE). Third-party software, SIL Open Font License 1.1 self-hosted font notices (`app/fonts/*-OFL.txt`, including the IBM Plex Reserved Font Name `"Plex"`), CC-BY-4.0 attribution, and upstream data-provider acknowledgements are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and on `/licenses`.
