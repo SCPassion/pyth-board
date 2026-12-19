@@ -14,7 +14,6 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "@/convex/_generated/api";
-import { Badge } from "@/components/ui/badge";
 import {
   buildActivityOverviewModel,
   formatAxisPyth,
@@ -74,45 +73,45 @@ function CompactFlowTooltip({ active, payload, label }: CompactFlowTooltipProps)
   const ts = typeof label === "number" ? label : point.time;
 
   return (
-    <div className="min-w-[200px] rounded-xl border border-white/20 bg-[#241b35]/95 px-3.5 py-2.5 font-data text-xs shadow-xl backdrop-blur">
-      <p className="mb-2 border-b border-white/10 pb-1.5 text-[11px] text-white/70">
+    <div className="min-w-[200px] rounded-xl border border-[rgba(232,236,244,0.16)] bg-[#1B202A]/95 px-3.5 py-2.5 font-data text-xs shadow-xl backdrop-blur">
+      <p className="mb-2 border-b border-[rgba(232,236,244,0.08)] pb-1.5 text-[11px] text-[#A6ADBC]">
         {formatUtcDateTime(ts)} UTC
       </p>
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-4">
-          <span className="flex items-center gap-1.5 text-cyan-200">
-            <span className="h-2 w-2 rounded-full bg-cyan-300" />
+          <span className="flex items-center gap-1.5 text-[#8CE6DD]">
+            <span className="h-2 w-2 rounded-full bg-[#4FD1C5]" />
             Buy
           </span>
-          <span className="tabular-nums text-white">
+          <span className="tabular-nums text-[#F3F1EC]">
             {formatTooltipPyth(point.buy)}
           </span>
         </div>
         <div className="flex items-center justify-between gap-4">
-          <span className="flex items-center gap-1.5 text-rose-300">
-            <span className="h-2 w-2 rounded-full bg-rose-300" />
+          <span className="flex items-center gap-1.5 text-[#FDA4AF]">
+            <span className="h-2 w-2 rounded-full bg-[#FB7185]" />
             Sell
           </span>
-          <span className="tabular-nums text-white">
+          <span className="tabular-nums text-[#F3F1EC]">
             {formatTooltipPyth(Math.abs(point.sell))}
           </span>
         </div>
-        <div className="flex items-center justify-between gap-4 border-t border-white/10 pt-1.5">
-          <span className="text-white/70">Period Net</span>
+        <div className="flex items-center justify-between gap-4 border-t border-[rgba(232,236,244,0.08)] pt-1.5">
+          <span className="text-[#A6ADBC]">Period Net</span>
           <span
             className={`tabular-nums font-medium ${
-              point.periodNet >= 0 ? "text-cyan-200" : "text-rose-300"
+              point.periodNet >= 0 ? "text-[#4FD1C5]" : "text-[#FB7185]"
             }`}
           >
             {formatTooltipPyth(point.periodNet, true)}
           </span>
         </div>
         <div className="flex items-center justify-between gap-4">
-          <span className="flex items-center gap-1.5 text-violet-100">
-            <span className="h-0.5 w-2.5 rounded-full bg-[#e9d5ff]" />
+          <span className="flex items-center gap-1.5 text-[#F5D58E]">
+            <span className="h-0.5 w-2.5 rounded-full bg-[#E6B85C]" />
             Cumulative Net
           </span>
-          <span className="tabular-nums font-medium text-[#e9d5ff]">
+          <span className="tabular-nums font-medium text-[#E6B85C]">
             {formatTooltipPyth(point.cumulativeNet, true)}
           </span>
         </div>
@@ -176,29 +175,23 @@ export function TradingActivityOverview() {
       aria-labelledby={titleId}
     >
       <div>
-        <p className="font-data text-[11px] uppercase tracking-[0.25em] text-cyan-300/60">
+        <p className="font-data text-[11px] uppercase tracking-[0.25em] text-[#4FD1C5]/80">
           Solana DEX · 24H
         </p>
         <div className="mt-1 flex items-center gap-2.5">
           <h3
             id={titleId}
-            className="font-display text-xl text-white sm:text-2xl"
+            className="font-display text-xl text-[#F3F1EC] sm:text-2xl"
           >
             Trading activity
           </h3>
-          <Badge
-            variant="outline"
-            className="font-data rounded-md border-cyan-300/35 bg-cyan-300/12 px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.14em] text-cyan-200"
-          >
-            Beta
-          </Badge>
         </div>
       </div>
 
-      <div className="min-h-[108px] border-t border-white/8 pt-4">
-        <p className="text-xs text-[#a8a1bf]">Directional USD volume</p>
+      <div className="min-h-[108px] border-t border-[rgba(232,236,244,0.08)] pt-4">
+        <p className="text-xs text-[#A6ADBC]">Directional USD volume</p>
         <div className="mt-1 flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
-          <p className="font-data text-3xl font-medium tabular-nums text-white">
+          <p className="font-data text-3xl font-medium tabular-nums text-[#F3F1EC]">
             {model ? formatCompactUsd(model.directionalUsd) : "—"}
           </p>
           {model && (
@@ -209,15 +202,15 @@ export function TradingActivityOverview() {
               <p
                 className={`font-data tabular-nums ${
                   model.netPyth > 0
-                    ? "text-cyan-200"
+                    ? "text-[#4FD1C5]"
                     : model.netPyth < 0
-                      ? "text-rose-300"
-                      : "text-[#a8a1bf]"
+                      ? "text-[#FB7185]"
+                      : "text-[#A6ADBC]"
                 }`}
               >
                 {formatSignedCompactPyth(model.netPyth)} PYTH net
               </p>
-              <p className="text-[#a8a1bf]">
+              <p className="text-[#6E7687]">
                 {numFmt.format(model.directionalCount)}{" "}
                 {model.directionalCount === 1 ? "swap" : "swaps"}
               </p>
@@ -227,21 +220,21 @@ export function TradingActivityOverview() {
 
         <div className="mt-3 space-y-1.5">
           <div className="flex items-center justify-between gap-2 font-data text-[10px] tabular-nums">
-            <span className="flex items-center gap-1.5 text-cyan-200">
-              <span className="h-1.5 w-1.5 rounded-full bg-cyan-300" aria-hidden />
+            <span className="flex items-center gap-1.5 text-[#8CE6DD]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#4FD1C5]" aria-hidden />
               <span>
                 {model?.hasDirectionalFlow
                   ? `${model.buyPressurePct.toFixed(1)}% Buy · ${formatCompactPyth(model.buyPyth)}`
                   : "0% Buy"}
               </span>
             </span>
-            <span className="flex items-center gap-1.5 text-rose-300">
+            <span className="flex items-center gap-1.5 text-[#FDA4AF]">
               <span>
                 {model?.hasDirectionalFlow
                   ? `${formatCompactPyth(model.sellPyth)} · ${model.sellPressurePct.toFixed(1)}% Sell`
                   : "0% Sell"}
               </span>
-              <span className="h-1.5 w-1.5 rounded-full bg-rose-300" aria-hidden />
+              <span className="h-1.5 w-1.5 rounded-full bg-[#FB7185]" aria-hidden />
             </span>
           </div>
 
@@ -254,21 +247,21 @@ export function TradingActivityOverview() {
                 : "No directional buy or sell flow in the last 24 hours"
             }
           >
-            <div className="relative h-2 w-full overflow-hidden rounded-full bg-white/10">
+            <div className="relative h-2 w-full overflow-hidden rounded-full bg-[#232936]">
               {model?.hasDirectionalFlow && (
                 <>
                   <div
                     className="absolute inset-y-0 left-0 w-full origin-left"
                     style={{
                       transform: `scaleX(${model.buyPressurePct / 100})`,
-                      background: "linear-gradient(90deg, #22d3ee, #67e8f9)",
+                      background: "linear-gradient(90deg, #4FD1C5, #8CE6DD)",
                     }}
                   />
                   <div
                     className="absolute inset-y-0 right-0 w-full origin-right"
                     style={{
                       transform: `scaleX(${model.sellPressurePct / 100})`,
-                      background: "linear-gradient(90deg, #fda4af, #fb7185)",
+                      background: "linear-gradient(90deg, #FDA4AF, #FB7185)",
                     }}
                   />
                 </>
@@ -279,7 +272,7 @@ export function TradingActivityOverview() {
               model.sellPressurePct > 0 && (
                 <div
                   aria-hidden
-                  className="pointer-events-none absolute top-1/2 z-10 h-3 w-[2px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/90"
+                  className="pointer-events-none absolute top-1/2 z-10 h-3 w-[2px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#F3F1EC]"
                   style={{ left: `${model.buyPressurePct}%` }}
                 />
               )}
@@ -289,20 +282,20 @@ export function TradingActivityOverview() {
 
       <div>
         {model && model.series.length > 0 && (
-          <div className="mb-1 flex items-center justify-between gap-2 text-[10px] text-[#a8a1bf]">
+          <div className="mb-1 flex items-center justify-between gap-2 text-[10px] text-[#A6ADBC]">
             <span>Hourly PYTH flow · UTC</span>
             <div className="flex items-center gap-2.5">
-              <span className="flex items-center gap-1 text-cyan-200">
-                <span className="h-1.5 w-1.5 rounded-full bg-cyan-300" aria-hidden />
+              <span className="flex items-center gap-1 text-[#8CE6DD]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#4FD1C5]" aria-hidden />
                 Buys
               </span>
-              <span className="flex items-center gap-1 text-rose-300">
-                <span className="h-1.5 w-1.5 rounded-full bg-rose-300" aria-hidden />
+              <span className="flex items-center gap-1 text-[#FDA4AF]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#FB7185]" aria-hidden />
                 Sells
               </span>
-              <span className="flex items-center gap-1 text-[#e9d5ff]">
+              <span className="flex items-center gap-1 text-[#E6B85C]">
                 <span
-                  className="inline-block h-[2px] w-2.5 rounded-full bg-[#e9d5ff]"
+                  className="inline-block h-[2px] w-2.5 rounded-full bg-[#E6B85C]"
                   aria-hidden
                 />
                 Net
@@ -314,13 +307,13 @@ export function TradingActivityOverview() {
         <div className="h-[180px] min-h-[180px] w-full shrink-0">
           {overview === undefined ? (
             <div
-              className="flex h-full items-center justify-center rounded-xl bg-white/[0.02] text-sm text-white/70"
+              className="flex h-full items-center justify-center rounded-xl bg-[#101318] text-sm text-[#A6ADBC]"
               role="status"
             >
               Loading trading activity…
             </div>
           ) : !model || model.series.length === 0 ? (
-            <div className="flex h-full items-center justify-center text-center text-sm leading-relaxed text-white/70">
+            <div className="flex h-full items-center justify-center text-center text-sm leading-relaxed text-[#A6ADBC]">
               No indexed DEX swaps in the last 24 hours.
             </div>
           ) : (
@@ -332,19 +325,19 @@ export function TradingActivityOverview() {
               >
                 <CartesianGrid
                   vertical={false}
-                  stroke="rgba(255,255,255,0.08)"
+                  stroke="rgba(232,236,244,0.08)"
                 />
                 <ReferenceLine
                   yAxisId="flow"
                   y={0}
-                  stroke="rgba(255,255,255,0.32)"
+                  stroke="rgba(232,236,244,0.28)"
                 />
                 <XAxis
                   dataKey="time"
                   tickLine={false}
                   axisLine={false}
                   minTickGap={36}
-                  tick={{ fill: "#8f88a9", fontSize: 11 }}
+                  tick={{ fill: "#A6ADBC", fontSize: 11 }}
                   tickFormatter={formatUtcHour}
                 />
                 <YAxis
@@ -354,7 +347,7 @@ export function TradingActivityOverview() {
                   tickLine={false}
                   axisLine={false}
                   width={52}
-                  tick={{ fill: "#8f88a9", fontSize: 11 }}
+                  tick={{ fill: "#A6ADBC", fontSize: 11 }}
                   tickFormatter={(v) => formatAxisPyth(Number(v))}
                 />
                 <YAxis
@@ -369,7 +362,7 @@ export function TradingActivityOverview() {
                   yAxisId="flow"
                   dataKey="buy"
                   stackId="directional"
-                  fill="#67e8f9"
+                  fill="#4FD1C5"
                   radius={[2, 2, 0, 0]}
                   isAnimationActive={false}
                 />
@@ -377,7 +370,7 @@ export function TradingActivityOverview() {
                   yAxisId="flow"
                   dataKey="sell"
                   stackId="directional"
-                  fill="#fda4af"
+                  fill="#FB7185"
                   radius={[2, 2, 0, 0]}
                   isAnimationActive={false}
                 />
@@ -385,13 +378,13 @@ export function TradingActivityOverview() {
                   yAxisId="cumulative"
                   type="monotone"
                   dataKey="cumulativeNet"
-                  stroke="#e9d5ff"
+                  stroke="#E6B85C"
                   strokeWidth={2}
                   dot={false}
                   activeDot={{
                     r: 3.5,
-                    fill: "#e9d5ff",
-                    stroke: "#241b35",
+                    fill: "#E6B85C",
+                    stroke: "#151921",
                     strokeWidth: 2,
                   }}
                   isAnimationActive={false}

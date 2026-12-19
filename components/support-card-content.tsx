@@ -29,7 +29,7 @@ export function SupportCardContent({
     <div className={cn("space-y-5", className)}>
       {/* Maintainer attribution pill — clearly separates SCPTech from Pyth entities */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-2.5 rounded-full border border-white/10 bg-[#2b223d] py-1.5 pl-1.5 pr-3.5">
+        <div className="inline-flex items-center gap-2.5 rounded-full border border-[rgba(232,236,244,0.1)] bg-[#1B202A] py-1.5 pl-1.5 pr-3.5">
           <Image
             src={SUPPORT_CREATOR_AVATAR}
             alt={SUPPORT_CREATOR_NAME}
@@ -38,24 +38,24 @@ export function SupportCardContent({
             unoptimized
             loading="lazy"
             decoding="async"
-            className="h-7 w-7 shrink-0 rounded-full object-cover ring-1 ring-white/15"
+            className="h-7 w-7 shrink-0 rounded-full object-cover ring-1 ring-[rgba(232,236,244,0.16)]"
           />
           <div className="flex items-center gap-1.5 text-xs">
-            <span className="font-semibold text-white">
+            <span className="font-semibold text-[#F3F1EC]">
               {SUPPORT_CREATOR_NAME}
             </span>
             <a
               href={SUPPORT_CREATOR_X_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-[#b8b0d0] transition-colors hover:text-cyan-200"
+              className="text-[#A6ADBC] transition-colors hover:text-[#4FD1C5]"
             >
               {SUPPORT_CREATOR_HANDLE}
             </a>
           </div>
         </div>
 
-        <span className="font-data inline-flex items-center rounded-full border border-emerald-300/25 bg-emerald-300/10 px-3 py-1 text-[11px] font-medium uppercase tracking-[0.14em] text-emerald-100">
+        <span className="font-data inline-flex items-center rounded-full border border-[#4FD1C5]/30 bg-[#4FD1C5]/10 px-3 py-1 text-[11px] font-medium uppercase tracking-[0.14em] text-[#8CE6DD]">
           {SUPPORT_COPY.networkBadge}
         </span>
       </div>
@@ -63,13 +63,13 @@ export function SupportCardContent({
       {/* Intro copy (for page variant; dialog renders its own DialogTitle/Description or concise text) */}
       {!isDialog ? (
         <div className="space-y-2.5">
-          <p className="font-data text-[11px] uppercase tracking-[0.28em] text-cyan-300/65">
+          <p className="font-data text-[11px] uppercase tracking-[0.28em] text-[#E6B85C]/80">
             {SUPPORT_COPY.eyebrow}
           </p>
-          <h2 className="font-display text-2xl italic leading-tight text-white sm:text-3xl">
+          <h2 className="font-display text-2xl italic leading-tight text-[#F3F1EC] sm:text-3xl">
             {SUPPORT_COPY.heading}
           </h2>
-          <p className="max-w-3xl text-sm leading-7 text-[#c7c0d8] sm:text-base">
+          <p className="max-w-3xl text-sm leading-7 text-[#A6ADBC] sm:text-base">
             {SUPPORT_COPY.body}
           </p>
         </div>
@@ -77,11 +77,11 @@ export function SupportCardContent({
 
       {/* Accepted tokens pill strip */}
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium text-[#9f97bb]">Accepts:</span>
+        <span className="text-xs font-medium text-[#6E7687]">Accepts:</span>
         {SUPPORT_ACCEPTED_TOKENS.map((token) => (
           <span
             key={token.symbol}
-            className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-[#e6e1f4]"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(232,236,244,0.1)] bg-[#1B202A] px-2.5 py-1 text-xs font-medium text-[#F3F1EC]"
           >
             <Image
               src={token.icon}
@@ -96,7 +96,7 @@ export function SupportCardContent({
             {token.symbol}
           </span>
         ))}
-        <span className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-[#d7d2e6]">
+        <span className="inline-flex items-center rounded-full border border-[rgba(232,236,244,0.1)] bg-[#1B202A] px-2.5 py-1 text-xs font-medium text-[#A6ADBC]">
           + SPL tokens
         </span>
       </div>
@@ -104,7 +104,7 @@ export function SupportCardContent({
       {/* Address + actions + static QR */}
       <div
         className={cn(
-          "flex flex-col gap-5 rounded-2xl border border-white/10 bg-[#1a1328]/80 p-4 sm:p-5",
+          "flex flex-col gap-5 rounded-2xl border border-[rgba(232,236,244,0.08)] bg-[#0D1014] p-4 sm:p-5",
           isDialog
             ? "sm:flex-row sm:items-center"
             : "md:flex-row md:items-center md:justify-between"
@@ -112,10 +112,10 @@ export function SupportCardContent({
       >
         <div className="min-w-0 flex-1 space-y-3.5">
           <div className="space-y-1.5">
-            <p className="font-data text-[11px] uppercase tracking-[0.18em] text-[#9f97bb]">
+            <p className="font-data text-[11px] uppercase tracking-[0.18em] text-[#6E7687]">
               Solana Tip Address
             </p>
-            <p className="font-data select-all break-all rounded-xl border border-white/8 bg-[#241b35] px-3.5 py-2.5 text-xs leading-relaxed text-white sm:text-sm">
+            <p className="font-data select-all break-all rounded-xl border border-[rgba(232,236,244,0.08)] bg-[#151921] px-3.5 py-2.5 text-xs leading-relaxed text-[#F3F1EC] sm:text-sm">
               {SUPPORT_SOLANA_ADDRESS}
             </p>
           </div>
@@ -126,16 +126,16 @@ export function SupportCardContent({
               href={SUPPORT_SOLSCAN_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#2f2942] px-4 text-sm font-medium text-white transition-colors hover:bg-[#3a3350] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+              className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-[rgba(232,236,244,0.12)] bg-[#1B202A] px-4 text-sm font-medium text-[#F3F1EC] transition-colors hover:border-[#4FD1C5]/35 hover:bg-[#232936] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4FD1C5]"
             >
               Verify on Solscan
-              <ExternalLink className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <ExternalLink className="h-4 w-4 shrink-0 text-[#4FD1C5]" aria-hidden="true" />
             </a>
           </div>
         </div>
 
         <div className="flex flex-col items-center gap-1.5 self-center sm:self-auto">
-          <div className="shrink-0 rounded-2xl bg-white p-2 shadow-[0_12px_30px_rgba(9,5,20,0.35)]">
+          <div className="shrink-0 rounded-2xl bg-white p-2 shadow-[0_12px_30px_rgba(4,6,10,0.45)]">
             <Image
               src={SUPPORT_QR_SRC}
               alt={`Solana tip address QR code for ${SUPPORT_SOLANA_ADDRESS}`}
@@ -150,23 +150,23 @@ export function SupportCardContent({
               )}
             />
           </div>
-          <span className="font-data text-[10px] uppercase tracking-[0.14em] text-[#9f97bb]">
+          <span className="font-data text-[10px] uppercase tracking-[0.14em] text-[#6E7687]">
             Scan with Solana wallet
           </span>
         </div>
       </div>
 
       {/* Network warning */}
-      <div className="flex items-start gap-2.5 rounded-xl border border-amber-300/20 bg-amber-300/[0.06] px-3.5 py-2.5 text-xs leading-5 text-amber-100/90">
+      <div className="flex items-start gap-2.5 rounded-xl border border-[#E6B85C]/25 bg-[#E6B85C]/[0.07] px-3.5 py-2.5 text-xs leading-5 text-[#F5D58E]">
         <AlertTriangle
-          className="mt-0.5 h-4 w-4 shrink-0 text-amber-200"
+          className="mt-0.5 h-4 w-4 shrink-0 text-[#E6B85C]"
           aria-hidden="true"
         />
         <p>{SUPPORT_COPY.networkWarning}</p>
       </div>
 
       {/* Explicit non-affiliation disclosure */}
-      <p className="text-xs leading-5 text-[#a79fc0]">
+      <p className="text-xs leading-5 text-[#6E7687]">
         {SUPPORT_COPY.disclosure}
       </p>
     </div>

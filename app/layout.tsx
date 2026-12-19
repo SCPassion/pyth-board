@@ -13,7 +13,7 @@ import { JsonLd } from "@/components/json-ld";
 export const metadata: Metadata = {
   ...createPageMetadata("/"),
   metadataBase: new URL(SITE_URL),
-  applicationName: "Pyth Board",
+  applicationName: "Sightline",
   verification: {
     google: "R6I4YyG4_hy7Xm_ZXhoXrk7yeLFonsMdz8ebMjJAHI8",
   },
@@ -21,23 +21,24 @@ export const metadata: Metadata = {
   icons: {
     icon: [
       { url: "/favicon.ico" },
-      { url: "/pyth-96.png", sizes: "96x96", type: "image/png" },
+      { url: "/sightline-mark.svg", type: "image/svg+xml" },
+      { url: "/sightline-96.png", sizes: "96x96", type: "image/png" },
     ],
     apple: [
-      { url: "/pyth-192.png", sizes: "192x192", type: "image/png" },
-      { url: "/pyth-512.png", sizes: "512x512", type: "image/png" },
+      { url: "/sightline-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/sightline-512.png", sizes: "512x512", type: "image/png" },
     ],
   },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "Pyth Board",
+    title: "Sightline",
   },
   formatDetection: {
     telephone: false,
   },
   other: {
-    "msapplication-TileColor": "#8b5cf6",
+    "msapplication-TileColor": "#0D1014",
     "msapplication-tap-highlight": "no",
   },
 };
@@ -45,7 +46,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#8b5cf6",
+  themeColor: "#0D1014",
   colorScheme: "dark",
 };
 
@@ -70,30 +71,30 @@ export default function RootLayout({
           toastOptions={{
             duration: 1000,
             style: {
-              background: "#0f172a",
-              color: "#f1f5f9",
-              border: "1px solid #1e293b",
+              background: "#151921",
+              color: "#F3F1EC",
+              border: "1px solid rgba(232,236,244,0.16)",
             },
             success: {
               style: {
-                background: "#065f46",
-                color: "#f1f5f9",
-                border: "1px solid #047857",
+                background: "#132626",
+                color: "#8CE6DD",
+                border: "1px solid rgba(79,209,197,0.35)",
               },
               iconTheme: {
-                primary: "#f1f5f9",
-                secondary: "#065f46",
+                primary: "#4FD1C5",
+                secondary: "#0B0D11",
               },
             },
             error: {
               style: {
-                background: "#7f1d1d",
-                color: "#f1f5f9",
-                border: "1px solid #991b1b",
+                background: "#29161D",
+                color: "#FDA4AF",
+                border: "1px solid rgba(251,113,133,0.35)",
               },
               iconTheme: {
-                primary: "#f1f5f9",
-                secondary: "#7f1d1d",
+                primary: "#FB7185",
+                secondary: "#0B0D11",
               },
             },
           }}

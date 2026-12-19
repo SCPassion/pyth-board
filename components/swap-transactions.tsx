@@ -92,36 +92,36 @@ export function SwapTransactions({
   const hasTransactions = transactions.length > 0;
 
   return (
-      <Card className="rounded-[28px] border-white/10 bg-[linear-gradient(148deg,rgba(255,255,255,0.06)_0%,rgba(255,255,255,0.02)_100%)] py-0 shadow-[0_20px_55px_rgba(8,5,18,0.2)] transition-all duration-300">
+      <Card className="rounded-[28px] border-[rgba(232,236,244,0.08)] bg-[#151921] py-0 shadow-[0_20px_55px_rgba(4,6,10,0.34)] transition-colors duration-200">
       <CardHeader className="px-7 pt-7 pb-3 sm:px-8">
-        <p className="text-[#a8a1bf] text-xs">
+        <p className="font-data text-[#A6ADBC] text-xs tabular-nums">
           Showing swaps {rangeLabel} to PYTH by Pythian Council Ops Multisig
         </p>
       </CardHeader>
           <CardContent className="px-7 pb-7 sm:px-8 sm:pb-8">
             {error ? (
-              <div className="flex items-center gap-2 text-red-400 text-sm mb-4">
-                <ExternalLink className="w-4 h-4" />
+              <div className="mb-4 flex items-center gap-2 rounded-xl border border-[#FB7185]/25 bg-[#FB7185]/10 px-3 py-2 text-sm text-[#FDA4AF]">
+                <ExternalLink className="w-4 h-4 shrink-0" />
                 {error}
               </div>
             ) : null}
             {isLoading && !hasTransactions ? (
               <div className="flex items-center justify-center py-10">
-                <div className="flex items-center gap-2 text-[#a8a1bf] text-sm">
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                <div className="flex items-center gap-2 text-[#A6ADBC] text-sm">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#4FD1C5]" />
                   Loading swaps...
                 </div>
               </div>
             ) : null}
             {!isLoading && !hasTransactions ? (
               <div className="text-center py-8 sm:py-12 px-4">
-                <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#312940] ring-1 ring-white/8 sm:h-24 sm:w-24">
-                  <ExternalLink className="h-8 w-8 text-[#a8a1bf] sm:h-12 sm:w-12" />
+                <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#1B202A] ring-1 ring-[rgba(232,236,244,0.10)] sm:h-24 sm:w-24">
+                  <ExternalLink className="h-8 w-8 text-[#A6ADBC] sm:h-12 sm:w-12" />
                 </div>
-                <h3 className="text-lg sm:text-xl font-semibold text-white mb-2">
+                <h3 className="font-display text-lg sm:text-xl font-semibold text-[#F3F1EC] mb-2">
                   No Swap Transactions Found
                 </h3>
-                <p className="max-w-md mx-auto text-sm text-[#b4aec8] sm:text-base">
+                <p className="max-w-md mx-auto text-sm text-[#A6ADBC] sm:text-base">
                   No recent swap operations have been detected for the Pyth Council Ops wallet.
                 </p>
               </div>
@@ -129,28 +129,28 @@ export function SwapTransactions({
             {hasTransactions ? (
               <>
                 {/* Table Header - Desktop Only */}
-                <div className="mb-3 hidden items-center justify-evenly gap-4 border-b border-white/8 px-3 pb-3 md:flex">
+                <div className="mb-3 hidden items-center justify-evenly gap-4 border-b border-[rgba(232,236,244,0.08)] px-3 pb-3 md:flex">
                   <div className="flex items-center gap-2 flex-1 min-w-0">
                     <div className="w-6 h-6 flex-shrink-0"></div>
                     <div className="min-w-0">
-                      <p className="text-[#8f88a9] text-xs font-medium">Input Token</p>
+                      <p className="font-data text-[11px] uppercase tracking-[0.16em] text-[#6E7687] font-medium">Input Token</p>
                     </div>
                   </div>
                   <div className="flex-shrink-0 w-4"></div>
                   <div className="flex items-center gap-2 flex-1 min-w-0">
                     <div className="w-6 h-6 flex-shrink-0"></div>
                     <div className="min-w-0">
-                      <p className="text-[#8f88a9] text-xs font-medium">Output (PYTH)</p>
+                      <p className="font-data text-[11px] uppercase tracking-[0.16em] text-[#6E7687] font-medium">Output (PYTH)</p>
                     </div>
                   </div>
                   <div className="flex-1 text-center min-w-0">
-                    <p className="text-[#8f88a9] text-xs font-medium">Signature</p>
+                    <p className="font-data text-[11px] uppercase tracking-[0.16em] text-[#6E7687] font-medium">Signature</p>
                   </div>
                   <div className="flex-1 text-center min-w-0">
-                    <p className="text-[#8f88a9] text-xs font-medium">Date/Time</p>
+                    <p className="font-data text-[11px] uppercase tracking-[0.16em] text-[#6E7687] font-medium">Date/Time</p>
                   </div>
                   <div className="flex-1 text-center">
-                    <p className="text-[#8f88a9] text-xs font-medium">Block</p>
+                    <p className="font-data text-[11px] uppercase tracking-[0.16em] text-[#6E7687] font-medium">Block</p>
                   </div>
                   <div className="flex-shrink-0 w-4"></div>
                 </div>
@@ -161,7 +161,7 @@ export function SwapTransactions({
                       href={tx.explorerUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="block rounded-2xl border border-white/6 bg-[#2f2942] p-3 transition-all duration-200 ease-in-out hover:scale-[1.01] hover:border-white/12 hover:bg-[#352d47]"
+                      className="group block rounded-2xl border border-[rgba(232,236,244,0.08)] bg-[#1B202A] p-3 transition-colors duration-150 hover:border-[#E6B85C]/35 hover:bg-[#232936] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E6B85C]"
                     >
                       {/* Mobile Layout */}
                       <div className="space-y-3 md:hidden">
@@ -177,21 +177,21 @@ export function SwapTransactions({
                           className="w-6 h-6"
                         />
                       ) : (
-                        <div className="w-6 h-6 bg-purple-500/20 rounded-full flex items-center justify-center">
-                          <span className="text-purple-400 text-xs font-bold">
+                        <div className="w-6 h-6 bg-[#232936] ring-1 ring-[#E6B85C]/25 rounded-full flex items-center justify-center">
+                          <span className="text-[#E6B85C] text-[10px] font-bold">
                             {tx.inputToken.slice(0, 2).toUpperCase()}
                           </span>
                         </div>
                       )}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="text-white font-semibold text-sm">
+                      <p className="font-data text-[#F3F1EC] font-semibold tabular-nums text-sm">
                         {formatTokenAmount(tx.inputAmount)}
                       </p>
-                      <p className="truncate text-xs text-[#a8a1bf]">{tx.inputToken}</p>
+                      <p className="truncate text-xs text-[#A6ADBC]">{tx.inputToken}</p>
                     </div>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-[#8f88a9] flex-shrink-0" />
+                  <ArrowRight className="w-4 h-4 text-[#4FD1C5] flex-shrink-0" />
                   <div className="flex items-center gap-2 flex-1 min-w-0 justify-end">
                     <div className="w-6 h-6 flex items-center justify-center flex-shrink-0">
                       <Image
@@ -203,34 +203,34 @@ export function SwapTransactions({
                       />
                     </div>
                     <div>
-                      <p className="text-white font-semibold text-sm">
+                      <p className="font-data text-[#F3F1EC] font-semibold tabular-nums text-sm">
                         {formatTokenAmount(tx.outputAmount)}
                       </p>
                     </div>
                   </div>
                 </div>
-                <div className="border-t border-white/8 pt-2">
+                <div className="border-t border-[rgba(232,236,244,0.08)] pt-2">
                   <div className="grid grid-cols-2 gap-2">
                     <div className="col-span-2 min-w-0">
-                      <p className="mb-1 text-xs text-[#8f88a9]">Signature</p>
-                      <p className="truncate font-data text-xs text-[#d8d3ea]">
+                      <p className="mb-1 text-xs text-[#6E7687]">Signature</p>
+                      <p className="truncate font-data text-xs text-[#A6ADBC]">
                         {formatAddress(tx.signature)}
                       </p>
                     </div>
                     <div className="min-w-0">
-                      <p className="mb-1 text-xs text-[#8f88a9]">Date/Time</p>
-                      <p className="text-white text-xs font-medium truncate">
+                      <p className="mb-1 text-xs text-[#6E7687]">Date/Time</p>
+                      <p className="font-data text-[#F3F1EC] text-xs font-medium tabular-nums truncate">
                         {formatDate(tx.date)}
                       </p>
                     </div>
                     <div className="min-w-0 flex items-end justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="mb-1 text-xs text-[#8f88a9]">Block</p>
-                        <p className="text-white text-sm font-semibold truncate">
+                        <p className="mb-1 text-xs text-[#6E7687]">Block</p>
+                        <p className="font-data text-[#F3F1EC] text-sm font-semibold tabular-nums truncate">
                           {formatBlock(tx.block)}
                         </p>
                       </div>
-                      <ExternalLink className="w-4 h-4 text-[#8f88a9] flex-shrink-0" />
+                      <ExternalLink className="w-4 h-4 text-[#6E7687] flex-shrink-0 transition-colors group-hover:text-[#E6B85C]" />
                     </div>
                   </div>
                 </div>
@@ -250,23 +250,23 @@ export function SwapTransactions({
                         className="w-6 h-6"
                       />
                     ) : (
-                      <div className="w-6 h-6 bg-purple-500/20 rounded-full flex items-center justify-center">
-                        <span className="text-purple-400 text-xs font-bold">
+                      <div className="w-6 h-6 bg-[#232936] ring-1 ring-[#E6B85C]/25 rounded-full flex items-center justify-center">
+                        <span className="text-[#E6B85C] text-[10px] font-bold">
                           {tx.inputToken.slice(0, 2).toUpperCase()}
                         </span>
                       </div>
                     )}
                   </div>
                   <div className="min-w-0">
-                    <p className="text-white font-semibold text-sm">
+                    <p className="font-data text-[#F3F1EC] font-semibold tabular-nums text-sm">
                       {formatTokenAmount(tx.inputAmount)}
                     </p>
-                      <p className="truncate text-xs text-[#a8a1bf]">{tx.inputToken}</p>
+                      <p className="truncate text-xs text-[#A6ADBC]">{tx.inputToken}</p>
                   </div>
                 </div>
 
                 {/* Arrow */}
-                <ArrowRight className="w-4 h-4 text-[#8f88a9] flex-shrink-0" />
+                <ArrowRight className="w-4 h-4 text-[#4FD1C5] flex-shrink-0" />
 
                 {/* Output Token (PYTH) */}
                 <div className="flex items-center gap-2 flex-1 min-w-0">
@@ -280,7 +280,7 @@ export function SwapTransactions({
                     />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-white font-semibold text-sm">
+                    <p className="font-data text-[#F3F1EC] font-semibold tabular-nums text-sm">
                       {formatTokenAmount(tx.outputAmount)}
                     </p>
                   </div>
@@ -288,24 +288,24 @@ export function SwapTransactions({
 
                 {/* Signature */}
                 <div className="flex-1 text-center min-w-0">
-                  <p className="truncate font-data text-xs text-[#d8d3ea]">{formatAddress(tx.signature)}</p>
+                  <p className="truncate font-data text-xs text-[#A6ADBC]">{formatAddress(tx.signature)}</p>
                 </div>
 
                 {/* Date/Time */}
                 <div className="flex-1 text-center min-w-0">
-                  <p className="truncate text-xs text-[#d8d3ea]">
+                  <p className="font-data truncate text-xs tabular-nums text-[#A6ADBC]">
                     {formatDate(tx.date)}
                   </p>
                 </div>
 
                 {/* Block */}
                 <div className="flex-1 text-center">
-                  <p className="text-white text-sm font-semibold">{formatBlock(tx.block)}</p>
+                  <p className="font-data text-[#F3F1EC] text-sm font-semibold tabular-nums">{formatBlock(tx.block)}</p>
                 </div>
 
                 {/* External Link */}
                 <div className="flex-shrink-0">
-                  <ExternalLink className="w-4 h-4 text-[#8f88a9] transition-colors hover:text-white" />
+                  <ExternalLink className="w-4 h-4 text-[#6E7687] transition-colors group-hover:text-[#E6B85C]" />
                 </div>
                 </div>
             </a>
@@ -313,18 +313,18 @@ export function SwapTransactions({
         </div>
       </>
         ) : null}
-        <div className="mt-4 flex items-center justify-between gap-3">
-          <div className="text-xs text-[#a8a1bf]">{pageSize} per page</div>
-          <div className="flex items-center gap-2">
+        <div className="mt-5 flex items-center justify-between gap-3 border-t border-[rgba(232,236,244,0.08)] pt-4">
+          <div className="font-data text-xs tabular-nums text-[#6E7687]">{pageSize} per page</div>
+          <div className="flex items-center gap-1.5">
             {throttleActive ? (
-              <div className="text-xs text-purple-300 mr-1">
+              <div className="font-data text-xs tabular-nums text-[#E6B85C] mr-1.5">
                 You can click in {throttleSeconds}s
               </div>
             ) : null}
             <Button
               variant="ghost"
               size="icon"
-              className="h-8 w-8 rounded-xl hover:bg-white/5 hover:text-white transition-colors hover:cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-[#8f88a9]"
+              className="h-8 w-8 rounded-xl text-[#A6ADBC] hover:bg-[#232936] hover:text-[#F3F1EC] transition-colors hover:cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-[#6E7687]"
               onClick={() => onPageChange(1)}
               disabled={page === 1 || isLoading || throttleActive}
             >
@@ -333,7 +333,7 @@ export function SwapTransactions({
             <Button
               variant="ghost"
               size="icon"
-              className="h-8 w-8 rounded-xl hover:bg-white/5 hover:text-white transition-colors hover:cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-[#8f88a9]"
+              className="h-8 w-8 rounded-xl text-[#A6ADBC] hover:bg-[#232936] hover:text-[#F3F1EC] transition-colors hover:cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-[#6E7687]"
               onClick={() => onPageChange(Math.max(1, page - 1))}
               disabled={page === 1 || isLoading || throttleActive}
             >
@@ -345,10 +345,10 @@ export function SwapTransactions({
                 variant="ghost"
                 size="icon"
                 className={cn(
-                  "h-8 w-8 text-xs disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-gray-400",
+                  "font-data h-8 w-8 rounded-xl text-xs tabular-nums disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-[#6E7687]",
                   p === page
-                    ? "bg-purple-600 text-white hover:bg-purple-500"
-                    : "text-gray-300 hover:bg-gray-800 hover:text-white hover:cursor-pointer"
+                    ? "bg-[#E6B85C] font-semibold text-[#0B0D11] hover:bg-[#F5D58E] hover:text-[#0B0D11]"
+                    : "text-[#A6ADBC] hover:bg-[#232936] hover:text-[#F3F1EC] hover:cursor-pointer"
                 )}
                 onClick={() => onPageChange(p)}
                 disabled={isLoading || throttleActive}
@@ -359,7 +359,7 @@ export function SwapTransactions({
             <Button
               variant="ghost"
               size="icon"
-              className="h-8 w-8 hover:bg-gray-800 hover:text-white transition-colors hover:cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-gray-400"
+              className="h-8 w-8 rounded-xl text-[#A6ADBC] hover:bg-[#232936] hover:text-[#F3F1EC] transition-colors hover:cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-[#6E7687]"
               onClick={() => onPageChange(page + 1)}
               disabled={!hasMore || isLoading || throttleActive}
             >

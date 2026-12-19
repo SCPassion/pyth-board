@@ -1,6 +1,6 @@
 # Pyth Board
 
-Pyth Board is an independent, read-only community dashboard for PYTH staking, token activity, DAO reserves, protocol revenue, and news. It is a personal, unofficial project and is not affiliated with or endorsed by the Pyth Data Association, Douro Labs, the Pythian Council, or Pyth Network data publishers. Figures can be incomplete, delayed, or incorrect and are not financial advice. Verify important information with official sources.
+Pyth Board is an independent, read-only community dashboard for PYTH staking, token activity, DAO reserves, and protocol revenue. It is a personal, unofficial project and is not affiliated with or endorsed by the Pyth Data Association, Douro Labs, the Pythian Council, or Pyth Network data publishers. Figures can be incomplete, delayed, or incorrect and are not financial advice. Verify important information with official sources.
 
 Current app version: **0.7.0**.
 
@@ -13,8 +13,7 @@ Current app version: **0.7.0**.
 | `/reserve` | DAO Treasury and Pythian Council Ops balances, tracked asset valuations, PYTH swaps, buyback metrics, and reserve history. |
 | `/revenue` | Douro Labs reports from the Pyth forum: DAO distributions, revenue trends, product breakdowns, and a report archive. |
 | `/growth` | Daily price-feed counts by status; native PYTH holder counts and top-100 balance changes; governance staker counts, top stakes, and unstaking cooldowns. |
-| `/activity` | Beta: live Solana DEX trading activity for `$PYTH` across tracked Orca, Raydium, and Meteora pools, with buy/sell flows, whale filters, top net traders, venues, and execution details. |
-| `/news` | Weekly Pyth digest and archive when digests are available. |
+| `/activity` | Live Solana DEX trading activity for `$PYTH` across tracked Orca, Raydium, and Meteora pools, with buy/sell flows, whale filters, top net traders, venues, and execution details. |
 | `/about` | Project disclosures, data limitations, and voluntary community support. |
 
 The desktop header also shows the network-wide governance stake independently of tracked wallets, plus SOL and PYTH prices and 24-hour changes. The layout supports mobile screens, and the site includes a web manifest and install prompt.
@@ -47,7 +46,7 @@ See [docs/pyth-trading-activity.md](docs/pyth-trading-activity.md) for the compl
 
 - Governance positions come from the Pyth staking SDK and Solana RPC through server actions. Wallet totals include active, warming up, and pending or active unstaking positions across all owned accounts; OIS and fully unlocked positions are excluded. Legacy saved wallets retain their names and addresses, but cached OIS balances are discarded before refreshing governance data. Tracked wallet addresses are stored in browser `localStorage`; the site does not request wallet signing or store private keys.
 - Reserve balances and swaps come from tracked Solana accounts. Convex jobs maintain reserve holdings and hourly buyback snapshots.
-- Revenue reports come from the Pyth forum and are synced to Convex. A scheduled job generates the weekly news digest.
+- Revenue reports come from the Pyth forum and are synced to Convex.
 - Growth uses scheduled holder and governance staker collections. Trading Activity ingests live Solana DEX swaps via Helius Raw Webhooks into Convex, backed by scheduled pool discovery, incremental rollups, and reconciliation.
 - The SOL/PYTH header ticker uses DefiLlama current and historical prices. Other market views may use separate price sources.
 
@@ -55,7 +54,7 @@ Third-party APIs, RPC availability, collection schedules, and supported asset li
 
 ## Convex integration
 
-Native holder, governance staker, price-feed, reserve holding, and Douro report jobs run daily, buyback metrics run hourly, and the news digest runs weekly. The native-holder collector retries transient Solana RPC failures on the same page and writes no partial snapshot when a scan fails. Its top-100 ranking is stored with the daily holder count; separate indexed snapshot and latest-leaderboard tables serve comparisons without scanning the full holder population on every page load.
+Native holder, governance staker, price-feed, reserve holding, and Douro report jobs run daily, and buyback metrics run hourly. The native-holder collector retries transient Solana RPC failures on the same page and writes no partial snapshot when a scan fails. Its top-100 ranking is stored with the daily holder count; separate indexed snapshot and latest-leaderboard tables serve comparisons without scanning the full holder population on every page load.
 
 Selecting a holder bubble shows that wallet’s daily PYTH balance history for the selected comparison period. The history query reads at most 31 retained daily ranking snapshots and runs only while a wallet is selected. It adds no collection jobs or RPC requests. History ends at the latest successful collection even if collection is paused or overdue; missing dates, owners outside the daily top 100, and incompatible collection baselines remain gaps. Tooltips and the expandable balance table preserve exact token amounts. Tests use `convex-test` locally and do not require resuming a paused development deployment. Deploy the new `pythHolderRankings:history` query with the frontend when the cloud is ready.
 
@@ -67,11 +66,10 @@ Trading Activity uses the HTTP webhook endpoint (`POST /helius/pyth-trades`) alo
 
 The canonical production site is `https://pyth.scptech.xyz`. Page titles,
 descriptions, keywords, canonical URLs, JSON-LD structured data (`WebSite`,
-`Organization`, `WebPage`, `BreadcrumbList`, and `NewsArticle`), and social
-metadata are defined in `lib/seo.ts`. Public routes—including `/revenue`,
-`/news`, `/about`, and permanent weekly digest pages at `/news/[weekKey]`—are
-server-rendered so search crawlers receive full HTML on first load. `/sitemap.xml`
-lists all public pages alongside dynamic `/news/[weekKey]` entries with
+`Organization`, `WebPage`, and `BreadcrumbList`), and social
+metadata are defined in `lib/seo.ts`. Public routes—including `/revenue` and
+`/about`—are server-rendered so search crawlers receive full HTML on first load. `/sitemap.xml`
+lists all public pages with
 `changeFrequency` and `priority`, while `/robots.txt` allows crawling (excluding
 `/api/`) and points to the sitemap. Growth's `?preview=sample` view and Vercel
 preview deployments use `noindex` (with preview deployments also disallowed in
@@ -80,7 +78,7 @@ fetching, calculations, charts, or page interactions.
 
 After deployment, verify `pyth.scptech.xyz` in Google Search Console, submit
 `https://pyth.scptech.xyz/sitemap.xml`, and inspect the home, reserve, revenue,
-growth, activity, and news URLs to request indexing. Search Console verification
+growth, and activity URLs to request indexing. Search Console verification
 requires the site owner's account and either the requested DNS record or
 verification tag. Submission does not guarantee indexing or rankings.
 

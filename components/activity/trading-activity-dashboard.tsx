@@ -276,25 +276,25 @@ function formatRelativeTime(ms: number, nowMs: number): string {
 function kindBadgeClass(kind: TradeKind): string {
   switch (kind) {
     case "BUY":
-      return "border-cyan-300/35 bg-cyan-300/15 text-cyan-200";
+      return "border-[#4FD1C5]/35 bg-[#4FD1C5]/14 text-[#8CE6DD]";
     case "SELL":
-      return "border-rose-300/35 bg-rose-300/15 text-rose-200";
+      return "border-[#FB7185]/35 bg-[#FB7185]/14 text-[#FDA4AF]";
     case "ARB":
-      return "border-amber-300/35 bg-amber-300/15 text-amber-200";
+      return "border-[#94A3B8]/35 bg-[#94A3B8]/14 text-[#F3F1EC]";
     case "INTERMEDIATE":
-      return "border-violet-300/35 bg-violet-300/15 text-violet-200";
+      return "border-[#94A3B8]/30 bg-[#94A3B8]/10 text-[#A6ADBC]";
   }
 }
 
 function knownWalletBadgeClass(category: KnownWalletCategory): string {
   switch (category) {
     case "pyth":
-      return "border-violet-300/45 bg-violet-400/20 text-violet-100";
+      return "border-[#E6B85C]/40 bg-[#E6B85C]/14 text-[#F5D58E]";
     case "market-maker":
-      return "border-amber-300/35 bg-amber-300/12 text-amber-200";
+      return "border-[#94A3B8]/35 bg-[#94A3B8]/14 text-[#F3F1EC]";
     case "exchange":
     case "custodian":
-      return "border-white/20 bg-white/[0.08] text-white/80";
+      return "border-[rgba(232,236,244,0.16)] bg-[#232936] text-[#A6ADBC]";
   }
 }
 
@@ -348,55 +348,55 @@ function FlowChartTooltip({
     granularity === "1d" ? formatUtcDay(ts) : formatUtcTime(ts);
 
   return (
-    <div className="min-w-[200px] rounded-xl border border-white/20 bg-[#241b35]/95 px-3.5 py-2.5 font-data text-xs shadow-xl backdrop-blur">
-      <p className="mb-2 border-b border-white/10 pb-1.5 text-[11px] text-white/70">
+    <div className="min-w-[200px] rounded-xl border border-[rgba(232,236,244,0.16)] bg-[#1B202A]/95 px-3.5 py-2.5 font-data text-xs shadow-xl backdrop-blur">
+      <p className="mb-2 border-b border-[rgba(232,236,244,0.08)] pb-1.5 text-[11px] text-[#A6ADBC]">
         {formattedTime} UTC
       </p>
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-4">
-          <span className="flex items-center gap-1.5 text-cyan-200">
-            <span className="h-2 w-2 rounded-full bg-cyan-300" />
+          <span className="flex items-center gap-1.5 text-[#8CE6DD]">
+            <span className="h-2 w-2 rounded-full bg-[#4FD1C5]" />
             Buy
           </span>
-          <span className="tabular-nums text-white">
+          <span className="tabular-nums text-[#F3F1EC]">
             {formatChartTooltipValue(point.buy, unit)}
           </span>
         </div>
         <div className="flex items-center justify-between gap-4">
-          <span className="flex items-center gap-1.5 text-rose-300">
-            <span className="h-2 w-2 rounded-full bg-rose-300" />
+          <span className="flex items-center gap-1.5 text-[#FDA4AF]">
+            <span className="h-2 w-2 rounded-full bg-[#FB7185]" />
             Sell
           </span>
-          <span className="tabular-nums text-white">
+          <span className="tabular-nums text-[#F3F1EC]">
             {formatChartTooltipValue(Math.abs(point.sell), unit)}
           </span>
         </div>
-        <div className="flex items-center justify-between gap-4 border-t border-white/10 pt-1.5">
-          <span className="text-white/70">Period Net</span>
+        <div className="flex items-center justify-between gap-4 border-t border-[rgba(232,236,244,0.08)] pt-1.5">
+          <span className="text-[#A6ADBC]">Period Net</span>
           <span
             className={`tabular-nums font-medium ${
-              point.periodNet >= 0 ? "text-cyan-200" : "text-rose-300"
+              point.periodNet >= 0 ? "text-[#4FD1C5]" : "text-[#FB7185]"
             }`}
           >
             {formatChartTooltipValue(point.periodNet, unit, true)}
           </span>
         </div>
         <div className="flex items-center justify-between gap-4">
-          <span className="flex items-center gap-1.5 text-violet-100">
-            <span className="h-0.5 w-2.5 rounded-full bg-[#e9d5ff]" />
+          <span className="flex items-center gap-1.5 text-[#F5D58E]">
+            <span className="h-0.5 w-2.5 rounded-full bg-[#E6B85C]" />
             Cumulative Net
           </span>
-          <span className="tabular-nums font-medium text-[#e9d5ff]">
+          <span className="tabular-nums font-medium text-[#E6B85C]">
             {formatChartTooltipValue(point.cumulativeNet, unit, true)}
           </span>
         </div>
         {includeNonDirectional && point.nonDirectional > 0 && (
-          <div className="flex items-center justify-between gap-4 border-t border-white/10 pt-1.5">
-            <span className="flex items-center gap-1.5 text-violet-200">
-              <span className="h-2 w-2 rounded-full bg-violet-300" />
+          <div className="flex items-center justify-between gap-4 border-t border-[rgba(232,236,244,0.08)] pt-1.5">
+            <span className="flex items-center gap-1.5 text-[#94A3B8]">
+              <span className="h-2 w-2 rounded-full bg-[#94A3B8]" />
               Arb / Routed
             </span>
-            <span className="tabular-nums text-white/85">
+            <span className="tabular-nums text-[#F3F1EC]">
               {formatChartTooltipValue(point.nonDirectional, unit)}
             </span>
           </div>
@@ -441,7 +441,7 @@ function formatTraderUsdSub(row: {
 type TradeRow = LiveTradeRow;
 
 const panelClass =
-  "rounded-2xl border border-white/10 bg-white/[0.025] p-5 sm:p-6";
+  "rounded-2xl border border-[rgba(232,236,244,0.08)] bg-[#151921] p-5 shadow-[0_20px_50px_rgba(4,6,10,0.3)] sm:p-6";
 
 const SIM_INTERVAL_MS: Record<SimPreset, number> = {
   quiet: 4_500,
@@ -1063,7 +1063,7 @@ export function TradingActivityDashboard() {
         ? `${formatSmartUsd(summary.buyUsd)} · ${numFmt.format(summary.buyCount)} ${summary.buyCount === 1 ? "buy" : "buys"}`
         : "Loading…",
       icon: ArrowDownLeft,
-      color: "text-cyan-200",
+      color: "text-[#4FD1C5]",
       tokenSymbol: "PYTH",
     },
     {
@@ -1073,7 +1073,7 @@ export function TradingActivityDashboard() {
         ? `${formatSmartUsd(summary.sellUsd)} · ${numFmt.format(summary.sellCount)} ${summary.sellCount === 1 ? "sell" : "sells"}`
         : "Loading…",
       icon: ArrowUpRight,
-      color: "text-rose-300",
+      color: "text-[#FB7185]",
       tokenSymbol: "PYTH",
     },
     {
@@ -1085,10 +1085,10 @@ export function TradingActivityDashboard() {
       icon: ArrowUpDown,
       color:
         !summary || summary.netPyth === 0
-          ? "text-white"
+          ? "text-[#F3F1EC]"
           : summary.netPyth > 0
-            ? "text-cyan-200"
-            : "text-rose-300",
+            ? "text-[#4FD1C5]"
+            : "text-[#FB7185]",
       tokenSymbol: "PYTH",
     },
     {
@@ -1104,7 +1104,7 @@ export function TradingActivityDashboard() {
           }`
         : "Loading…",
       icon: Activity,
-      color: "text-violet-200",
+      color: "text-[#E6B85C]",
     },
   ];
 
@@ -1178,7 +1178,7 @@ export function TradingActivityDashboard() {
     <div className="space-y-8">
       {/* Live Market Pulse Strip & Controls */}
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2.5 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-xs text-white/75 sm:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2.5 rounded-2xl border border-[rgba(232,236,244,0.08)] bg-[#151921] px-4 py-3 text-xs text-[#A6ADBC] sm:px-5">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <span
               title={statusTooltip}
@@ -1188,26 +1188,26 @@ export function TradingActivityDashboard() {
                 {dotPulseKey > 0 && (
                   <span
                     key={dotPulseKey}
-                    className="pyth-dot-hit absolute inline-flex h-full w-full rounded-full bg-cyan-300/70"
+                    className="pyth-dot-hit absolute inline-flex h-full w-full rounded-full bg-[#4FD1C5]/70"
                   />
                 )}
                 <span
                   className={`relative inline-flex h-2 w-2 rounded-full ${
                     syncState === undefined
-                      ? "bg-white/40"
+                      ? "bg-[#6E7687]"
                       : syncHealthy
-                        ? "bg-cyan-300"
-                        : "bg-amber-300"
+                        ? "bg-[#4FD1C5]"
+                        : "bg-[#E6B85C]"
                   }`}
                 />
               </span>
               <span
                 className={
                   syncState === undefined
-                    ? "text-white/65"
+                    ? "text-[#A6ADBC]"
                     : syncHealthy
-                      ? "text-cyan-200"
-                      : "text-amber-200"
+                      ? "text-[#4FD1C5]"
+                      : "text-[#F5D58E]"
                 }
               >
                 {syncState === undefined
@@ -1221,24 +1221,24 @@ export function TradingActivityDashboard() {
             </span>
 
             {(simMode !== null || simTrades.length > 0) && (
-              <span className="rounded-md border border-amber-300/40 bg-amber-300/15 px-1.5 py-0.5 font-data text-[10px] font-medium uppercase tracking-wider text-amber-200">
+              <span className="rounded-md border border-[#E6B85C]/40 bg-[#E6B85C]/14 px-1.5 py-0.5 font-data text-[10px] font-medium uppercase tracking-wider text-[#F5D58E]">
                 SIM
               </span>
             )}
 
             {latestPriceUsd !== null && (
               <>
-                <span aria-hidden className="hidden text-white/25 sm:inline">
+                <span aria-hidden className="hidden text-[#6E7687]/60 sm:inline">
                   ·
                 </span>
                 <span
-                  className="inline-flex items-center gap-1.5 font-data text-white/60"
+                  className="inline-flex items-center gap-1.5 font-data text-[#A6ADBC]"
                   title="Most recent observed Solana DEX swap execution price"
                 >
                   <TokenIcon symbol="PYTH" size={14} />
                   <span>
                     PYTH DEX{" "}
-                    <span className="font-medium tabular-nums text-white">
+                    <span className="font-medium tabular-nums text-[#F3F1EC]">
                       ${priceFmt.format(latestPriceUsd)}
                     </span>
                   </span>
@@ -1248,15 +1248,15 @@ export function TradingActivityDashboard() {
 
             {displaySlot !== null && (
               <>
-                <span aria-hidden className="hidden text-white/25 sm:inline">
+                <span aria-hidden className="hidden text-[#6E7687]/60 sm:inline">
                   ·
                 </span>
                 <span
-                  className="font-data tabular-nums text-white/60"
+                  className="font-data tabular-nums text-[#A6ADBC]"
                   title="Most recent finalized Solana slot observed"
                 >
                   Slot{" "}
-                  <span className="text-white/90">
+                  <span className="text-[#F3F1EC]">
                     #{numFmt.format(displaySlot)}
                   </span>
                 </span>
@@ -1265,7 +1265,7 @@ export function TradingActivityDashboard() {
 
             {displayIngestLagMs !== null && (
               <span
-                className="rounded-md border border-cyan-300/25 bg-cyan-300/10 px-1.5 py-0.5 font-data text-[10px] tabular-nums text-cyan-200"
+                className="rounded-md border border-[#4FD1C5]/28 bg-[#4FD1C5]/10 px-1.5 py-0.5 font-data text-[10px] tabular-nums text-[#8CE6DD]"
                 title="Solana block finalization to screen delivery latency (server-measured UTC)"
               >
                 ~{(displayIngestLagMs / 1000).toFixed(1)}s from chain
@@ -1274,51 +1274,51 @@ export function TradingActivityDashboard() {
 
             {trackingSince !== null && (
               <>
-                <span aria-hidden className="hidden text-white/25 sm:inline">
+                <span aria-hidden className="hidden text-[#6E7687]/60 sm:inline">
                   ·
                 </span>
                 <span
-                  className="font-data text-white/60"
+                  className="font-data text-[#A6ADBC]"
                   title={`Earliest indexed activity: ${formatUtcFull(trackingSince)} UTC`}
                 >
                   Tracking since{" "}
-                  <span className="text-white/90">
+                  <span className="text-[#F3F1EC]">
                     {formatUtcDateWithYear(trackingSince)}
                   </span>
                 </span>
               </>
             )}
 
-            <span aria-hidden className="hidden text-white/25 sm:inline">
+            <span aria-hidden className="hidden text-[#6E7687]/60 sm:inline">
               ·
             </span>
             <span
-              className="font-data text-white/60"
+              className="font-data text-[#A6ADBC]"
               title={`${numFmt.format(syncState?.totalTradesStored ?? 0)} total trades indexed across active Solana pools`}
             >
               {syncState?.trackedPoolCount ?? 0} pools
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 font-data text-[11px] text-white/55">
+          <div className="flex flex-wrap items-center gap-2.5 font-data text-[11px] text-[#6E7687]">
             {showSimControls && (
               <div
-                className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-white/15 bg-[#1a1328]/80 px-1.5 py-0.5 font-data text-[10px]"
+                className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-[rgba(232,236,244,0.12)] bg-[#101318] px-1.5 py-0.5 font-data text-[10px]"
                 role="group"
                 aria-label="Top strip live simulator"
               >
-                <span className="px-1 text-white/50">Dev Test:</span>
+                <span className="px-1 text-[#6E7687]">Dev Test:</span>
                 <button
                   type="button"
                   onClick={() => handleInjectSingleSwap("BUY")}
-                  className="rounded px-1.5 py-0.5 text-cyan-200 transition-colors hover:bg-cyan-300/15"
+                  className="rounded px-1.5 py-0.5 text-[#8CE6DD] transition-colors hover:bg-[#4FD1C5]/15"
                 >
                   +Buy
                 </button>
                 <button
                   type="button"
                   onClick={() => handleInjectSingleSwap("SELL")}
-                  className="rounded px-1.5 py-0.5 text-rose-200 transition-colors hover:bg-rose-300/15"
+                  className="rounded px-1.5 py-0.5 text-[#FDA4AF] transition-colors hover:bg-[#FB7185]/15"
                 >
                   +Sell
                 </button>
@@ -1335,8 +1335,8 @@ export function TradingActivityDashboard() {
                     aria-pressed={simMode === preset.id}
                     className={`rounded px-1.5 py-0.5 transition-colors ${
                       simMode === preset.id
-                        ? "bg-amber-300/25 text-amber-100"
-                        : "text-white/65 hover:bg-white/10 hover:text-white"
+                        ? "bg-[#E6B85C]/20 text-[#F5D58E]"
+                        : "text-[#A6ADBC] hover:bg-[#232936] hover:text-[#F3F1EC]"
                     }`}
                   >
                     {preset.label}
@@ -1346,7 +1346,7 @@ export function TradingActivityDashboard() {
                   <button
                     type="button"
                     onClick={handleStopSim}
-                    className="rounded px-1.5 py-0.5 text-rose-200 transition-colors hover:bg-rose-300/20"
+                    className="rounded px-1.5 py-0.5 text-[#FDA4AF] transition-colors hover:bg-[#FB7185]/20"
                   >
                     Stop
                   </button>
@@ -1362,10 +1362,10 @@ export function TradingActivityDashboard() {
                   })
                 }
                 title={`Filter tape for ${lastNotableFlow.knownWalletLabel ?? shortAddr(lastNotableFlow.trader)}`}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300/35 bg-amber-300/10 px-2 py-0.5 text-[10px] text-amber-100 transition-colors hover:bg-amber-300/20"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E6B85C]/35 bg-[#E6B85C]/12 px-2 py-0.5 text-[10px] text-[#F5D58E] transition-colors hover:bg-[#E6B85C]/20"
               >
                 <span
-                  className="h-1.5 w-1.5 rounded-full bg-amber-300"
+                  className="h-1.5 w-1.5 rounded-full bg-[#E6B85C]"
                   aria-hidden
                 />
                 <span>
@@ -1377,11 +1377,11 @@ export function TradingActivityDashboard() {
                 </span>
               </button>
             )}
-            {syncMessage && <span className="text-cyan-200">{syncMessage}</span>}
+            {syncMessage && <span className="text-[#8CE6DD]">{syncMessage}</span>}
             {lastTradeAt !== null && (
               <span title={`${formatUtcFull(lastTradeAt)} UTC`}>
                 Last trade{" "}
-                <span className="text-white/85">
+                <span className="text-[#A6ADBC]">
                   {formatRelativeTime(lastTradeAt, nowMs)}
                 </span>
               </span>
@@ -1392,7 +1392,7 @@ export function TradingActivityDashboard() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
             <div
-              className="flex flex-wrap gap-1 rounded-xl border border-white/15 bg-white/[0.025] p-1"
+              className="flex flex-wrap gap-1 rounded-xl border border-[rgba(232,236,244,0.12)] bg-[#101318] p-1"
               role="group"
               aria-label="Time window"
             >
@@ -1407,8 +1407,8 @@ export function TradingActivityDashboard() {
                   aria-pressed={activeWindow === w.id}
                   className={`rounded-lg px-3 py-1.5 font-data text-xs font-medium transition-colors ${
                     activeWindow === w.id
-                      ? "bg-white/15 text-white"
-                      : "text-white/65 hover:bg-white/5 hover:text-white"
+                      ? "bg-[#232936] text-[#F3F1EC]"
+                      : "text-[#A6ADBC] hover:bg-[#1B202A] hover:text-[#F3F1EC]"
                   }`}
                 >
                   {w.label}
@@ -1419,11 +1419,11 @@ export function TradingActivityDashboard() {
             {isPartialWindow && trackingSince !== null && (
               <span
                 title={`The ${activeWindow} window starts before tracking began on ${formatUtcDateWithYear(trackingSince)} UTC. Totals reflect indexed data since that date.`}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300/30 bg-amber-300/10 px-3 py-1.5 font-data text-[11px] text-amber-200"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#E6B85C]/30 bg-[#E6B85C]/10 px-3 py-1.5 font-data text-[11px] text-[#F5D58E]"
               >
                 <span
                   aria-hidden
-                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300"
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#E6B85C]"
                 />
                 Partial window · tracking since{" "}
                 {formatUtcDateWithYear(trackingSince)}
@@ -1433,7 +1433,7 @@ export function TradingActivityDashboard() {
 
           <div className="flex flex-wrap items-center gap-2">
             <div
-              className="flex gap-1 rounded-xl border border-white/15 bg-white/[0.025] p-1"
+              className="flex gap-1 rounded-xl border border-[rgba(232,236,244,0.12)] bg-[#101318] p-1"
               role="group"
               aria-label="Trade classification scope"
             >
@@ -1444,8 +1444,8 @@ export function TradingActivityDashboard() {
                 title="Excludes MEV arbitrage & multi-hop routing to isolate real buyer/seller demand"
                 className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                   !includeNonDirectional
-                    ? "bg-cyan-300/20 text-cyan-100"
-                    : "text-white/65 hover:bg-white/5 hover:text-white"
+                    ? "border border-[#4FD1C5]/40 bg-[#4FD1C5]/16 text-[#8CE6DD]"
+                    : "border border-transparent text-[#A6ADBC] hover:bg-[#1B202A] hover:text-[#F3F1EC]"
                 }`}
               >
                 Directional only
@@ -1457,8 +1457,8 @@ export function TradingActivityDashboard() {
                 title="Includes atomic MEV arbitrage and multi-hop routed volume alongside directional buys and sells"
                 className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                   includeNonDirectional
-                    ? "bg-violet-300/20 text-violet-100"
-                    : "text-white/65 hover:bg-white/5 hover:text-white"
+                    ? "border border-[#94A3B8]/40 bg-[#94A3B8]/18 text-[#F3F1EC]"
+                    : "border border-transparent text-[#A6ADBC] hover:bg-[#1B202A] hover:text-[#F3F1EC]"
                 }`}
               >
                 Include Arb &amp; Routed
@@ -1472,7 +1472,7 @@ export function TradingActivityDashboard() {
               disabled={isTriggering}
               aria-label="Refresh activity"
               title="Force sync check"
-              className="h-9 w-9 rounded-xl border-white/15 bg-white/[0.03] text-white/70 hover:bg-white/10 hover:text-white"
+              className="h-9 w-9 rounded-xl border-[rgba(232,236,244,0.12)] bg-[#151921] text-[#A6ADBC] hover:border-[#4FD1C5]/40 hover:bg-[#1B202A] hover:text-[#F3F1EC]"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${isTriggering ? "animate-spin" : ""}`}
@@ -1488,9 +1488,9 @@ export function TradingActivityDashboard() {
           {metrics.map((m) => (
             <div
               key={m.label}
-              className="rounded-2xl border border-white/10 bg-white/[0.035] px-4 py-5 sm:px-5"
+              className="rounded-2xl border border-[rgba(232,236,244,0.08)] bg-[#151921] px-4 py-5 sm:px-5"
             >
-              <div className="flex items-center justify-between gap-2 text-xs text-white/60">
+              <div className="flex items-center justify-between gap-2 text-xs text-[#A6ADBC]">
                 <span>{m.label}</span>
                 <m.icon className={`h-4 w-4 ${m.color}`} />
               </div>
@@ -1500,7 +1500,7 @@ export function TradingActivityDashboard() {
                 {m.tokenSymbol && <TokenIcon symbol={m.tokenSymbol} size={20} />}
                 <span>{m.value}</span>
               </p>
-              <p className="mt-1.5 font-data text-[11px] tabular-nums text-white/55">
+              <p className="mt-1.5 font-data text-[11px] tabular-nums text-[#6E7687]">
                 {m.sub}
               </p>
             </div>
@@ -1508,17 +1508,17 @@ export function TradingActivityDashboard() {
         </div>
 
         {/* Buy vs Sell Pressure Split Bar */}
-        <div className="rounded-2xl border border-white/10 bg-white/[0.025] px-4 py-3.5 sm:px-5">
+        <div className="rounded-2xl border border-[rgba(232,236,244,0.08)] bg-[#151921] px-4 py-3.5 sm:px-5">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 font-data text-xs">
             <div className="flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-cyan-300" aria-hidden />
-              <span className="font-medium tabular-nums text-cyan-200">
+              <span className="h-2 w-2 rounded-full bg-[#4FD1C5]" aria-hidden />
+              <span className="font-medium tabular-nums text-[#8CE6DD]">
                 {hasDirectionalFlow
                   ? `${buyPressurePct.toFixed(1)}% Buy`
                   : "0% Buy"}
               </span>
               {summary && (
-                <span className="text-[11px] text-white/50">
+                <span className="text-[11px] text-[#6E7687]">
                   {numFmt.format(summary.buyCount)}{" "}
                   {summary.buyCount === 1 ? "buy" : "buys"}
                 </span>
@@ -1532,15 +1532,15 @@ export function TradingActivityDashboard() {
                   : "hidden items-center gap-2 sm:inline-flex"
               }
             >
-              <span className="hidden text-[10px] uppercase tracking-[0.2em] text-white/45 sm:inline">
+              <span className="hidden text-[10px] uppercase tracking-[0.2em] text-[#6E7687] sm:inline">
                 Buy vs Sell Pressure
               </span>
               {liveStream.sessionCount > 0 && (
                 <span
                   className={`rounded-md border px-1.5 py-0.5 text-[10px] tabular-nums ${
                     liveStream.sessionDeltaPyth >= 0
-                      ? "border-cyan-300/30 bg-cyan-300/10 text-cyan-200"
-                      : "border-rose-300/30 bg-rose-300/10 text-rose-200"
+                      ? "border-[#4FD1C5]/30 bg-[#4FD1C5]/10 text-[#8CE6DD]"
+                      : "border-[#FB7185]/30 bg-[#FB7185]/10 text-[#FDA4AF]"
                   }`}
                 >
                   Session:{" "}
@@ -1553,8 +1553,8 @@ export function TradingActivityDashboard() {
                   key={impactChip.key}
                   className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium tabular-nums ${
                     impactChip.side === "BUY"
-                      ? "border-cyan-300/45 bg-cyan-300/15 text-cyan-100"
-                      : "border-rose-300/45 bg-rose-300/15 text-rose-100"
+                      ? "border-[#4FD1C5]/45 bg-[#4FD1C5]/15 text-[#8CE6DD]"
+                      : "border-[#FB7185]/45 bg-[#FB7185]/15 text-[#FDA4AF]"
                   }`}
                 >
                   {impactChip.side === "BUY"
@@ -1566,17 +1566,17 @@ export function TradingActivityDashboard() {
 
             <div className="ml-auto flex items-center gap-2 sm:ml-0">
               {summary && (
-                <span className="text-[11px] text-white/50">
+                <span className="text-[11px] text-[#6E7687]">
                   {numFmt.format(summary.sellCount)}{" "}
                   {summary.sellCount === 1 ? "sell" : "sells"}
                 </span>
               )}
-              <span className="font-medium tabular-nums text-rose-300">
+              <span className="font-medium tabular-nums text-[#FDA4AF]">
                 {hasDirectionalFlow
                   ? `${sellPressurePct.toFixed(1)}% Sell`
                   : "0% Sell"}
               </span>
-              <span className="h-2 w-2 rounded-full bg-rose-300" aria-hidden />
+              <span className="h-2 w-2 rounded-full bg-[#FB7185]" aria-hidden />
             </div>
           </div>
 
@@ -1589,21 +1589,21 @@ export function TradingActivityDashboard() {
                 : "No directional buy or sell flow in selected window"
             }
           >
-            <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-white/10">
+            <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-[#232936]">
               {hasDirectionalFlow && (
                 <>
                   <div
                     className="absolute inset-y-0 left-0 w-full origin-left transition-transform duration-500 ease-out"
                     style={{
                       transform: `scaleX(${visualBuyPct / 100})`,
-                      background: "linear-gradient(90deg, #22d3ee, #67e8f9)",
+                      background: "linear-gradient(90deg, #4FD1C5, #8CE6DD)",
                     }}
                   />
                   <div
                     className="absolute inset-y-0 right-0 w-full origin-right transition-transform duration-500 ease-out"
                     style={{
                       transform: `scaleX(${visualSellPct / 100})`,
-                      background: "linear-gradient(90deg, #fda4af, #fb7185)",
+                      background: "linear-gradient(90deg, #FDA4AF, #FB7185)",
                     }}
                   />
                 </>
@@ -1615,10 +1615,10 @@ export function TradingActivityDashboard() {
                 aria-hidden
                 className={`pointer-events-none absolute top-1/2 z-10 h-4 w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full transition-[left,background-color,box-shadow,transform] duration-500 ease-out ${
                   dividerFlare === "BUY"
-                    ? "scale-y-125 bg-cyan-100 shadow-[0_0_16px_4px_rgba(103,232,249,0.95)]"
+                    ? "scale-y-125 bg-[#8CE6DD] shadow-[0_0_16px_4px_rgba(79,209,197,0.85)]"
                     : dividerFlare === "SELL"
-                      ? "scale-y-125 bg-rose-100 shadow-[0_0_16px_4px_rgba(253,164,175,0.95)]"
-                      : "bg-white/90 shadow-[0_0_8px_rgba(255,255,255,0.5)]"
+                      ? "scale-y-125 bg-[#FDA4AF] shadow-[0_0_16px_4px_rgba(251,113,133,0.85)]"
+                      : "bg-[#F3F1EC] shadow-[0_0_8px_rgba(243,241,236,0.45)]"
                 }`}
                 style={{ left: `${visualBuyPct}%` }}
               />
@@ -1647,15 +1647,15 @@ export function TradingActivityDashboard() {
                   <span
                     className={`absolute top-1/2 h-[3px] w-14 -translate-y-1/2 rounded-full ${
                       orb.side === "BUY"
-                        ? "right-1/2 bg-gradient-to-r from-transparent via-cyan-300/80 to-white"
-                        : "left-1/2 bg-gradient-to-l from-transparent via-rose-300/80 to-white"
+                        ? "right-1/2 bg-gradient-to-r from-transparent via-[#4FD1C5]/80 to-[#F3F1EC]"
+                        : "left-1/2 bg-gradient-to-l from-transparent via-[#FB7185]/80 to-[#F3F1EC]"
                     }`}
                   />
                   <span
                     className={`relative block h-3 w-3 rounded-full ${
                       orb.side === "BUY"
-                        ? "bg-cyan-100 shadow-[0_0_14px_4px_rgba(103,232,249,0.95)]"
-                        : "bg-rose-100 shadow-[0_0_14px_4px_rgba(253,164,175,0.95)]"
+                        ? "bg-[#8CE6DD] shadow-[0_0_14px_4px_rgba(79,209,197,0.9)]"
+                        : "bg-[#FDA4AF] shadow-[0_0_14px_4px_rgba(251,113,133,0.9)]"
                     }`}
                   />
                 </div>
@@ -1673,7 +1673,7 @@ export function TradingActivityDashboard() {
         />
         <div className={panelClass}>
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-            <p className="font-data text-xs text-white/55">
+            <p className="font-data text-xs text-[#A6ADBC]">
               Interval:{" "}
               {overview?.granularity === "5m"
                 ? "5-minute"
@@ -1688,33 +1688,33 @@ export function TradingActivityDashboard() {
             </p>
 
             <div className="flex flex-wrap items-center gap-4">
-              <div className="flex flex-wrap items-center gap-4 text-xs text-white/75">
-                <span className="flex items-center gap-1.5 text-cyan-200">
-                  <span className="h-2 w-2 rounded-full bg-cyan-300" />
+              <div className="flex flex-wrap items-center gap-4 text-xs text-[#A6ADBC]">
+                <span className="flex items-center gap-1.5 text-[#8CE6DD]">
+                  <span className="h-2 w-2 rounded-full bg-[#4FD1C5]" />
                   Buys
                 </span>
-                <span className="flex items-center gap-1.5 text-rose-300">
-                  <span className="h-2 w-2 rounded-full bg-rose-300" />
+                <span className="flex items-center gap-1.5 text-[#FDA4AF]">
+                  <span className="h-2 w-2 rounded-full bg-[#FB7185]" />
                   Sells
                 </span>
-                <span className="flex items-center gap-1.5 text-[#e9d5ff]">
+                <span className="flex items-center gap-1.5 text-[#F5D58E]">
                   <span
                     className="inline-block h-[2px] w-3.5 rounded-full"
-                    style={{ backgroundColor: "#e9d5ff" }}
+                    style={{ backgroundColor: "#E6B85C" }}
                     aria-hidden
                   />
                   Cumulative Net
                 </span>
                 {includeNonDirectional && (
-                  <span className="flex items-center gap-1.5 text-violet-200">
-                    <span className="h-2 w-2 rounded-full bg-violet-300" />
+                  <span className="flex items-center gap-1.5 text-[#94A3B8]">
+                    <span className="h-2 w-2 rounded-full bg-[#94A3B8]" />
                     Arb / Routed
                   </span>
                 )}
               </div>
 
               <div
-                className="flex gap-0.5 rounded-lg border border-white/15 bg-white/[0.025] p-0.5"
+                className="flex gap-0.5 rounded-lg border border-[rgba(232,236,244,0.12)] bg-[#101318] p-0.5"
                 role="group"
                 aria-label="Flow chart unit"
               >
@@ -1731,8 +1731,8 @@ export function TradingActivityDashboard() {
                     aria-pressed={chartUnit === unitOption.id}
                     className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-data text-[11px] font-medium transition-colors ${
                       chartUnit === unitOption.id
-                        ? "bg-white/15 text-white"
-                        : "text-white/60 hover:text-white"
+                        ? "bg-[#232936] text-[#F3F1EC]"
+                        : "text-[#A6ADBC] hover:text-[#F3F1EC]"
                     }`}
                   >
                     {unitOption.id === "pyth" && (
@@ -1759,12 +1759,12 @@ export function TradingActivityDashboard() {
                 >
                   <CartesianGrid
                     vertical={false}
-                    stroke="rgba(255,255,255,0.08)"
+                    stroke="rgba(232,236,244,0.08)"
                   />
                   <ReferenceLine
                     yAxisId="flow"
                     y={0}
-                    stroke="rgba(255,255,255,0.38)"
+                    stroke="rgba(232,236,244,0.28)"
                   />
                   <XAxis
                     dataKey="time"
@@ -1774,7 +1774,7 @@ export function TradingActivityDashboard() {
                         : formatUtcTime
                     }
                     minTickGap={45}
-                    tick={{ fill: "#b8b4c6", fontSize: 11 }}
+                    tick={{ fill: "#A6ADBC", fontSize: 11 }}
                   />
                   <YAxis
                     yAxisId="flow"
@@ -1783,7 +1783,7 @@ export function TradingActivityDashboard() {
                     tickFormatter={(v) =>
                       formatChartAxisValue(Number(v), chartUnit)
                     }
-                    tick={{ fill: "#b8b4c6", fontSize: 11 }}
+                    tick={{ fill: "#A6ADBC", fontSize: 11 }}
                     width={58}
                   />
                   <YAxis
@@ -1794,7 +1794,7 @@ export function TradingActivityDashboard() {
                     tickFormatter={(v) =>
                       formatChartAxisValue(Number(v), chartUnit)
                     }
-                    tick={{ fill: "#d8c7f7", fontSize: 11 }}
+                    tick={{ fill: "#E6B85C", fontSize: 11 }}
                     width={58}
                   />
                   <Tooltip
@@ -1811,7 +1811,7 @@ export function TradingActivityDashboard() {
                     name={chartUnit === "usd" ? "Bought USD" : "Bought PYTH"}
                     dataKey="buy"
                     stackId="directional"
-                    fill="#67e8f9"
+                    fill="#4FD1C5"
                     radius={[3, 3, 0, 0]}
                     isAnimationActive={false}
                   />
@@ -1820,7 +1820,7 @@ export function TradingActivityDashboard() {
                     name={chartUnit === "usd" ? "Sold USD" : "Sold PYTH"}
                     dataKey="sell"
                     stackId="directional"
-                    fill="#fda4af"
+                    fill="#FB7185"
                     radius={[3, 3, 0, 0]}
                     isAnimationActive={false}
                   />
@@ -1833,7 +1833,7 @@ export function TradingActivityDashboard() {
                           : "Arb & Routed PYTH"
                       }
                       dataKey="nonDirectional"
-                      fill="#c4b5fd"
+                      fill="#94A3B8"
                       radius={[3, 3, 0, 0]}
                       isAnimationActive={false}
                     />
@@ -1843,13 +1843,13 @@ export function TradingActivityDashboard() {
                     type="monotone"
                     dataKey="cumulativeNet"
                     name="Cumulative Net"
-                    stroke="#e9d5ff"
+                    stroke="#E6B85C"
                     strokeWidth={2}
                     dot={false}
                     activeDot={{
                       r: 4,
-                      fill: "#e9d5ff",
-                      stroke: "#241b35",
+                      fill: "#E6B85C",
+                      stroke: "#151921",
                       strokeWidth: 2,
                     }}
                     isAnimationActive={false}
@@ -1858,7 +1858,7 @@ export function TradingActivityDashboard() {
               </ResponsiveContainer>
             </div>
           ) : (
-            <div className="flex min-h-48 items-center justify-center text-sm text-white/55">
+            <div className="flex min-h-48 items-center justify-center text-sm text-[#A6ADBC]">
               {overview === undefined
                 ? "Loading flow chart…"
                 : "No indexed trades in this window yet."}
@@ -1908,16 +1908,18 @@ export function TradingActivityDashboard() {
                       : " · live overlay"}
                 </p>
               </div>
-              <div className="flex gap-1 rounded-lg border border-white/15 p-0.5">
+              <div className="flex gap-1 rounded-lg border border-[rgba(232,236,244,0.12)] bg-[#101318] p-0.5">
                 {(["buyers", "sellers"] as const).map((tab) => (
                   <button
                     key={tab}
                     type="button"
                     onClick={() => setTraderTab(tab)}
-                    className={`rounded-md px-2.5 py-1 text-xs font-medium capitalize ${
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium capitalize transition-colors ${
                       traderTab === tab
-                        ? "bg-white/15 text-white"
-                        : "text-white/60 hover:text-white"
+                        ? tab === "buyers"
+                          ? "bg-[#4FD1C5]/18 text-[#8CE6DD]"
+                          : "bg-[#FB7185]/18 text-[#FDA4AF]"
+                        : "text-[#A6ADBC] hover:text-[#F3F1EC]"
                     }`}
                   >
                     {tab}
@@ -1927,16 +1929,16 @@ export function TradingActivityDashboard() {
             </div>
 
             {breakdown === undefined ? (
-              <p className="py-10 text-center text-sm text-white/55">
+              <p className="py-10 text-center text-sm text-[#A6ADBC]">
                 Loading rankings…
               </p>
             ) : (traderTab === "buyers" ? breakdown.buyers : breakdown.sellers)
                 .length === 0 ? (
-              <p className="py-10 text-center text-sm text-white/55">
+              <p className="py-10 text-center text-sm text-[#A6ADBC]">
                 No directional {traderTab} in this period yet.
               </p>
             ) : (
-              <div className="divide-y divide-white/10">
+              <div className="divide-y divide-[rgba(232,236,244,0.08)]">
                 {(traderTab === "buyers"
                   ? breakdown.buyers
                   : breakdown.sellers
@@ -1949,14 +1951,14 @@ export function TradingActivityDashboard() {
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-data text-white/45">
+                          <span className="font-data tabular-nums text-[#6E7687]">
                             {idx + 1}.
                           </span>
                           <a
                             href={`https://solscan.io/account/${row.trader}`}
                             target="_blank"
                             rel="noreferrer"
-                            className="font-data text-cyan-200 hover:underline"
+                            className="font-data text-[#8CE6DD] hover:underline"
                           >
                             {shortAddr(row.trader)}
                           </a>
@@ -1976,8 +1978,8 @@ export function TradingActivityDashboard() {
                             }
                             className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] transition-colors ${
                               activeTrader === row.trader
-                                ? "border-cyan-300/45 bg-cyan-300/15 text-cyan-200"
-                                : "border-white/15 text-white/65 hover:border-cyan-300/40 hover:text-white"
+                                ? "border-[#4FD1C5]/45 bg-[#4FD1C5]/15 text-[#8CE6DD]"
+                                : "border-[rgba(232,236,244,0.12)] text-[#A6ADBC] hover:border-[#4FD1C5]/45 hover:text-[#F3F1EC]"
                             }`}
                           >
                             {activeTrader === row.trader ? (
@@ -1993,7 +1995,7 @@ export function TradingActivityDashboard() {
                             )}
                           </button>
                         </div>
-                        <p className="mt-1 font-data text-[11px] text-white/50">
+                        <p className="mt-1 font-data text-[11px] tabular-nums text-[#6E7687]">
                           Bought {compactFmt.format(row.buyPyth)} · Sold{" "}
                           {compactFmt.format(row.sellPyth)} ·{" "}
                           {numFmt.format(row.tradeCount)}{" "}
@@ -2003,14 +2005,14 @@ export function TradingActivityDashboard() {
                       <div className="shrink-0 text-right font-data">
                         <p
                           className={`font-medium tabular-nums ${
-                            row.netPyth >= 0 ? "text-cyan-200" : "text-rose-300"
+                            row.netPyth >= 0 ? "text-[#4FD1C5]" : "text-[#FB7185]"
                           }`}
                         >
                           {row.netPyth >= 0 ? "+" : ""}
                           {compactFmt.format(row.netPyth)} PYTH
                         </p>
                         <p
-                          className="text-[11px] tabular-nums text-white/55"
+                          className="text-[11px] tabular-nums text-[#A6ADBC]"
                           title={usdSub.title}
                         >
                           {usdSub.text}
@@ -2025,10 +2027,10 @@ export function TradingActivityDashboard() {
 
           {/* Venues & Tracked Pools */}
           <div className={panelClass}>
-            <h3 className="text-sm font-medium text-white">
+            <h3 className="text-sm font-medium text-[#F3F1EC]">
               Observed venues &amp; routers
             </h3>
-            <p className="mt-0.5 text-xs text-white/50">
+            <p className="mt-0.5 text-xs text-[#6E7687]">
               Volume split in selected window
               {breakdown && !breakdown.venuesExact && breakdown.truncated
                 ? " · bounded to latest 2,000 trades"
@@ -2036,57 +2038,57 @@ export function TradingActivityDashboard() {
             </p>
 
             {breakdown === undefined ? (
-              <p className="py-10 text-center text-sm text-white/55">
+              <p className="py-10 text-center text-sm text-[#A6ADBC]">
                 Loading venue breakdown…
               </p>
             ) : breakdown.venues.length === 0 ? (
-              <p className="py-10 text-center text-sm text-white/55">
+              <p className="py-10 text-center text-sm text-[#A6ADBC]">
                 No venue activity recorded in this window yet.
               </p>
             ) : (
               <div className="mt-4 space-y-5">
-                <div className="divide-y divide-white/10">
+                <div className="divide-y divide-[rgba(232,236,244,0.08)]">
                   {breakdown.venues.slice(0, 6).map((venue) => (
                     <div
                       key={venue.name}
                       className="flex items-center justify-between gap-3 py-2.5 text-xs"
                     >
                       <div>
-                        <span className="font-medium text-white">
+                        <span className="font-medium text-[#F3F1EC]">
                           {venue.name}
                         </span>
-                        <span className="ml-2 font-data text-white/50">
+                        <span className="ml-2 font-data tabular-nums text-[#6E7687]">
                           {numFmt.format(venue.tradeCount)}{" "}
                           {venue.tradeCount === 1 ? "trade" : "trades"}
                         </span>
                       </div>
-                      <div className="text-right font-data">
-                        <span className="text-white">
+                      <div className="text-right font-data tabular-nums">
+                        <span className="text-[#F3F1EC]">
                           {compactFmt.format(venue.pythVolume)} PYTH
                         </span>
-                        <span className="ml-2 text-white/50">
+                        <span className="ml-2 text-[#6E7687]">
                           ${compactFmt.format(venue.usdVolume)}
                         </span>
                       </div>
                     </div>
                   ))}
                   {breakdown.venues.length > 6 && (
-                    <p className="pt-2 font-data text-[11px] text-white/45">
+                    <p className="pt-2 font-data text-[11px] text-[#6E7687]">
                       Showing top 6 of {breakdown.venues.length} observed venues
                     </p>
                   )}
                 </div>
 
                 {breakdown.routers.length > 0 && (
-                  <div className="border-t border-white/10 pt-4">
-                    <p className="mb-2 font-data text-[10px] uppercase tracking-[0.2em] text-white/45">
+                  <div className="border-t border-[rgba(232,236,244,0.08)] pt-4">
+                    <p className="mb-2 font-data text-[10px] uppercase tracking-[0.2em] text-[#6E7687]">
                       Routers / Execution paths
                     </p>
                     <div className="flex flex-wrap gap-2">
                       {breakdown.routers.map((r) => (
                         <span
                           key={r.name}
-                          className="rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1 font-data text-[11px] text-white/80"
+                          className="rounded-lg border border-[rgba(232,236,244,0.1)] bg-[#1B202A] px-2.5 py-1 font-data text-[11px] tabular-nums text-[#A6ADBC]"
                         >
                           {r.name} · {r.tradeCount} (
                           {compactFmt.format(r.pythVolume)} PYTH)
@@ -2102,16 +2104,16 @@ export function TradingActivityDashboard() {
 
         {/* Discovered Pool Inventory */}
         {statusData && statusData.pools.length > 0 && (
-          <details className="rounded-2xl border border-white/10 bg-white/[0.02]">
-            <summary className="cursor-pointer px-5 py-4 text-xs font-medium text-white/80 sm:px-6">
+          <details className="rounded-2xl border border-[rgba(232,236,244,0.08)] bg-[#151921]">
+            <summary className="cursor-pointer px-5 py-4 text-xs font-medium text-[#F3F1EC] sm:px-6">
               Tracked Solana $PYTH pools ({statusData.pools.length} active)
-              <span className="ml-2 text-white/50">
+              <span className="ml-2 text-[#6E7687]">
                 Click to inspect pool addresses &amp; PYTH vaults
               </span>
             </summary>
-            <div className="overflow-x-auto border-t border-white/10 px-5 py-4 sm:px-6">
+            <div className="overflow-x-auto border-t border-[rgba(232,236,244,0.08)] px-5 py-4 sm:px-6">
               <table className="w-full whitespace-nowrap text-left font-data text-xs">
-                <thead className="border-b border-white/10 text-white/50">
+                <thead className="border-b border-[rgba(232,236,244,0.08)] text-[#6E7687]">
                   <tr>
                     <th className="py-2 pr-4 font-normal">DEX / Type</th>
                     <th className="py-2 pr-4 font-normal">Pair</th>
@@ -2122,13 +2124,13 @@ export function TradingActivityDashboard() {
                     <th className="py-2 font-normal">Last Synced</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-white/5">
+                <tbody className="divide-y divide-[rgba(232,236,244,0.06)]">
                   {statusData.pools.map((pool) => (
                     <tr key={pool.poolAddress}>
-                      <td className="py-2.5 pr-4 text-white">
+                      <td className="py-2.5 pr-4 text-[#F3F1EC]">
                         {[pool.dex, pool.poolType].filter(Boolean).join(" ")}
                       </td>
-                      <td className="py-2.5 pr-4 text-white/75">
+                      <td className="py-2.5 pr-4 text-[#A6ADBC]">
                         <span className="inline-flex items-center gap-1.5">
                           <span className="inline-flex items-center -space-x-1">
                             <TokenIcon symbol="PYTH" size={14} />
@@ -2136,7 +2138,7 @@ export function TradingActivityDashboard() {
                               symbol={pool.quoteSymbol}
                               size={14}
                               fallback
-                              className="ring-1 ring-[#241b35]"
+                              className="ring-1 ring-[#151921]"
                             />
                           </span>
                           <span>PYTH/{pool.quoteSymbol}</span>
@@ -2147,25 +2149,25 @@ export function TradingActivityDashboard() {
                           href={`https://solscan.io/account/${pool.poolAddress}`}
                           target="_blank"
                           rel="noreferrer"
-                          className="text-cyan-200 hover:underline"
+                          className="text-[#8CE6DD] hover:underline"
                         >
                           {shortAddr(pool.poolAddress)}
                         </a>
                       </td>
-                      <td className="py-2.5 pr-4 text-white/75">
+                      <td className="py-2.5 pr-4 tabular-nums text-[#A6ADBC]">
                         ${compactFmt.format(pool.liquidityUsd)}
                       </td>
-                      <td className="py-2.5 pr-4 text-white/75">
+                      <td className="py-2.5 pr-4 tabular-nums text-[#A6ADBC]">
                         ${compactFmt.format(pool.volume24hUsd)}
                       </td>
-                      <td className="py-2.5 pr-4 text-white/55">
+                      <td className="py-2.5 pr-4 text-[#6E7687]">
                         {pool.pythVaults.length > 0
                           ? `${pool.pythVaults.length} ${
                               pool.pythVaults.length === 1 ? "vault" : "vaults"
                             }`
                           : "Shared PDA"}
                       </td>
-                      <td className="py-2.5 text-white/55">
+                      <td className="py-2.5 text-[#6E7687]">
                         {pool.lastSyncedAt
                           ? `${formatUtcTime(pool.lastSyncedAt)} UTC`
                           : "Pending"}
@@ -2199,8 +2201,12 @@ export function TradingActivityDashboard() {
                       aria-pressed={kindFilter === kind}
                       className={`rounded-lg border px-2.5 py-1.5 font-data text-xs transition-colors ${
                         kindFilter === kind
-                          ? "border-cyan-300/45 bg-cyan-300/15 text-white"
-                          : "border-white/10 bg-white/[0.02] text-white/65 hover:text-white"
+                          ? kind === "SELL"
+                            ? "border-[#FB7185]/45 bg-[#FB7185]/16 text-[#FDA4AF]"
+                            : kind === "ARB" || kind === "INTERMEDIATE"
+                              ? "border-[#94A3B8]/45 bg-[#94A3B8]/18 text-[#F3F1EC]"
+                              : "border-[#4FD1C5]/45 bg-[#4FD1C5]/16 text-[#8CE6DD]"
+                          : "border-[rgba(232,236,244,0.1)] bg-[#101318] text-[#A6ADBC] hover:border-[rgba(232,236,244,0.2)] hover:text-[#F3F1EC]"
                       }`}
                     >
                       {kind === "" ? "All types" : kind}
@@ -2210,11 +2216,11 @@ export function TradingActivityDashboard() {
               </div>
 
               <div
-                className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.02] p-0.5"
+                className="flex items-center gap-1 rounded-lg border border-[rgba(232,236,244,0.1)] bg-[#101318] p-0.5"
                 role="group"
                 aria-label="Minimum trade size"
               >
-                <span className="px-2 font-data text-[10px] uppercase tracking-[0.14em] text-white/45">
+                <span className="px-2 font-data text-[10px] uppercase tracking-[0.14em] text-[#6E7687]">
                   Size
                 </span>
                 {MIN_USD_OPTIONS.map((opt) => (
@@ -2226,9 +2232,9 @@ export function TradingActivityDashboard() {
                     className={`rounded-md px-2 py-1 font-data text-xs transition-colors ${
                       minUsdFilter === opt.value
                         ? opt.value && opt.value >= WHALE_THRESHOLD_USD
-                          ? "bg-amber-300/20 text-amber-100"
-                          : "bg-white/15 text-white"
-                        : "text-white/60 hover:text-white"
+                          ? "bg-[#E6B85C]/20 text-[#F5D58E]"
+                          : "bg-[#232936] text-[#F3F1EC]"
+                        : "text-[#A6ADBC] hover:text-[#F3F1EC]"
                     }`}
                   >
                     {opt.label}
@@ -2242,7 +2248,7 @@ export function TradingActivityDashboard() {
                 aria-label="Filter by DEX"
                 value={dexFilter}
                 onChange={(e) => setDexFilter(e.target.value)}
-                className="h-9 rounded-lg border border-white/15 bg-[#241b35] px-3 py-0 text-xs leading-none text-white"
+                className="h-9 rounded-lg border border-[rgba(232,236,244,0.16)] bg-[#232936] px-3 py-0 text-xs leading-none text-[#F3F1EC] focus-visible:outline-2 focus-visible:outline-[#4FD1C5]"
               >
                 <option value="">All venues</option>
                 {availableDexOptions.map((dexName) => (
@@ -2259,7 +2265,7 @@ export function TradingActivityDashboard() {
                   onChange={(e) => setTraderInput(e.target.value)}
                   placeholder="Filter wallet address…"
                   aria-label="Filter by wallet address"
-                  className="h-9 w-52 border-white/15 bg-[#241b35] pr-8 font-data text-xs text-white placeholder:text-white/40"
+                  className="h-9 w-52 border-[rgba(232,236,244,0.16)] bg-[#232936] pr-8 font-data text-xs text-[#F3F1EC] placeholder:text-[#6E7687] focus-visible:ring-[#4FD1C5]/50"
                 />
                 {trimmedTrader && (
                   <button
@@ -2267,7 +2273,7 @@ export function TradingActivityDashboard() {
                     onClick={clearTraderFilter}
                     aria-label="Clear wallet filter"
                     title="Clear wallet filter"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-white/50 transition-colors hover:bg-white/10 hover:text-white"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#A6ADBC] transition-colors hover:bg-[#1B202A] hover:text-[#F3F1EC]"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden />
                   </button>
@@ -2297,7 +2303,7 @@ export function TradingActivityDashboard() {
           {displayedTradeRows.length > 0 ? (
             <div className="overflow-x-auto">
               <table className="w-full whitespace-nowrap text-left text-xs">
-                <thead className="border-b border-white/15 text-white/55">
+                <thead className="border-b border-[rgba(232,236,244,0.12)] text-[#6E7687]">
                   <tr>
                     <th className="px-2 py-3 font-normal first:pl-3 last:pr-3">
                       Time
@@ -2347,8 +2353,8 @@ export function TradingActivityDashboard() {
                           }
                           className={`inline-flex h-5 w-5 items-center justify-center rounded transition-colors ${
                             activeTrader
-                              ? "bg-cyan-300/15 text-cyan-200 hover:bg-cyan-300/25"
-                              : "text-white/45 hover:bg-white/10 hover:text-white"
+                              ? "bg-[#4FD1C5]/15 text-[#8CE6DD] hover:bg-[#4FD1C5]/25"
+                              : "text-[#6E7687] hover:bg-[#232936] hover:text-[#F3F1EC]"
                           }`}
                         >
                           {activeTrader ? (
@@ -2364,7 +2370,7 @@ export function TradingActivityDashboard() {
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-white/10">
+                <tbody className="divide-y divide-[rgba(232,236,244,0.06)]">
                   {displayedTradeRows.map((trade) => {
                     const isWhale =
                       trade.usdValue !== null &&
@@ -2377,7 +2383,7 @@ export function TradingActivityDashboard() {
                       trade.kind === "ARB" || trade.kind === "INTERMEDIATE";
                     const flashClass = isFlashing
                       ? isRouted
-                        ? "shadow-[inset_2px_0_0_rgba(196,181,253,0.45)]"
+                        ? "shadow-[inset_2px_0_0_rgba(148,163,184,0.5)]"
                         : isWhale || knownTag
                           ? "pyth-row-flash-whale"
                           : trade.kind === "BUY"
@@ -2385,8 +2391,8 @@ export function TradingActivityDashboard() {
                             : "pyth-row-flash-sell"
                       : "";
                     const baseRowClass = isWhale
-                      ? "cursor-pointer bg-amber-300/[0.045] transition-colors hover:bg-amber-300/[0.08]"
-                      : "cursor-pointer transition-colors hover:bg-white/[0.02]";
+                      ? "cursor-pointer bg-[#E6B85C]/[0.05] transition-colors hover:bg-[#E6B85C]/[0.09]"
+                      : "cursor-pointer transition-colors hover:bg-[#1B202A]/70";
                     const displayCounterSymbol = resolveTradeCounterSymbol(
                       trade.counterMint,
                       trade.counterSymbol,
@@ -2398,15 +2404,15 @@ export function TradingActivityDashboard() {
                         className={`${baseRowClass} ${flashClass}`.trim()}
                       >
                         <td
-                          className={`px-2 py-3.5 font-data tabular-nums text-white/65 first:pl-3 last:pr-3 ${
-                            isWhale ? "border-l-2 border-l-amber-300/75" : ""
+                          className={`px-2 py-3.5 font-data tabular-nums text-[#A6ADBC] first:pl-3 last:pr-3 ${
+                            isWhale ? "border-l-2 border-l-[#E6B85C]/80" : ""
                           }`}
                           title={`${formatUtcFull(trade.blockTime)} UTC`}
                         >
                           <span className="inline-flex items-center gap-1.5">
                             <span>{formatRelativeTime(trade.blockTime, nowMs)}</span>
                             {trade.isSimulated && (
-                              <span className="rounded border border-amber-300/35 bg-amber-300/12 px-1 py-0.5 text-[9px] font-medium uppercase tracking-wider text-amber-200">
+                              <span className="rounded border border-[#E6B85C]/35 bg-[#E6B85C]/12 px-1 py-0.5 text-[9px] font-medium uppercase tracking-wider text-[#F5D58E]">
                                 SIM
                               </span>
                             )}
@@ -2421,13 +2427,13 @@ export function TradingActivityDashboard() {
                             {trade.kind}
                           </span>
                         </td>
-                        <td className="px-2 py-3.5 font-data tabular-nums text-white first:pl-3 last:pr-3">
+                        <td className="px-2 py-3.5 font-data tabular-nums text-[#F3F1EC] first:pl-3 last:pr-3">
                           <span className="inline-flex items-center gap-1.5">
                             <TokenIcon symbol="PYTH" size={14} />
                             <span>{formatTokenAmount(trade.pythAmount)}</span>
                           </span>
                         </td>
-                        <td className="px-2 py-3.5 font-data tabular-nums text-white/80 first:pl-3 last:pr-3">
+                        <td className="px-2 py-3.5 font-data tabular-nums text-[#A6ADBC] first:pl-3 last:pr-3">
                           <span className="inline-flex items-center gap-1.5">
                             <MaybeTokenIcon
                               symbol={displayCounterSymbol}
@@ -2441,7 +2447,7 @@ export function TradingActivityDashboard() {
                             </span>
                           </span>
                         </td>
-                        <td className="px-2 py-3.5 font-data tabular-nums text-white/65 first:pl-3 last:pr-3">
+                        <td className="px-2 py-3.5 font-data tabular-nums text-[#A6ADBC] first:pl-3 last:pr-3">
                           {trade.priceUsd !== null
                             ? `$${priceFmt.format(trade.priceUsd)}`
                             : "—"}
@@ -2451,8 +2457,8 @@ export function TradingActivityDashboard() {
                             <span
                               className={
                                 isWhale
-                                  ? "font-medium text-amber-100"
-                                  : "text-white"
+                                  ? "font-medium text-[#F5D58E]"
+                                  : "text-[#F3F1EC]"
                               }
                             >
                               {trade.usdValue !== null
@@ -2462,16 +2468,16 @@ export function TradingActivityDashboard() {
                             {isWhale && (
                               <span
                                 title="Large trade ($1,000+ USD)"
-                                className="rounded border border-amber-300/40 bg-amber-300/15 px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wider text-amber-200"
+                                className="rounded border border-[#E6B85C]/40 bg-[#E6B85C]/14 px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wider text-[#F5D58E]"
                               >
                                 Whale
                               </span>
                             )}
                           </div>
                         </td>
-                        <td className="px-2 py-3.5 text-white/80 first:pl-3 last:pr-3">
+                        <td className="px-2 py-3.5 text-[#F3F1EC] first:pl-3 last:pr-3">
                           <span>{trade.dex}</span>
-                          <span className="ml-1.5 text-white/45">
+                          <span className="ml-1.5 text-[#6E7687]">
                             · {trade.router}
                           </span>
                         </td>
@@ -2482,7 +2488,7 @@ export function TradingActivityDashboard() {
                               target="_blank"
                               rel="noreferrer"
                               onClick={(e) => e.stopPropagation()}
-                              className="text-cyan-200 hover:underline"
+                              className="text-[#8CE6DD] hover:underline"
                             >
                               {shortAddr(trade.trader)}
                             </a>
@@ -2503,7 +2509,7 @@ export function TradingActivityDashboard() {
                               target="_blank"
                               rel="noreferrer"
                               onClick={(e) => e.stopPropagation()}
-                              className="inline-flex items-center gap-1 text-white/65 hover:text-cyan-200"
+                              className="inline-flex items-center gap-1 text-[#A6ADBC] hover:text-[#4FD1C5]"
                               title="View on Solscan"
                             >
                               {trade.signature.slice(0, 6)}…
@@ -2515,7 +2521,7 @@ export function TradingActivityDashboard() {
                                 e.stopPropagation();
                                 setSelectedTrade(trade);
                               }}
-                              className="text-cyan-200 underline underline-offset-4"
+                              className="text-[#4FD1C5] underline underline-offset-4 hover:text-[#8CE6DD]"
                             >
                               Inspect
                             </button>
@@ -2529,13 +2535,13 @@ export function TradingActivityDashboard() {
             </div>
           ) : paginationStatus === "LoadingFirstPage" ||
             paginationStatus === "LoadingMore" ? (
-            <div className="flex min-h-40 items-center justify-center text-sm text-white/55">
+            <div className="flex min-h-40 items-center justify-center text-sm text-[#A6ADBC]">
               {paginationStatus === "LoadingMore"
                 ? "Searching older trades…"
                 : "Loading trades…"}
             </div>
           ) : paginationStatus === "CanLoadMore" ? (
-            <div className="flex min-h-40 flex-col items-center justify-center gap-3 py-6 text-center text-sm text-white/55">
+            <div className="flex min-h-40 flex-col items-center justify-center gap-3 py-6 text-center text-sm text-[#A6ADBC]">
               <p>
                 {activeTrader
                   ? hasSecondaryTapeFilters
@@ -2549,7 +2555,7 @@ export function TradingActivityDashboard() {
                     <button
                       type="button"
                       onClick={clearSecondaryTapeFilters}
-                      className="rounded-lg border border-cyan-300/35 bg-cyan-300/10 px-3 py-1.5 font-data text-xs text-cyan-200 transition-colors hover:bg-cyan-300/20"
+                      className="rounded-lg border border-[#4FD1C5]/35 bg-[#4FD1C5]/10 px-3 py-1.5 font-data text-xs text-[#8CE6DD] transition-colors hover:bg-[#4FD1C5]/20"
                     >
                       Show all for this trader
                     </button>
@@ -2557,7 +2563,7 @@ export function TradingActivityDashboard() {
                   <button
                     type="button"
                     onClick={handleViewAllTransactions}
-                    className="rounded-lg border border-white/15 bg-white/[0.04] px-3 py-1.5 font-data text-xs text-white/85 transition-colors hover:border-cyan-300/40 hover:bg-white/10 hover:text-white"
+                    className="rounded-lg border border-[rgba(232,236,244,0.16)] bg-[#1B202A] px-3 py-1.5 font-data text-xs text-[#F3F1EC] transition-colors hover:border-[#4FD1C5]/45 hover:bg-[#232936]"
                   >
                     View all transactions
                   </button>
@@ -2565,7 +2571,7 @@ export function TradingActivityDashboard() {
               )}
             </div>
           ) : (
-            <div className="flex min-h-40 flex-col items-center justify-center gap-3 py-6 text-center text-sm text-white/55">
+            <div className="flex min-h-40 flex-col items-center justify-center gap-3 py-6 text-center text-sm text-[#A6ADBC]">
               <p>
                 {activeTrader
                   ? hasSecondaryTapeFilters
@@ -2579,7 +2585,7 @@ export function TradingActivityDashboard() {
                     <button
                       type="button"
                       onClick={clearSecondaryTapeFilters}
-                      className="rounded-lg border border-cyan-300/35 bg-cyan-300/10 px-3 py-1.5 font-data text-xs text-cyan-200 transition-colors hover:bg-cyan-300/20"
+                      className="rounded-lg border border-[#4FD1C5]/35 bg-[#4FD1C5]/10 px-3 py-1.5 font-data text-xs text-[#8CE6DD] transition-colors hover:bg-[#4FD1C5]/20"
                     >
                       Show all for this trader
                     </button>
@@ -2587,7 +2593,7 @@ export function TradingActivityDashboard() {
                   <button
                     type="button"
                     onClick={handleViewAllTransactions}
-                    className="rounded-lg border border-white/15 bg-white/[0.04] px-3 py-1.5 font-data text-xs text-white/85 transition-colors hover:border-cyan-300/40 hover:bg-white/10 hover:text-white"
+                    className="rounded-lg border border-[rgba(232,236,244,0.16)] bg-[#1B202A] px-3 py-1.5 font-data text-xs text-[#F3F1EC] transition-colors hover:border-[#4FD1C5]/45 hover:bg-[#232936]"
                   >
                     View all transactions
                   </button>
@@ -2601,7 +2607,7 @@ export function TradingActivityDashboard() {
               <Button
                 variant="outline"
                 onClick={() => loadMore(20)}
-                className="border-white/15 bg-white/[0.03] text-xs text-white hover:bg-white/10"
+                className="border-[rgba(232,236,244,0.16)] bg-[#1B202A] text-xs text-[#F3F1EC] hover:border-[#4FD1C5]/40 hover:bg-[#232936]"
               >
                 {displayedTradeRows.length === 0
                   ? "Search older trades"
@@ -2610,7 +2616,7 @@ export function TradingActivityDashboard() {
             </div>
           )}
           {displayedTradeRows.length > 0 && paginationStatus === "LoadingMore" && (
-            <p className="mt-4 text-center text-xs text-white/55">
+            <p className="mt-4 text-center text-xs text-[#A6ADBC]">
               Loading more trades…
             </p>
           )}
@@ -2625,16 +2631,16 @@ export function TradingActivityDashboard() {
           if (!open) setSelectedTrade(null);
         }}
       >
-        <DialogContent className="max-h-[85vh] overflow-y-auto border-white/20 bg-[#241b35] text-white sm:max-w-xl">
-          <DialogTitle className="font-display text-xl italic">
+        <DialogContent className="max-h-[85vh] overflow-y-auto border-[rgba(232,236,244,0.16)] bg-[#1B202A] text-[#F3F1EC] sm:max-w-xl">
+          <DialogTitle className="font-display text-xl italic text-[#F3F1EC]">
             Trade execution details
           </DialogTitle>
-          <DialogDescription className="text-white/60">
+          <DialogDescription className="text-[#A6ADBC]">
             Balance-delta classification &amp; on-chain provenance.
           </DialogDescription>
           {selectedTrade && (
             <div className="space-y-4 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[rgba(232,236,244,0.08)] bg-[#101318] p-4">
                 <div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span
@@ -2646,12 +2652,12 @@ export function TradingActivityDashboard() {
                     </span>
                     {selectedTrade.usdValue !== null &&
                       selectedTrade.usdValue >= WHALE_THRESHOLD_USD && (
-                        <span className="inline-block rounded-md border border-amber-300/40 bg-amber-300/15 px-2 py-0.5 font-data text-[10px] font-medium uppercase tracking-wider text-amber-200">
+                        <span className="inline-block rounded-md border border-[#E6B85C]/40 bg-[#E6B85C]/14 px-2 py-0.5 font-data text-[10px] font-medium uppercase tracking-wider text-[#F5D58E]">
                           Whale
                         </span>
                       )}
                   </div>
-                  <p className="mt-2 flex flex-wrap items-center gap-1.5 font-data text-base text-white">
+                  <p className="mt-2 flex flex-wrap items-center gap-1.5 font-data text-base tabular-nums text-[#F3F1EC]">
                     <TokenIcon symbol="PYTH" size={16} />
                     <span>
                       {formatTokenAmount(
@@ -2660,7 +2666,7 @@ export function TradingActivityDashboard() {
                       PYTH
                     </span>
                     {selectedTrade.counterAmount > 0 && (
-                      <span className="inline-flex items-center gap-1.5 text-white/60">
+                      <span className="inline-flex items-center gap-1.5 text-[#A6ADBC]">
                         <span>↔</span>
                         <MaybeTokenIcon
                           symbol={resolveTradeCounterSymbol(
@@ -2686,13 +2692,13 @@ export function TradingActivityDashboard() {
                     )}
                   </p>
                 </div>
-                <div className="text-right font-data">
-                  <p className="text-sm text-white">
+                <div className="text-right font-data tabular-nums">
+                  <p className="text-sm text-[#F3F1EC]">
                     {selectedTrade.usdValue !== null
                       ? formatUsdAmount(selectedTrade.usdValue)
                       : "—"}
                   </p>
-                  <p className="text-white/55">
+                  <p className="text-[#6E7687]">
                     {selectedTrade.priceUsd !== null
                       ? `$${priceFmt.format(selectedTrade.priceUsd)} / PYTH`
                       : "Spot price unavailable"}
@@ -2702,36 +2708,36 @@ export function TradingActivityDashboard() {
 
               <dl className="grid grid-cols-1 gap-2.5 font-data sm:grid-cols-2">
                 <div>
-                  <dt className="text-white/45">Timestamp (UTC)</dt>
-                  <dd className="mt-0.5 text-white">
+                  <dt className="text-[#6E7687]">Timestamp (UTC)</dt>
+                  <dd className="mt-0.5 text-[#F3F1EC]">
                     {formatUtcFull(selectedTrade.blockTime)} UTC{" "}
-                    <span className="text-white/50">
+                    <span className="text-[#A6ADBC]">
                       ({formatRelativeTime(selectedTrade.blockTime, nowMs)})
                     </span>
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-white/45">Slot</dt>
-                  <dd className="mt-0.5 text-white">
+                  <dt className="text-[#6E7687]">Slot</dt>
+                  <dd className="mt-0.5 tabular-nums text-[#F3F1EC]">
                     {numFmt.format(selectedTrade.slot)}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-white/45">DEX / Venue</dt>
-                  <dd className="mt-0.5 text-white">{selectedTrade.dex}</dd>
+                  <dt className="text-[#6E7687]">DEX / Venue</dt>
+                  <dd className="mt-0.5 text-[#F3F1EC]">{selectedTrade.dex}</dd>
                 </div>
                 <div>
-                  <dt className="text-white/45">Router / Execution</dt>
-                  <dd className="mt-0.5 text-white">{selectedTrade.router}</dd>
+                  <dt className="text-[#6E7687]">Router / Execution</dt>
+                  <dd className="mt-0.5 text-[#F3F1EC]">{selectedTrade.router}</dd>
                 </div>
                 <div className="sm:col-span-2">
-                  <dt className="text-white/45">Trader Wallet</dt>
+                  <dt className="text-[#6E7687]">Trader Wallet</dt>
                   <dd className="mt-0.5 flex flex-wrap items-center gap-2 break-all">
                     <a
                       href={`https://solscan.io/account/${selectedTrade.trader}`}
                       target="_blank"
                       rel="noreferrer"
-                      className="text-cyan-200 hover:underline"
+                      className="text-[#8CE6DD] hover:underline"
                     >
                       {selectedTrade.trader}
                     </a>
@@ -2748,7 +2754,7 @@ export function TradingActivityDashboard() {
                         }
                         setSelectedTrade(null);
                       }}
-                      className="inline-flex items-center gap-1 rounded-md border border-cyan-300/35 bg-cyan-300/10 px-2 py-0.5 text-[11px] font-medium text-cyan-200 transition-colors hover:bg-cyan-300/20"
+                      className="inline-flex items-center gap-1 rounded-md border border-[#4FD1C5]/35 bg-[#4FD1C5]/10 px-2 py-0.5 text-[11px] font-medium text-[#8CE6DD] transition-colors hover:bg-[#4FD1C5]/20"
                     >
                       {activeTrader === selectedTrade.trader ? (
                         <>
@@ -2766,34 +2772,34 @@ export function TradingActivityDashboard() {
                 </div>
                 {selectedTrade.feePayer !== selectedTrade.trader && (
                   <div className="sm:col-span-2">
-                    <dt className="text-white/45">Fee Payer / Relayer</dt>
-                    <dd className="mt-0.5 flex flex-wrap items-center gap-2 break-all text-white/80">
+                    <dt className="text-[#6E7687]">Fee Payer / Relayer</dt>
+                    <dd className="mt-0.5 flex flex-wrap items-center gap-2 break-all text-[#A6ADBC]">
                       <span>{selectedTrade.feePayer}</span>
                       <KnownWalletBadge address={selectedTrade.feePayer} />
                     </dd>
                   </div>
                 )}
                 <div className="sm:col-span-2">
-                  <dt className="text-white/45">Primary Pool</dt>
+                  <dt className="text-[#6E7687]">Primary Pool</dt>
                   <dd className="mt-0.5 break-all">
                     <a
                       href={`https://solscan.io/account/${selectedTrade.poolAddress}`}
                       target="_blank"
                       rel="noreferrer"
-                      className="text-cyan-200 hover:underline"
+                      className="text-[#8CE6DD] hover:underline"
                     >
                       {selectedTrade.poolAddress}
                     </a>
                   </dd>
                 </div>
                 <div className="sm:col-span-2">
-                  <dt className="text-white/45">Signature</dt>
+                  <dt className="text-[#6E7687]">Signature</dt>
                   <dd className="mt-0.5 break-all">
                     <a
                       href={`https://solscan.io/tx/${selectedTrade.signature}`}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 text-cyan-200 hover:underline"
+                      className="inline-flex items-center gap-1.5 text-[#8CE6DD] hover:underline"
                     >
                       {selectedTrade.signature}
                       <ExternalLink className="h-3 w-3 shrink-0" />

@@ -37,39 +37,40 @@ export function PriceFeedCountCharts({ snapshots, visibleKeys, config }: {
         const change = end - start;
         return (
           <article key={key} aria-label={`${label} feed counts`}
-            className="min-w-0 rounded-xl border border-white/10 bg-white/[0.02] p-4">
+            className="min-w-0 rounded-xl border border-[rgba(232,236,244,0.08)] bg-[#101318] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="flex items-center gap-2 text-sm font-medium" style={{ color }}>
                 <span className="size-2 rounded-full" style={{ backgroundColor: color }} aria-hidden="true" />{label}
               </h4>
-              <p className="font-data text-xs tabular-nums" style={{ color: change === 0 ? "#a8a1bf" : color }}>
+              <p className="font-data text-xs tabular-nums" style={{ color: change === 0 ? "#6E7687" : color }}>
                 {change === 0 ? "No change" : `${signedNumber.format(change)} ${Math.abs(change) === 1 ? "feed" : "feeds"}`}
               </p>
             </div>
-            <p className="mt-2 text-xs text-white/60">
-              <span className="font-data tabular-nums text-white/85">{number.format(start)} → {number.format(end)}</span> feeds
+            <p className="mt-2 text-xs text-[#A6ADBC]">
+              <span className="font-data tabular-nums text-[#F3F1EC]">{number.format(start)} → {number.format(end)}</span> feeds
               {start > 0 && change !== 0 && <> · {signedNumber.format(Number((change / start * 100).toFixed(2)))}%</>}
             </p>
             <ChartContainer config={config} className="mt-3 h-[180px] w-full aspect-auto"
               aria-label={`${label}: ${number.format(start)} to ${number.format(end)} feeds. Independent zoomed count scale.`}>
               <LineChart accessibilityLayer data={data} syncId={syncId} syncMethod="value"
                 margin={{ left: 0, right: 56, top: 12, bottom: 4 }}>
-                <CartesianGrid vertical={false} stroke="rgba(255,255,255,0.08)" />
+                <CartesianGrid vertical={false} stroke="rgba(232,236,244,0.08)" />
                 <XAxis dataKey="time" type="number" domain={["dataMin", "dataMax"]} scale="time"
-                  tickFormatter={dateLabel} tick={{ fill: "#a8a1bf", fontSize: 11 }}
+                  tickFormatter={dateLabel} tick={{ fill: "#A6ADBC", fontSize: 11 }}
                   tickLine={false} axisLine={false} minTickGap={40} />
                 <YAxis domain={scale.domain} ticks={scale.ticks} allowDecimals={false} width={52}
-                  tickFormatter={value => number.format(value)} tick={{ fill: "#a8a1bf", fontSize: 11 }}
+                  tickFormatter={value => number.format(value)} tick={{ fill: "#A6ADBC", fontSize: 11 }}
                   tickLine={false} axisLine={false} />
                 <ChartTooltip content={({ active, payload, label: time }) => active && payload?.some(item => item.value != null) ? (
-                  <div className="rounded-xl border border-white/25 bg-[#241b35] p-3 text-xs text-white shadow-lg">
-                    <p className="text-white/65">{new Date(Number(time)).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" })} · UTC</p>
+                  <div className="rounded-xl border border-[rgba(232,236,244,0.16)] bg-[#1B202A] p-3 text-xs text-[#F3F1EC] shadow-xl">
+                    <p className="text-[#A6ADBC]">{new Date(Number(time)).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" })} · UTC</p>
                     <p className="mt-1 flex justify-between gap-5" style={{ color }}>
                       <span>{label}</span><span className="font-data tabular-nums">{number.format(Number(payload.find(item => item.value != null)?.value))}</span>
                     </p>
                   </div>
                 ) : null} />
                 <Line dataKey={key} name={label} type="linear" stroke={color} strokeWidth={2.5}
+                  strokeDasharray={key === "inactive" ? "5 4" : undefined}
                   dot={isolatedTimes.size ? <IsolatedSnapshotDot times={isolatedTimes} /> : false}
                   activeDot={{ r: 4 }} isAnimationActive={false}>
                   <LabelList dataKey={key} content={({ index, x, y, value }) => index === data.length - 1 && Number.isFinite(Number(x)) && Number.isFinite(Number(y)) ? (

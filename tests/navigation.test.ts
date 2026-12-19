@@ -23,4 +23,9 @@ describe("sidebar navigation", () => {
     expect(navItems.some((item) => item.href === "/pythenians")).toBe(false);
     expect(navItems.some((item) => item.label === "Pythenians")).toBe(false);
   });
+
+  it("does not include removed /news route in primary navigation", () => {
+    expect(navItems.some((item) => item.href === "/news")).toBe(false);
+    expect(navItems.some((item) => item.label === "News")).toBe(false);
+  });
 });

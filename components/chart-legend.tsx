@@ -18,19 +18,19 @@ export function ChartLegend({
         const className = [
           "flex items-center gap-2 rounded-full border px-2.5 py-1.5 text-xs transition",
           item.active
-            ? "border-white/10 bg-white/[0.07] text-[#d8d1ea]"
-            : "border-white/5 bg-white/[0.025] text-[#8f88a9] opacity-55 hover:opacity-80",
+            ? "border-[rgba(232,236,244,0.16)] bg-[#1B202A] text-[#F3F1EC]"
+            : "border-[rgba(232,236,244,0.06)] bg-[#151921] text-[#6E7687] opacity-70 hover:opacity-95",
         ].join(" ");
         const content = (
           <>
             <span
               className="h-2.5 w-2.5 rounded-full"
-              style={{ backgroundColor: item.active ? item.color : "#6b627f" }}
+              style={{ backgroundColor: item.active ? item.color : "#6E7687" }}
               aria-hidden
             />
             <span>{item.label}</span>
             {item.note ? (
-              <span className="font-data text-[10px] uppercase tracking-[0.16em] text-[#8f88a9]">
+              <span className="font-data text-[10px] uppercase tracking-[0.16em] text-[#A6ADBC]">
                 {item.note}
               </span>
             ) : null}

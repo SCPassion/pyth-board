@@ -21,7 +21,24 @@ interface AppLayoutProps {
 }
 
 export function AppLayout({ children }: AppLayoutProps) {
-  const isGrowthPage = usePathname() === "/growth";
+  const pathname = usePathname();
+  const isGrowthPage = pathname === "/growth";
+  const pageKey =
+    pathname === "/"
+      ? "dashboard"
+      : pathname.startsWith("/wallets")
+        ? "wallets"
+        : pathname.startsWith("/reserve")
+          ? "reserve"
+          : pathname.startsWith("/revenue")
+            ? "revenue"
+            : pathname.startsWith("/growth")
+              ? "growth"
+              : pathname.startsWith("/activity")
+                ? "activity"
+                : pathname.startsWith("/about")
+                  ? "about"
+                  : "dashboard";
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isLoading] = useState(false);
   const [isRefreshingWallets, setIsRefreshingWallets] = useState(false);
@@ -161,7 +178,10 @@ export function AppLayout({ children }: AppLayoutProps) {
         walletRefreshError,
       }}
     >
-      <div className="flex h-screen overflow-x-hidden bg-[#261e35]">
+      <div
+        data-page={pageKey}
+        className="flex h-screen overflow-x-hidden bg-[#101318] text-[#F3F1EC]"
+      >
         <Sidebar
           isMobileMenuOpen={isMobileMenuOpen}
           onMobileMenuToggle={toggleMobileMenu}
@@ -173,9 +193,12 @@ export function AppLayout({ children }: AppLayoutProps) {
             onMobileMenuToggle={toggleMobileMenu}
           />
 
-          <main className={`min-h-0 min-w-0 flex-1 overflow-auto overflow-x-hidden bg-[radial-gradient(circle_at_top_right,rgba(135,80,255,0.12),transparent_22%),linear-gradient(180deg,#261e35_0%,#251c34_100%)] ${isGrowthPage ? "p-4 sm:p-6 lg:p-8" : "p-4 sm:p-8 lg:p-12"}`}>
+          <main
+            className={`min-h-0 min-w-0 flex-1 overflow-auto overflow-x-hidden bg-[#101318] ${isGrowthPage ? "p-4 sm:p-6 lg:p-8" : "p-4 sm:p-8 lg:p-12"}`}
+            style={{ backgroundImage: "var(--page-glow)" }}
+          >
             {isLoading && (
-              <div className="fixed right-4 top-4 z-50 rounded-2xl bg-[#6f4bd8] px-4 py-2 text-white shadow-lg">
+              <div className="fixed right-4 top-4 z-50 rounded-2xl border border-[#E6B85C]/30 bg-[#151921] px-4 py-2 text-sm text-[#F3F1EC] shadow-[0_20px_50px_rgba(4,6,10,0.45)]">
                 Loading wallet data...
               </div>
             )}

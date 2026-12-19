@@ -60,16 +60,16 @@ describe("synthetic holder change display through the real leaderboard component
   expect(ownerRow(html,custody)).toContain("width:20%");
   expect(ownerRow(html,gain)).toContain("width:2%");
   expect(ownerRow(html,gain)).toContain("width:0.5%");
-  expect(ownerRow(html,gain)).toContain("bg-emerald-300");
+  expect(ownerRow(html,gain)).toContain("bg-[#4FD1C5]");
   expect(ownerRow(html,jump)).toContain("width:1.5%");
   expect(ownerRow(html,jump)).toContain("width:0.5%");
   expect(ownerRow(html,jump)).toContain("border-dashed");
   expect(html).not.toContain(`href="https://solscan.io/account/${flat}"`);
-  expect(ownerRow(html,gain)).toContain("text-emerald-300");
+  expect(ownerRow(html,gain)).toContain("text-[#4FD1C5]");
   expect(ownerRow(html,gain)).toContain("Rank improved by 1");
   expect(ownerRow(html,jump)).toContain("−500,000");
   expect(ownerRow(html,jump)).toContain("-25.00%");
-  expect(ownerRow(html,jump)).toContain("text-rose-300");
+  expect(ownerRow(html,jump)).toContain("text-[#FB7185]");
   expect(ownerRow(html,jump)).toContain("Rank fell by 1");
   expect(ownerRow(html,micro)).toContain("+0.000001");
   expect(ownerRow(html,micro)).not.toContain("+0.00%");
@@ -143,7 +143,7 @@ describe("synthetic holder change display through the real leaderboard component
   for(const period of [1,7,30])for(const filtered of [false,true])for(const limit of [10,50,100])variants[`${period}-${filtered}-${limit}`]=render(period,filtered,limit);
   const cssDir=join(process.cwd(),".next/static/chunks");
   const css=(existsSync(cssDir) ? readdirSync(cssDir) : []).filter(name=>name.endsWith(".css")).map(name=>readFileSync(join(cssDir,name),"utf8")).join("\n");
-  const html=`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PYTH changes — synthetic preview</title><style>${css}\nbody{background:#21192f;color:white;font-family:Arial,sans-serif;margin:0;padding:24px}main{max-width:1000px;margin:auto}.demo{background:#483622;border:1px solid #d5ae55;padding:14px 20px;border-radius:12px;margin-bottom:20px;font-size:14px;line-height:1.6}</style></head><body><main><div class="demo"><strong>DEMO · ALL BALANCES AND CHANGES ARE SYNTHETIC</strong><br>No live data was changed. Gain: +500,000 PYTH; loss: −500,000 PYTH; smallest increase: +0.000001 PYTH. Unchanged owners and unknown previous balances are excluded. Change the period and custody filter below.</div><div id="preview">${variants["1-false-10"]}</div></main><script>const variants=${JSON.stringify(variants).replace(/</g,"\\u003c")};let days="1",filtered=false,limit="10";document.getElementById("preview").addEventListener("change",event=>{const target=event.target;if(target.type==="checkbox")filtered=target.checked;else if(target.options?.[0]?.value==="10")limit=target.value;else days=target.value;document.getElementById("preview").innerHTML=variants[days+"-"+filtered+"-"+limit];});</script></body></html>`;
+  const html=`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PYTH changes — synthetic preview</title><style>${css}\nbody{background:#101318;color:#F3F1EC;font-family:Arial,sans-serif;margin:0;padding:24px}main{max-width:1000px;margin:auto}.demo{background:#1B202A;border:1px solid #E6B85C;padding:14px 20px;border-radius:12px;margin-bottom:20px;font-size:14px;line-height:1.6}</style></head><body><main><div class="demo"><strong>DEMO · ALL BALANCES AND CHANGES ARE SYNTHETIC</strong><br>No live data was changed. Gain: +500,000 PYTH; loss: −500,000 PYTH; smallest increase: +0.000001 PYTH. Unchanged owners and unknown previous balances are excluded. Change the period and custody filter below.</div><div id="preview">${variants["1-false-10"]}</div></main><script>const variants=${JSON.stringify(variants).replace(/</g,"\\u003c")};let days="1",filtered=false,limit="10";document.getElementById("preview").addEventListener("change",event=>{const target=event.target;if(target.type==="checkbox")filtered=target.checked;else if(target.options?.[0]?.value==="10")limit=target.value;else days=target.value;document.getElementById("preview").innerHTML=variants[days+"-"+filtered+"-"+limit];});</script></body></html>`;
   mkdirSync("reports",{recursive:true});
   writeFileSync("reports/pyth-holder-changes-demo.html",html);
   expect(html).toContain("ALL BALANCES AND CHANGES ARE SYNTHETIC");

@@ -1,40 +1,40 @@
 const inlineCodeClass =
-  "rounded border border-white/10 bg-white/[0.06] px-1.5 py-0.5 font-data text-[11px] text-white/90";
+  "rounded border border-[rgba(232,236,244,0.12)] bg-[#232936] px-1.5 py-0.5 font-data text-[11px] text-[#F3F1EC]";
 
 const kindCodeClass = {
-  BUY: "rounded border border-cyan-300/35 bg-cyan-300/15 px-1.5 py-0.5 font-data text-[10px] font-medium text-cyan-200",
-  SELL: "rounded border border-rose-300/35 bg-rose-300/15 px-1.5 py-0.5 font-data text-[10px] font-medium text-rose-200",
-  ARB: "rounded border border-amber-300/35 bg-amber-300/15 px-1.5 py-0.5 font-data text-[10px] font-medium text-amber-200",
+  BUY: "rounded border border-[#4FD1C5]/35 bg-[#4FD1C5]/14 px-1.5 py-0.5 font-data text-[10px] font-medium text-[#8CE6DD]",
+  SELL: "rounded border border-[#FB7185]/35 bg-[#FB7185]/14 px-1.5 py-0.5 font-data text-[10px] font-medium text-[#FDA4AF]",
+  ARB: "rounded border border-[#94A3B8]/35 bg-[#94A3B8]/14 px-1.5 py-0.5 font-data text-[10px] font-medium text-[#F3F1EC]",
   INTERMEDIATE:
-    "rounded border border-violet-300/35 bg-violet-300/15 px-1.5 py-0.5 font-data text-[10px] font-medium text-violet-200",
+    "rounded border border-[#94A3B8]/35 bg-[#94A3B8]/14 px-1.5 py-0.5 font-data text-[10px] font-medium text-[#A6ADBC]",
 } as const;
 
 export function TradingMethodology() {
   return (
     <details
       id="activity-methodology"
-      className="group overflow-hidden rounded-2xl border border-white/10 bg-white/[0.025]"
+      className="group overflow-hidden rounded-2xl border border-[rgba(232,236,244,0.08)] bg-[#151921]"
     >
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-5 focus-visible:outline-2 focus-visible:outline-cyan-300 sm:px-6">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-5 transition-colors hover:bg-[#1B202A]/60 focus-visible:outline-2 focus-visible:outline-[#4FD1C5] sm:px-6">
         <span>
-          <span className="font-data text-[10px] uppercase tracking-[0.22em] text-cyan-300/75">
+          <span className="font-data text-[10px] uppercase tracking-[0.22em] text-[#4FD1C5]/80">
             Methodology
           </span>
-          <span className="mt-1 block font-display text-xl italic text-white sm:text-2xl">
+          <span className="mt-1 block font-display text-xl italic text-[#F3F1EC] sm:text-2xl">
             How $PYTH Solana trades are tracked
           </span>
         </span>
         <span
           aria-hidden
-          className="text-xl text-white/45 transition-transform group-open:rotate-45"
+          className="text-xl text-[#6E7687] transition-transform group-open:rotate-45"
         >
           +
         </span>
       </summary>
-      <div className="space-y-5 border-t border-white/10 px-5 py-5 text-sm leading-relaxed text-white/70 sm:px-6 sm:py-6">
+      <div className="space-y-5 border-t border-[rgba(232,236,244,0.08)] px-5 py-5 text-sm leading-relaxed text-[#A6ADBC] sm:px-6 sm:py-6">
         <div className="grid gap-6 lg:grid-cols-2">
           <section className="space-y-2">
-            <h3 className="font-medium text-cyan-200">
+            <h3 className="font-medium text-[#4FD1C5]">
               1. Multi-source pool &amp; PYTH vault discovery
             </h3>
             <p>
@@ -50,7 +50,7 @@ export function TradingMethodology() {
             </p>
           </section>
           <section className="space-y-2">
-            <h3 className="font-medium text-violet-200">
+            <h3 className="font-medium text-[#E6B85C]">
               2. Finalized Helius RPC &amp; Raw Webhook push + 60m/120m
               reconciliation
             </h3>
@@ -71,9 +71,9 @@ export function TradingMethodology() {
             </p>
           </section>
         </div>
-        <div className="grid gap-4 border-t border-white/10 pt-4 text-xs leading-relaxed text-white/60 md:grid-cols-2">
+        <div className="grid gap-4 border-t border-[rgba(232,236,244,0.08)] pt-4 text-xs leading-relaxed text-[#6E7687] md:grid-cols-2">
           <p>
-            <strong className="text-white/85">Directional vs. Arb/Routed:</strong>{" "}
+            <strong className="text-[#F3F1EC]">Directional vs. Arb/Routed:</strong>{" "}
             <code className={kindCodeClass.BUY}>BUY</code> and{" "}
             <code className={kindCodeClass.SELL}>SELL</code> require a non-pool
             wallet to exchange PYTH against an opposing asset, including Jupiter
@@ -86,7 +86,7 @@ export function TradingMethodology() {
             are tagged separately so directional buy/sell totals stay clean.
           </p>
           <p>
-            <strong className="text-white/85">
+            <strong className="text-[#F3F1EC]">
               USD Valuation, Live Overlay &amp; Tiered Retention:
             </strong>{" "}
             Trades against USDC, USDT, PYUSD, or USDG are valued directly from

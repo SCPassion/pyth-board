@@ -27,26 +27,26 @@ export function GovernanceStakersPanel() {
   // Only real observations: the line runs straight across missed days.
   const chart = results.map(row => ({time:Date.parse(`${row.date}T00:00:00Z`),stakers:row.stakers}));
   const stale = latest && now-latest.collectedAt > 36*60*60*1000;
-  return <section className="min-w-0 rounded-2xl border border-white/10 bg-white/[0.025] p-5 sm:p-6" aria-labelledby="governance-staker-title">
+  return <section className="min-w-0 rounded-2xl border border-[rgba(232,236,244,0.08)] bg-[#151921] p-5 shadow-[0_20px_50px_rgba(4,6,10,0.3)] sm:p-6" aria-labelledby="governance-staker-title">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 id="governance-staker-title" className="text-sm font-medium text-white/80">Governance Stakers</h3>
-          <p className="mt-1 text-xs text-white/60">Voting-eligible owners · Daily at 15:00 UTC</p>
-          <p className="mt-3 text-4xl font-medium tracking-tight tabular-nums text-white sm:text-5xl">{latest ? number.format(latest.stakers) : "—"}</p>
-          <p className="mt-2 text-xs text-white/65">{latest === undefined ? "Loading collection status…" : latest ? `Last collected ${new Date(latest.collectedAt).toLocaleString("en-GB",{timeZone:"UTC"})} UTC` : "Awaiting the first daily collection"}</p>
-          {stale && <p role="status" className="mt-2 text-sm text-amber-300">Collection is overdue. Showing the last successful snapshot.</p>}
+          <h3 id="governance-staker-title" className="text-sm font-medium text-[#E6B85C]">Governance Stakers</h3>
+          <p className="mt-1 text-xs text-[#6E7687]">Voting-eligible owners · Daily at 15:00 UTC</p>
+          <p className="mt-3 text-4xl font-medium tracking-tight tabular-nums text-[#F3F1EC] sm:text-5xl">{latest ? number.format(latest.stakers) : "—"}</p>
+          <p className="mt-2 text-xs text-[#A6ADBC]">{latest === undefined ? "Loading collection status…" : latest ? `Last collected ${new Date(latest.collectedAt).toLocaleString("en-GB",{timeZone:"UTC"})} UTC` : "Awaiting the first daily collection"}</p>
+          {stale && <p role="status" className="mt-2 text-sm text-[#E6B85C]">Collection is overdue. Showing the last successful snapshot.</p>}
         </div>
         <GrowthSegmentedControl label="Governance staker history period" value={period} onChange={setPeriod} options={(["30D","90D","ALL"] as const).map(value=>({value,label:value}))} />
       </div>
-      <p className="mt-4 text-xs leading-relaxed text-white/80">{change !== null && first ? <><span className={change>=0 ? "text-violet-300" : "text-rose-300"}>{change>0?"+":""}{number.format(change)} stakers ({change>0?"+":""}{(100*change/first.stakers).toFixed(2)}%)</span> · across available {period === "ALL" ? "history" : period+" history"}</> : ready ? "Period change will appear after two daily collections." : "Loading history…"}</p>
-      {ready && chart.length === 0 ? <div className="flex mt-4 h-60 items-center justify-center text-center text-sm text-white/65">{latest ? "No snapshots in this period." : "Your history starts with the first successful collection. No earlier data is backfilled."}</div> :
-        <ChartContainer config={{stakers:{label:"Governance Stakers",color:"#c4b5fd"}}} className="mt-4 h-60 w-full aspect-auto">
+      <p className="mt-4 text-xs leading-relaxed text-[#A6ADBC]">{change !== null && first ? <><span className={change>=0 ? "tabular-nums text-[#E6B85C]" : "tabular-nums text-[#FB7185]"}>{change>0?"+":""}{number.format(change)} stakers ({change>0?"+":""}{(100*change/first.stakers).toFixed(2)}%)</span> · across available {period === "ALL" ? "history" : period+" history"}</> : ready ? "Period change will appear after two daily collections." : "Loading history…"}</p>
+      {ready && chart.length === 0 ? <div className="mt-4 flex h-60 items-center justify-center text-center text-sm text-[#6E7687]">{latest ? "No snapshots in this period." : "Your history starts with the first successful collection. No earlier data is backfilled."}</div> :
+        <ChartContainer config={{stakers:{label:"Governance Stakers",color:"#E6B85C"}}} className="mt-4 h-60 w-full aspect-auto">
           <LineChart accessibilityLayer data={chart} margin={{left:0,right:8,top:12,bottom:8}}>
-            <CartesianGrid vertical={false} stroke="rgba(255,255,255,0.1)" />
-            <XAxis tick={{fill:"#cbd5e1",fontSize:11,style:{fill:"#cbd5e1"}}} dataKey="time" type="number" domain={["dataMin","dataMax"]} scale="time" tickFormatter={t=>new Date(t).toLocaleDateString("en-GB",{timeZone:"UTC",day:"numeric",month:"short"})} tickLine={false} axisLine={false} minTickGap={35} />
-            <YAxis tick={{fill:"#cbd5e1",fontSize:11,style:{fill:"#cbd5e1"}}} domain={["auto","auto"]} allowDecimals={false} tickFormatter={n=>number.format(n)} tickLine={false} axisLine={false} width={66} />
-            <ChartTooltip content={({active,payload,label})=>active && payload?.[0]?.value != null ? <div className="rounded-xl border border-white/20 bg-[#241b35] p-3 text-sm text-white"><p>{new Date(Number(label)).toLocaleDateString("en-GB",{timeZone:"UTC",year:"numeric",month:"short",day:"numeric"})} UTC</p><p className="mt-1 text-violet-300">{number.format(Number(payload[0].value))} stakers</p></div> : null} />
-            <Line type="linear" dataKey="stakers" stroke="#c4b5fd" strokeWidth={2} dot={isolatedTimes.size ? <IsolatedSnapshotDot times={isolatedTimes} /> : false} activeDot={{r:5}} isAnimationActive={false} />
+            <CartesianGrid vertical={false} stroke="rgba(232,236,244,0.08)" />
+            <XAxis tick={{fill:"#A6ADBC",fontSize:11,style:{fill:"#A6ADBC"}}} dataKey="time" type="number" domain={["dataMin","dataMax"]} scale="time" tickFormatter={t=>new Date(t).toLocaleDateString("en-GB",{timeZone:"UTC",day:"numeric",month:"short"})} tickLine={false} axisLine={false} minTickGap={35} />
+            <YAxis tick={{fill:"#A6ADBC",fontSize:11,style:{fill:"#A6ADBC"}}} domain={["auto","auto"]} allowDecimals={false} tickFormatter={n=>number.format(n)} tickLine={false} axisLine={false} width={66} />
+            <ChartTooltip content={({active,payload,label})=>active && payload?.[0]?.value != null ? <div className="rounded-xl border border-[rgba(232,236,244,0.16)] bg-[#1B202A] p-3 text-sm text-[#F3F1EC] shadow-xl"><p className="text-xs text-[#A6ADBC]">{new Date(Number(label)).toLocaleDateString("en-GB",{timeZone:"UTC",year:"numeric",month:"short",day:"numeric"})} UTC</p><p className="font-data mt-1 tabular-nums text-[#E6B85C]">{number.format(Number(payload[0].value))} stakers</p></div> : null} />
+            <Line type="linear" dataKey="stakers" stroke="#E6B85C" strokeWidth={2.2} dot={isolatedTimes.size ? <IsolatedSnapshotDot times={isolatedTimes} /> : false} activeDot={{r:5,fill:"#E6B85C",stroke:"#151921",strokeWidth:2}} isAnimationActive={false} />
           </LineChart>
         </ChartContainer>}
     </section>;

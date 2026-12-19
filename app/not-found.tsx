@@ -6,26 +6,25 @@ const SUGGESTED_ROUTES = [
   { href: "/revenue", label: "Protocol Revenue" },
   { href: "/growth", label: "Network Growth" },
   { href: "/activity", label: "Trading Activity" },
-  { href: "/news", label: "Weekly News" },
 ] as const;
 
 export default function NotFound() {
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col items-start gap-6 py-12 sm:py-16">
-      <p className="font-data text-[11px] uppercase tracking-[0.32em] text-cyan-300/70">
+      <p className="font-data text-[11px] uppercase tracking-[0.32em] text-[#E6B85C]/80">
         404 · Route Not Found
       </p>
-      <h1 className="font-display text-3xl italic text-white sm:text-4xl">
+      <h1 className="font-display text-3xl italic text-[#F3F1EC] sm:text-4xl">
         Page not found
       </h1>
-      <p className="text-sm leading-relaxed text-white/70 sm:text-base">
+      <p className="text-sm leading-relaxed text-[#A6ADBC] sm:text-base">
         The page you requested does not exist or may have moved. Return to the
         dashboard or jump directly to one of the public analytics views below.
       </p>
       <div className="flex flex-wrap items-center gap-3">
         <Link
           href="/"
-          className="inline-flex items-center gap-2 rounded-2xl bg-[#6f4bd8] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#7b57e3]"
+          className="inline-flex items-center gap-2 rounded-2xl bg-[#E6B85C] px-5 py-2.5 text-sm font-semibold text-[#0B0D11] transition-colors hover:bg-[#F5D58E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E6B85C]"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden />
           Back to Dashboard
@@ -34,10 +33,10 @@ export default function NotFound() {
           <Link
             key={route.href}
             href={route.href}
-            className="inline-flex items-center gap-1.5 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-2.5 text-sm text-white/85 transition-colors hover:border-white/25 hover:text-white"
+            className="inline-flex items-center gap-1.5 rounded-2xl border border-[rgba(232,236,244,0.08)] bg-[#151921] px-4 py-2.5 text-sm text-[#F3F1EC]/90 transition-colors hover:border-[rgba(79,209,197,0.35)] hover:bg-[#1B202A] hover:text-[#F3F1EC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4FD1C5]"
           >
             {route.label}
-            <ArrowUpRight className="h-3.5 w-3.5 text-cyan-300/80" aria-hidden />
+            <ArrowUpRight className="h-3.5 w-3.5 text-[#4FD1C5]/80" aria-hidden />
           </Link>
         ))}
       </div>

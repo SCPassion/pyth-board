@@ -17,13 +17,6 @@ crons.interval(
   {}
 );
 
-crons.weekly(
-  "generate weekly pyth digest",
-  { dayOfWeek: "thursday", hourUTC: 1, minuteUTC: 0 },
-  internal.news.generateWeeklyDigest,
-  {}
-);
-
 crons.daily(
   "sync pyth pro douro reports",
   { hourUTC: 2, minuteUTC: 15 },

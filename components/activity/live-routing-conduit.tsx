@@ -113,7 +113,7 @@ type HighlightSelection =
   | { column: "router"; label: string }
   | null;
 
-type PulseTone = "cyan" | "rose" | "amber" | "violet";
+type PulseTone = "teal" | "rose" | "brass" | "slate";
 
 interface LitPulseState {
   nodes: Record<string, { tone: PulseTone; until: number }>;
@@ -153,27 +153,27 @@ function formatCompactUsd(value: number | null): string {
 
 function toneStrokeHex(tone: PulseTone): string {
   switch (tone) {
-    case "cyan":
-      return "#67e8f9";
+    case "teal":
+      return "#4FD1C5";
     case "rose":
-      return "#fda4af";
-    case "amber":
-      return "#fcd34d";
-    case "violet":
-      return "#c4b5fd";
+      return "#FB7185";
+    case "brass":
+      return "#E6B85C";
+    case "slate":
+      return "#94A3B8";
   }
 }
 
 function toneNodeRingClass(tone: PulseTone): string {
   switch (tone) {
-    case "cyan":
-      return "border-cyan-300/80 bg-cyan-300/12 text-white shadow-[0_0_16px_rgba(103,232,249,0.28)]";
+    case "teal":
+      return "border-[#4FD1C5]/80 bg-[#4FD1C5]/12 text-[#F3F1EC] shadow-[0_0_16px_rgba(79,209,197,0.28)]";
     case "rose":
-      return "border-rose-300/80 bg-rose-300/12 text-white shadow-[0_0_16px_rgba(253,164,175,0.28)]";
-    case "amber":
-      return "border-amber-300/85 bg-amber-300/14 text-amber-50 shadow-[0_0_18px_rgba(252,211,77,0.32)]";
-    case "violet":
-      return "border-violet-300/75 bg-violet-300/14 text-white shadow-[0_0_16px_rgba(196,181,253,0.26)]";
+      return "border-[#FB7185]/80 bg-[#FB7185]/12 text-[#F3F1EC] shadow-[0_0_16px_rgba(251,113,133,0.28)]";
+    case "brass":
+      return "border-[#E6B85C]/85 bg-[#E6B85C]/14 text-[#F5D58E] shadow-[0_0_18px_rgba(230,184,92,0.32)]";
+    case "slate":
+      return "border-[#94A3B8]/75 bg-[#94A3B8]/14 text-[#F3F1EC] shadow-[0_0_16px_rgba(148,163,184,0.24)]";
   }
 }
 
@@ -380,9 +380,9 @@ function resolveParticleAppearance(event: LiveArrivalEvent): {
 
   if (event.knownWalletLabel && event.isWhale) {
     return {
-      color: "#fcd34d",
-      haloColor: "rgba(167, 139, 250, 0.55)",
-      tone: "amber",
+      color: "#E6B85C",
+      haloColor: "rgba(230, 184, 92, 0.5)",
+      tone: "brass",
       radius: Math.max(5.5, baseRadius + 1),
       speed: 0.45,
       trailLength: 24,
@@ -392,9 +392,9 @@ function resolveParticleAppearance(event: LiveArrivalEvent): {
 
   if (event.isWhale) {
     return {
-      color: "#fcd34d",
-      haloColor: "rgba(252, 211, 77, 0.45)",
-      tone: "amber",
+      color: "#E6B85C",
+      haloColor: "rgba(230, 184, 92, 0.42)",
+      tone: "brass",
       radius: Math.max(5, baseRadius + 0.7),
       speed: 0.47,
       trailLength: 22,
@@ -404,9 +404,9 @@ function resolveParticleAppearance(event: LiveArrivalEvent): {
 
   if (event.knownWalletLabel) {
     return {
-      color: "#a78bfa",
-      haloColor: "rgba(167, 139, 250, 0.45)",
-      tone: "violet",
+      color: "#F5D58E",
+      haloColor: "rgba(245, 213, 142, 0.4)",
+      tone: "brass",
       radius: Math.max(4.6, baseRadius + 0.5),
       speed: 0.49,
       trailLength: 20,
@@ -416,9 +416,9 @@ function resolveParticleAppearance(event: LiveArrivalEvent): {
 
   if (event.trade.kind === "BUY") {
     return {
-      color: "#67e8f9",
-      haloColor: "rgba(103, 232, 249, 0.38)",
-      tone: "cyan",
+      color: "#4FD1C5",
+      haloColor: "rgba(79, 209, 197, 0.38)",
+      tone: "teal",
       radius: baseRadius,
       speed: 0.53,
       trailLength: 18,
@@ -428,8 +428,8 @@ function resolveParticleAppearance(event: LiveArrivalEvent): {
 
   if (event.trade.kind === "SELL") {
     return {
-      color: "#fda4af",
-      haloColor: "rgba(253, 164, 175, 0.38)",
+      color: "#FB7185",
+      haloColor: "rgba(251, 113, 133, 0.38)",
       tone: "rose",
       radius: baseRadius,
       speed: 0.53,
@@ -439,9 +439,9 @@ function resolveParticleAppearance(event: LiveArrivalEvent): {
   }
 
   return {
-    color: "#c4b5fd",
-    haloColor: "rgba(196, 181, 253, 0.3)",
-    tone: "violet",
+    color: "#94A3B8",
+    haloColor: "rgba(148, 163, 184, 0.3)",
+    tone: "slate",
     radius: Math.min(4.2, baseRadius),
     speed: 0.56,
     trailLength: 14,
@@ -1247,33 +1247,33 @@ export function LiveRoutingConduit({
   const coreAccentClass = activeCorePulse
     ? toneNodeRingClass(activeCorePulse.tone)
     : sessionDeltaPyth > 0
-      ? "border-cyan-300/45 shadow-[0_0_28px_rgba(103,232,249,0.16)]"
+      ? "border-[#4FD1C5]/45 shadow-[0_0_28px_rgba(79,209,197,0.16)]"
       : sessionDeltaPyth < 0
-        ? "border-rose-300/45 shadow-[0_0_28px_rgba(253,164,175,0.16)]"
-        : "border-violet-300/35 shadow-[0_0_24px_rgba(196,181,253,0.12)]";
+        ? "border-[#FB7185]/45 shadow-[0_0_28px_rgba(251,113,133,0.16)]"
+        : "border-[#E6B85C]/35 shadow-[0_0_24px_rgba(230,184,92,0.12)]";
 
   return (
     <div
-      className="relative overflow-hidden rounded-2xl border border-white/10 bg-white/[0.025] p-4 sm:p-5"
+      className="relative overflow-hidden rounded-2xl border border-[rgba(232,236,244,0.08)] bg-[#151921] p-4 shadow-[0_20px_50px_rgba(4,6,10,0.3)] sm:p-5"
       data-testid="live-routing-conduit"
     >
       {/* Subtle ambient background accent */}
       <div
         aria-hidden
-        className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-violet-400/[0.07] blur-3xl"
+        className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-[#4FD1C5]/[0.06] blur-3xl"
       />
 
       {/* Conduit Header */}
       <div className="relative z-10 mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
-          <h3 className="text-sm font-medium text-white">
+          <h3 className="text-sm font-medium text-[#F3F1EC]">
             Live $PYTH Swap Routes
           </h3>
-          <span className="hidden font-data text-[11px] text-white/45 md:inline">
+          <span className="hidden font-data text-[11px] text-[#6E7687] md:inline">
             Token → Router → Pool → $PYTH
           </span>
           {simMode !== null && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-amber-300/45 bg-amber-300/15 px-2 py-0.5 font-data text-[10px] font-medium uppercase tracking-wider text-amber-200">
+            <span className="inline-flex items-center gap-1 rounded-md border border-[#E6B85C]/45 bg-[#E6B85C]/15 px-2 py-0.5 font-data text-[10px] font-medium uppercase tracking-wider text-[#F5D58E]">
               SIM
             </span>
           )}
@@ -1281,7 +1281,7 @@ export function LiveRoutingConduit({
             <button
               type="button"
               onClick={() => onSelectDex(activeDexFilter)}
-              className="inline-flex items-center gap-1 rounded-md border border-cyan-300/40 bg-cyan-300/15 px-2 py-0.5 font-data text-[10px] text-cyan-100 hover:bg-cyan-300/25"
+              className="inline-flex items-center gap-1 rounded-md border border-[#4FD1C5]/40 bg-[#4FD1C5]/14 px-2 py-0.5 font-data text-[10px] text-[#8CE6DD] hover:bg-[#4FD1C5]/24"
               title={`Clear DEX filter (${activeDexFilter})`}
             >
               DEX: {activeDexFilter}
@@ -1292,7 +1292,7 @@ export function LiveRoutingConduit({
             <button
               type="button"
               onClick={() => setHighlight(null)}
-              className="inline-flex items-center gap-1 rounded-md border border-violet-300/35 bg-violet-300/15 px-2 py-0.5 font-data text-[10px] text-violet-100 hover:bg-violet-300/25"
+              className="inline-flex items-center gap-1 rounded-md border border-[#4FD1C5]/35 bg-[#4FD1C5]/12 px-2 py-0.5 font-data text-[10px] text-[#8CE6DD] hover:bg-[#4FD1C5]/22"
               title="Clear local lane highlight"
             >
               Lane: {highlight.label}
@@ -1303,21 +1303,21 @@ export function LiveRoutingConduit({
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Legend */}
-          <div className="hidden items-center gap-3 font-data text-[10px] text-white/55 lg:flex">
-            <span className="inline-flex items-center gap-1 text-cyan-200">
-              <span className="h-1.5 w-1.5 rounded-full bg-cyan-300" />
+          <div className="hidden items-center gap-3 font-data text-[10px] text-[#A6ADBC] lg:flex">
+            <span className="inline-flex items-center gap-1 text-[#8CE6DD]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#4FD1C5]" />
               Buy →
             </span>
-            <span className="inline-flex items-center gap-1 text-rose-300">
-              <span className="h-1.5 w-1.5 rounded-full bg-rose-300" />
+            <span className="inline-flex items-center gap-1 text-[#FDA4AF]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#FB7185]" />
               ← Sell
             </span>
-            <span className="inline-flex items-center gap-1 text-violet-200">
-              <span className="h-1.5 w-1.5 rounded-full bg-violet-300" />
+            <span className="inline-flex items-center gap-1 text-[#94A3B8]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#94A3B8]" />
               Arb
             </span>
-            <span className="inline-flex items-center gap-1 text-amber-200">
-              <span className="h-1.5 w-1.5 rotate-45 bg-amber-300" />
+            <span className="inline-flex items-center gap-1 text-[#F5D58E]">
+              <span className="h-1.5 w-1.5 rotate-45 bg-[#E6B85C]" />
               Whale
             </span>
           </div>
@@ -1327,18 +1327,18 @@ export function LiveRoutingConduit({
       {/* Live 1-Line Plain-English Route Callout */}
       {routeCallout && (
         <div
-          className="relative z-10 mb-3.5 flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-[#241b35]/75 px-3 py-1.5 font-data text-xs"
+          className="relative z-10 mb-3.5 flex flex-wrap items-center gap-2 rounded-xl border border-[rgba(232,236,244,0.08)] bg-[#101318] px-3 py-1.5 font-data text-xs"
           data-testid="conduit-route-callout"
         >
           <span
             className={`inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.16em] ${
-              routeCallout.isLive ? "text-cyan-200" : "text-white/50"
+              routeCallout.isLive ? "text-[#4FD1C5]" : "text-[#6E7687]"
             }`}
           >
             <span
               aria-hidden
               className={`h-1.5 w-1.5 rounded-full ${
-                routeCallout.isLive ? "bg-cyan-300" : "bg-white/40"
+                routeCallout.isLive ? "bg-[#4FD1C5]" : "bg-[#6E7687]"
               }`}
             />
             {routeCallout.isLive ? "Live Route" : "Latest Route"}
@@ -1346,23 +1346,23 @@ export function LiveRoutingConduit({
           <span
             className={`font-medium ${
               routeCallout.kind === "BUY"
-                ? "text-cyan-200"
+                ? "text-[#8CE6DD]"
                 : routeCallout.kind === "SELL"
-                  ? "text-rose-300"
-                  : "text-violet-200"
+                  ? "text-[#FDA4AF]"
+                  : "text-[#94A3B8]"
             }`}
           >
             {routeCallout.kind} {routeCallout.amountLabel} ·{" "}
             {routeCallout.routeText}
           </span>
           {(routeCallout.knownLabel || routeCallout.isWhale) && (
-            <span className="inline-flex items-center gap-1 rounded border border-amber-300/40 bg-amber-300/15 px-1.5 py-0.5 text-[10px] text-amber-100">
-              <Sparkles className="h-2.5 w-2.5 text-amber-300" aria-hidden />
+            <span className="inline-flex items-center gap-1 rounded border border-[#E6B85C]/40 bg-[#E6B85C]/14 px-1.5 py-0.5 text-[10px] text-[#F5D58E]">
+              <Sparkles className="h-2.5 w-2.5 text-[#E6B85C]" aria-hidden />
               {routeCallout.knownLabel ?? "Whale"}
             </span>
           )}
           {routeCallout.isSimulated && (
-            <span className="rounded border border-amber-300/35 bg-amber-300/10 px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-amber-200">
+            <span className="rounded border border-[#E6B85C]/35 bg-[#E6B85C]/10 px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-[#F5D58E]">
               SIM
             </span>
           )}
@@ -1386,8 +1386,8 @@ export function LiveRoutingConduit({
             const strokeColor = activePulse
               ? toneStrokeHex(activePulse.tone)
               : track.highlighted
-                ? "#67e8f9"
-                : "#e9d5ff";
+                ? "#4FD1C5"
+                : "#94A3B8";
             const strokeOpacity = activePulse ? 0.88 : track.opacity;
             const strokeWidth = activePulse
               ? track.strokeWidth + 1.4
@@ -1409,7 +1409,7 @@ export function LiveRoutingConduit({
 
         {/* Col 1: Tokens */}
         <div className="relative z-10 w-[108px] shrink-0 space-y-1.5 lg:w-[122px]">
-          <p className="mb-1 font-data text-[10px] uppercase tracking-[0.16em] text-white/45">
+          <p className="mb-1 font-data text-[10px] uppercase tracking-[0.16em] text-[#6E7687]">
             Token
           </p>
           {conduitModel.counters.map((node) => {
@@ -1438,10 +1438,10 @@ export function LiveRoutingConduit({
                 }
                 className={`flex w-full items-center justify-between gap-1.5 rounded-lg border px-2 py-1.5 text-left font-data text-xs transition-all duration-300 ${
                   isActive
-                    ? "border-violet-300/65 bg-violet-300/20 text-white"
+                    ? "border-[#4FD1C5]/65 bg-[#4FD1C5]/16 text-[#F3F1EC]"
                     : pulse
                       ? toneNodeRingClass(pulse.tone)
-                      : "border-white/12 bg-[#241b35]/80 text-white/85 backdrop-blur-[2px] hover:border-white/30 hover:text-white"
+                      : "border-[rgba(232,236,244,0.12)] bg-[#1B202A]/90 text-[#F3F1EC] backdrop-blur-[2px] hover:border-[rgba(232,236,244,0.28)]"
                 }`}
               >
                 <span className="flex min-w-0 items-center gap-1.5">
@@ -1452,7 +1452,7 @@ export function LiveRoutingConduit({
                   />
                   <span className="truncate font-medium">{node.label}</span>
                 </span>
-                <span className="shrink-0 text-[10px] tabular-nums text-white/50">
+                <span className="shrink-0 text-[10px] tabular-nums text-[#6E7687]">
                   {node.pythVolume > 0 ? `${sharePct}%` : "—"}
                 </span>
               </button>
@@ -1462,7 +1462,7 @@ export function LiveRoutingConduit({
 
         {/* Col 2: Routers */}
         <div className="relative z-10 w-[118px] shrink-0 space-y-1.5 lg:w-[136px]">
-          <p className="mb-1 font-data text-[10px] uppercase tracking-[0.16em] text-white/45">
+          <p className="mb-1 font-data text-[10px] uppercase tracking-[0.16em] text-[#6E7687]">
             Router
           </p>
           {conduitModel.routers.map((node) => {
@@ -1491,14 +1491,14 @@ export function LiveRoutingConduit({
                 }
                 className={`flex w-full items-center justify-between gap-1.5 rounded-lg border px-2 py-1.5 text-left font-data text-xs transition-all duration-300 ${
                   isActive
-                    ? "border-violet-300/65 bg-violet-300/20 text-white"
+                    ? "border-[#4FD1C5]/65 bg-[#4FD1C5]/16 text-[#F3F1EC]"
                     : pulse
                       ? toneNodeRingClass(pulse.tone)
-                      : "border-white/12 bg-[#241b35]/80 text-white/85 backdrop-blur-[2px] hover:border-white/30 hover:text-white"
+                      : "border-[rgba(232,236,244,0.12)] bg-[#1B202A]/90 text-[#F3F1EC] backdrop-blur-[2px] hover:border-[rgba(232,236,244,0.28)]"
                 }`}
               >
                 <span className="truncate font-medium">{node.label}</span>
-                <span className="shrink-0 text-[10px] tabular-nums text-white/50">
+                <span className="shrink-0 text-[10px] tabular-nums text-[#6E7687]">
                   {node.pythVolume > 0 ? `${sharePct}%` : "—"}
                 </span>
               </button>
@@ -1508,9 +1508,9 @@ export function LiveRoutingConduit({
 
         {/* Col 3: Pools (Clickable server-backed dexFilter) */}
         <div className="relative z-10 w-[140px] shrink-0 space-y-1.5 lg:w-[164px]">
-          <p className="mb-1 font-data text-[10px] uppercase tracking-[0.16em] text-white/45">
+          <p className="mb-1 font-data text-[10px] uppercase tracking-[0.16em] text-[#6E7687]">
             Pool{" "}
-            <span className="normal-case tracking-normal text-white/35">
+            <span className="normal-case tracking-normal text-[#6E7687]/80">
               (filters tape)
             </span>
           </p>
@@ -1533,14 +1533,14 @@ export function LiveRoutingConduit({
                 }
                 className={`flex w-full items-center justify-between gap-1.5 rounded-lg border px-2 py-1.5 text-left font-data text-xs transition-all duration-300 ${
                   isDexActive
-                    ? "border-cyan-300/65 bg-cyan-300/18 text-cyan-100 shadow-[0_0_16px_rgba(103,232,249,0.18)]"
+                    ? "border-[#4FD1C5]/65 bg-[#4FD1C5]/18 text-[#8CE6DD] shadow-[0_0_16px_rgba(79,209,197,0.18)]"
                     : pulse
                       ? toneNodeRingClass(pulse.tone)
-                      : "border-white/12 bg-[#241b35]/80 text-white/90 backdrop-blur-[2px] hover:border-cyan-300/40 hover:text-white"
+                      : "border-[rgba(232,236,244,0.12)] bg-[#1B202A]/90 text-[#F3F1EC] backdrop-blur-[2px] hover:border-[#4FD1C5]/45"
                 }`}
               >
                 <span className="truncate font-medium">{node.label}</span>
-                <span className="shrink-0 text-[10px] tabular-nums text-white/55">
+                <span className="shrink-0 text-[10px] tabular-nums text-[#A6ADBC]">
                   {node.pythVolume > 0
                     ? `${compactFmt.format(node.pythVolume)}`
                     : "—"}
@@ -1554,22 +1554,22 @@ export function LiveRoutingConduit({
         <div className="relative z-10 flex w-[132px] shrink-0 flex-col items-center justify-center gap-2 lg:w-[152px]">
           <div
             ref={setNodeRef("core:PYTH")}
-            className={`relative flex w-full flex-col items-center justify-center rounded-2xl border bg-[#241b35]/90 px-3 py-4 text-center backdrop-blur-[2px] transition-all duration-300 ${coreAccentClass}`}
+            className={`relative flex w-full flex-col items-center justify-center rounded-2xl border bg-[#1B202A]/95 px-3 py-4 text-center backdrop-blur-[2px] transition-all duration-300 ${coreAccentClass}`}
           >
-            <span className="font-data text-[10px] uppercase tracking-[0.2em] text-violet-200/70">
+            <span className="font-data text-[10px] uppercase tracking-[0.2em] text-[#A6ADBC]">
               Solana Token
             </span>
-            <span className="mt-1 inline-flex items-center gap-2 font-display text-2xl italic text-white">
+            <span className="mt-1 inline-flex items-center gap-2 font-display text-2xl italic text-[#F3F1EC]">
               <TokenIcon symbol="PYTH" size={22} />
               <span>$PYTH</span>
             </span>
-            <span className="mt-1 font-data text-xs font-medium tabular-nums text-cyan-200">
+            <span className="mt-1 font-data text-xs font-medium tabular-nums text-[#4FD1C5]">
               {latestPriceUsd !== null ? `$${priceFmt.format(latestPriceUsd)}` : "—"}
             </span>
             {sessionCount > 0 && (
               <span
                 className={`mt-1.5 font-data text-[10px] tabular-nums ${
-                  sessionDeltaPyth >= 0 ? "text-cyan-200/90" : "text-rose-300/90"
+                  sessionDeltaPyth >= 0 ? "text-[#8CE6DD]" : "text-[#FDA4AF]"
                 }`}
               >
                 {formatSignedCompactPyth(sessionDeltaPyth)}
@@ -1579,10 +1579,10 @@ export function LiveRoutingConduit({
 
           {lastNotableFlow && (
             <div
-              className="flex max-w-full items-center gap-1 rounded-lg border border-amber-300/40 bg-amber-300/12 px-2 py-1 font-data text-[10px] text-amber-100"
+              className="flex max-w-full items-center gap-1 rounded-lg border border-[#E6B85C]/40 bg-[#E6B85C]/12 px-2 py-1 font-data text-[10px] text-[#F5D58E]"
               title={`Last notable flow on ${lastNotableFlow.dex} via ${lastNotableFlow.router}`}
             >
-              <Sparkles className="h-3 w-3 shrink-0 text-amber-300" aria-hidden />
+              <Sparkles className="h-3 w-3 shrink-0 text-[#E6B85C]" aria-hidden />
               <span className="truncate">
                 {lastNotableFlow.knownWalletLabel ?? "Whale"} ·{" "}
                 {lastNotableFlow.kind}{" "}
@@ -1604,21 +1604,21 @@ export function LiveRoutingConduit({
 
       {/* Mobile Compact Fallback (<768px) */}
       <div className="relative z-10 space-y-3 md:hidden">
-        <div className="flex items-center justify-between rounded-xl border border-violet-300/30 bg-[#241b35]/90 px-3.5 py-2.5">
+        <div className="flex items-center justify-between rounded-xl border border-[rgba(232,236,244,0.12)] bg-[#1B202A] px-3.5 py-2.5">
           <div className="flex items-center gap-2.5">
             <TokenIcon symbol="PYTH" size={18} />
             <div>
-              <span className="font-data text-[10px] uppercase tracking-[0.18em] text-white/50">
+              <span className="font-data text-[10px] uppercase tracking-[0.18em] text-[#6E7687]">
                 $PYTH Spot
               </span>
-              <p className="font-data text-sm font-medium tabular-nums text-cyan-200">
+              <p className="font-data text-sm font-medium tabular-nums text-[#4FD1C5]">
                 {latestPriceUsd !== null ? `$${priceFmt.format(latestPriceUsd)}` : "—"}
               </p>
             </div>
           </div>
           {lastNotableFlow && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-amber-300/35 bg-amber-300/12 px-2 py-1 font-data text-[10px] text-amber-100">
-              <Sparkles className="h-2.5 w-2.5 text-amber-300" aria-hidden />
+            <span className="inline-flex items-center gap-1 rounded-md border border-[#E6B85C]/35 bg-[#E6B85C]/12 px-2 py-1 font-data text-[10px] text-[#F5D58E]">
+              <Sparkles className="h-2.5 w-2.5 text-[#E6B85C]" aria-hidden />
               {lastNotableFlow.knownWalletLabel ?? "Whale"}{" "}
               {formatCompactUsd(lastNotableFlow.usdValue)}
             </span>
@@ -1627,7 +1627,7 @@ export function LiveRoutingConduit({
 
         <div className="grid grid-cols-2 gap-2.5">
           <div className="space-y-1.5">
-            <p className="font-data text-[10px] uppercase tracking-[0.16em] text-white/45">
+            <p className="font-data text-[10px] uppercase tracking-[0.16em] text-[#6E7687]">
               Pools
             </p>
             {conduitModel.dexes.slice(0, 4).map((node) => {
@@ -1640,12 +1640,12 @@ export function LiveRoutingConduit({
                   aria-pressed={isDexActive}
                   className={`flex w-full items-center justify-between gap-1.5 rounded-lg border px-2 py-1.5 font-data text-[11px] ${
                     isDexActive
-                      ? "border-cyan-300/60 bg-cyan-300/18 text-cyan-100"
-                      : "border-white/12 bg-[#241b35]/80 text-white/85"
+                      ? "border-[#4FD1C5]/60 bg-[#4FD1C5]/16 text-[#8CE6DD]"
+                      : "border-[rgba(232,236,244,0.12)] bg-[#1B202A] text-[#F3F1EC]"
                   }`}
                 >
                   <span className="truncate">{node.label}</span>
-                  <span className="shrink-0 text-[10px] text-white/50">
+                  <span className="shrink-0 text-[10px] tabular-nums text-[#A6ADBC]">
                     {node.pythVolume > 0
                       ? compactFmt.format(node.pythVolume)
                       : "—"}
@@ -1656,16 +1656,16 @@ export function LiveRoutingConduit({
           </div>
 
           <div className="space-y-1.5">
-            <p className="font-data text-[10px] uppercase tracking-[0.16em] text-white/45">
+            <p className="font-data text-[10px] uppercase tracking-[0.16em] text-[#6E7687]">
               Routers
             </p>
             {conduitModel.routers.slice(0, 4).map((node) => (
               <div
                 key={node.id}
-                className="flex items-center justify-between gap-1.5 rounded-lg border border-white/10 bg-[#241b35]/60 px-2 py-1.5 font-data text-[11px] text-white/75"
+                className="flex items-center justify-between gap-1.5 rounded-lg border border-[rgba(232,236,244,0.08)] bg-[#101318] px-2 py-1.5 font-data text-[11px] text-[#A6ADBC]"
               >
                 <span className="truncate">{node.label}</span>
-                <span className="shrink-0 text-[10px] text-white/45">
+                <span className="shrink-0 text-[10px] tabular-nums text-[#6E7687]">
                   {node.pythVolume > 0
                     ? compactFmt.format(node.pythVolume)
                     : "—"}
@@ -1677,9 +1677,9 @@ export function LiveRoutingConduit({
       </div>
 
       {/* Event-Driven Footer: Discrete Last-24 Recent Swaps Pip Strip + Session Summary */}
-      <div className="relative z-10 mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3">
+      <div className="relative z-10 mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[rgba(232,236,244,0.08)] pt-3">
         <div className="flex flex-wrap items-center gap-2.5">
-          <span className="font-data text-[10px] uppercase tracking-[0.16em] text-white/45">
+          <span className="font-data text-[10px] uppercase tracking-[0.16em] text-[#6E7687]">
             Recent live swaps
           </span>
           {pipItems.length > 0 ? (
@@ -1708,10 +1708,10 @@ export function LiveRoutingConduit({
                       <span
                         className={`h-2 w-2 rotate-45 rounded-[1px] ${
                           isBuy
-                            ? "bg-amber-300 ring-1 ring-cyan-300/70"
+                            ? "bg-[#E6B85C] ring-1 ring-[#4FD1C5]/70"
                             : isSell
-                              ? "bg-amber-300 ring-1 ring-rose-300/70"
-                              : "bg-amber-300"
+                              ? "bg-[#E6B85C] ring-1 ring-[#FB7185]/70"
+                              : "bg-[#E6B85C]"
                         }`}
                       />
                     </span>
@@ -1726,7 +1726,7 @@ export function LiveRoutingConduit({
                       className="inline-flex h-5 w-1.5 items-end"
                     >
                       <span
-                        className="w-full rounded-t-sm bg-cyan-300/85"
+                        className="w-full rounded-t-sm bg-[#4FD1C5]/85"
                         style={{ height: `${heightPx}px` }}
                       />
                     </span>
@@ -1741,7 +1741,7 @@ export function LiveRoutingConduit({
                       className="inline-flex h-5 w-1.5 items-start"
                     >
                       <span
-                        className="w-full rounded-b-sm bg-rose-300/85"
+                        className="w-full rounded-b-sm bg-[#FB7185]/85"
                         style={{ height: `${heightPx}px` }}
                       />
                     </span>
@@ -1754,22 +1754,22 @@ export function LiveRoutingConduit({
                     title={title}
                     className="inline-flex h-5 w-1.5 items-center justify-center"
                   >
-                    <span className="h-1.5 w-1.5 rounded-full bg-violet-300/65" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#94A3B8]/70" />
                   </span>
                 );
               })}
             </div>
           ) : (
-            <span className="font-data text-[11px] text-white/40">
+            <span className="font-data text-[11px] text-[#6E7687]">
               Awaiting live swaps…
             </span>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 font-data text-[11px] text-white/60">
+        <div className="flex flex-wrap items-center gap-3 font-data text-[11px] text-[#A6ADBC]">
           <span>
             Session:{" "}
-            <span className="tabular-nums text-white/90">
+            <span className="tabular-nums text-[#F3F1EC]">
               {countFmt.format(sessionCount)} live
             </span>
           </span>
@@ -1777,10 +1777,10 @@ export function LiveRoutingConduit({
             <span
               className={`tabular-nums font-medium ${
                 sessionDeltaPyth > 0
-                  ? "text-cyan-200"
+                  ? "text-[#4FD1C5]"
                   : sessionDeltaPyth < 0
-                    ? "text-rose-300"
-                    : "text-white/75"
+                    ? "text-[#FB7185]"
+                    : "text-[#A6ADBC]"
               }`}
             >
               {formatSignedCompactPyth(sessionDeltaPyth)}

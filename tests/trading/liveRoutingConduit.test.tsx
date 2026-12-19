@@ -246,10 +246,10 @@ describe("LiveRoutingConduit", () => {
     );
 
     expect(html).toContain('aria-label="Last 4 live swap arrivals"');
-    expect(html).toContain("bg-cyan-300/85");
-    expect(html).toContain("bg-rose-300/85");
-    expect(html).toContain("bg-amber-300");
-    expect(html).toContain("bg-violet-300/65");
+    expect(html).toContain("bg-[#4FD1C5]/85");
+    expect(html).toContain("bg-[#FB7185]/85");
+    expect(html).toContain("bg-[#E6B85C]");
+    expect(html).toContain("bg-[#94A3B8]/70");
     expect(html).toContain("4 live");
     expect(html).toContain("+118.5K PYTH");
     expect(html).toContain("Pythian Council Ops");

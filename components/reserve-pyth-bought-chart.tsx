@@ -110,15 +110,15 @@ export function ReservePythBoughtChart({
     <div className={`flex flex-col ${compact ? "gap-5" : "h-full gap-6"}`}>
       <div>
         <p
-          className={`font-data text-[11px] uppercase tracking-[0.25em] text-cyan-300/60`}
+          className={`font-data text-[11px] uppercase tracking-[0.25em] text-[#4FD1C5]`}
         >
           Council Ops &rarr; USDC / PYTH
         </p>
-        <h3 className={`font-display mt-1 text-xl text-white sm:text-2xl`}>
+        <h3 className={`font-display mt-1 text-xl text-[#F3F1EC] sm:text-2xl`}>
           {compact ? "On-chain buybacks" : "On-chain PYTH Buybacks over time"}
         </h3>
         {!compact && (
-          <p className={`font-data mt-1 text-[11px] text-[#8f88a9]`}>
+          <p className={`font-data mt-1 text-[11px] text-[#6E7687]`}>
             {lastUpdated
               ? `UPDATED ${new Date(lastUpdated).toLocaleString()}`
               : "WAITING FOR FIRST SNAPSHOT"}
@@ -127,14 +127,14 @@ export function ReservePythBoughtChart({
       </div>
 
       {compact ? (
-        <div className="min-h-[108px] border-t border-white/8 pt-4">
-          <p className="text-xs text-[#a8a1bf]">Total PYTH bought</p>
-          <p className="font-data mt-1 text-3xl font-medium tabular-nums text-white">
+        <div className="min-h-[108px] border-t border-[rgba(232,236,244,0.08)] pt-4">
+          <p className="text-xs text-[#A6ADBC]">Total PYTH bought</p>
+          <p className="font-data mt-1 text-3xl font-medium tabular-nums text-[#F3F1EC]">
             {latestPythBought !== null
               ? formatPythAmount(latestPythBought)
               : "—"}
           </p>
-          <p className="mt-2 text-xs text-[#a8a1bf]">
+          <p className="mt-2 font-data text-xs tabular-nums text-[#A6ADBC]">
             {latestPoint
               ? `${formatUsd(latestPoint.totalUsdcSpent)} USDC spent`
               : rawHistory === undefined
@@ -143,13 +143,13 @@ export function ReservePythBoughtChart({
           </p>
         </div>
       ) : (
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-5 border-t border-white/8 pt-5 sm:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-5 border-t border-[rgba(232,236,244,0.08)] pt-5 sm:grid-cols-4">
           <div className="min-w-0">
-            <dt className="text-[11px] text-[#a8a1bf] sm:text-xs">
+            <dt className="text-[11px] text-[#A6ADBC] sm:text-xs">
               Total Bought
             </dt>
             <dd
-              className={`font-data mt-1 flex items-center gap-2 whitespace-nowrap text-lg font-medium tabular-nums text-white sm:text-xl`}
+              className={`font-data mt-1 flex items-center gap-2 whitespace-nowrap text-lg font-medium tabular-nums text-[#F3F1EC] sm:text-xl`}
             >
               <TokenIcon symbol="PYTH" />
               {latestPythBought !== null
@@ -159,28 +159,28 @@ export function ReservePythBoughtChart({
           </div>
 
           <div className="min-w-0">
-            <dt className="text-[11px] text-[#a8a1bf] sm:text-xs">
+            <dt className="text-[11px] text-[#A6ADBC] sm:text-xs">
               Since Tracking
             </dt>
             <dd
-              className={`font-data mt-1 flex items-center gap-2 whitespace-nowrap text-lg font-medium tabular-nums text-white sm:text-xl`}
+              className={`font-data mt-1 flex items-center gap-2 whitespace-nowrap text-lg font-medium tabular-nums text-[#F3F1EC] sm:text-xl`}
             >
               <TokenIcon symbol="PYTH" />
               {pythBoughtSinceTracking !== null
                 ? formatPythAmount(pythBoughtSinceTracking)
                 : "-"}
             </dd>
-            <dd className={`font-data mt-0.5 text-[10px] text-[#7d7593]`}>
+            <dd className={`font-data mt-0.5 text-[10px] text-[#6E7687]`}>
               since {formattedTrackingStart}
             </dd>
           </div>
 
           <div className="min-w-0">
-            <dt className="text-[11px] text-[#a8a1bf] sm:text-xs">
+            <dt className="text-[11px] text-[#A6ADBC] sm:text-xs">
               USDC Spent
             </dt>
             <dd
-              className={`font-data mt-1 flex items-center gap-2 whitespace-nowrap text-lg font-medium tabular-nums text-white sm:text-xl`}
+              className={`font-data mt-1 flex items-center gap-2 whitespace-nowrap text-lg font-medium tabular-nums text-[#F3F1EC] sm:text-xl`}
               title={
                 latestPoint ? formatUsd(latestPoint.totalUsdcSpent) : undefined
               }
@@ -193,11 +193,11 @@ export function ReservePythBoughtChart({
           </div>
 
           <div className="min-w-0">
-            <dt className="text-[11px] text-[#a8a1bf] sm:text-xs">
+            <dt className="text-[11px] text-[#A6ADBC] sm:text-xs">
               Avg. USDC / PYTH
             </dt>
             <dd
-              className={`font-data mt-1 flex items-center gap-2 whitespace-nowrap text-lg font-medium tabular-nums text-white sm:text-xl`}
+              className={`font-data mt-1 flex items-center gap-2 whitespace-nowrap text-lg font-medium tabular-nums text-[#F3F1EC] sm:text-xl`}
               title={
                 latestPoint && latestPoint.avgBuyPriceUsd > 0
                   ? formatUsdPerPyth(latestPoint.avgBuyPriceUsd)
@@ -216,15 +216,15 @@ export function ReservePythBoughtChart({
       <div className={compact ? "min-h-[180px] shrink-0" : "min-h-0 flex-1"}>
         {!rawHistory ? (
           <div
-            className={`flex items-center justify-center text-[#a8a1bf] ${compact ? "h-[180px] text-sm" : "aspect-[16/10] max-h-[320px] min-h-[220px]"}`}
+            className={`flex items-center justify-center text-[#A6ADBC] ${compact ? "h-[180px] text-sm" : "aspect-[16/10] max-h-[320px] min-h-[220px]"}`}
             role="status"
           >
-            <Loader2 className="mr-2 h-5 w-5 animate-spin" />
+            <Loader2 className="mr-2 h-5 w-5 animate-spin text-[#4FD1C5]" />
             Loading history...
           </div>
         ) : chartData.length === 0 ? (
           <div
-            className={`flex items-center justify-center text-center text-sm text-[#a8a1bf] ${compact ? "h-[180px]" : "aspect-[16/10] max-h-[320px] min-h-[220px]"}`}
+            className={`flex items-center justify-center text-center text-sm text-[#A6ADBC] ${compact ? "h-[180px]" : "aspect-[16/10] max-h-[320px] min-h-[220px]"}`}
           >
             No buyback snapshots available yet.
           </div>
@@ -243,7 +243,7 @@ export function ReservePythBoughtChart({
               config={{
                 totalPythBought: {
                   label: "PYTH Bought",
-                  color: "#22d3ee",
+                  color: "#4FD1C5",
                 },
               }}
             >
@@ -274,7 +274,7 @@ export function ReservePythBoughtChart({
                 <CartesianGrid
                   vertical={false}
                   strokeDasharray="3 3"
-                  stroke="rgba(148, 163, 184, 0.25)"
+                  stroke="rgba(232,236,244,0.08)"
                 />
                 <XAxis
                   dataKey="minuteBucketMs"
@@ -285,7 +285,7 @@ export function ReservePythBoughtChart({
                   tickLine={false}
                   axisLine={false}
                   minTickGap={24}
-                  tick={{ fill: "#94a3b8", fontSize: 11 }}
+                  tick={{ fill: "#94A3B8", fontSize: 11 }}
                   tickFormatter={(value) =>
                     axisMode === "monthly"
                       ? new Date(value).toLocaleDateString([], {
@@ -303,7 +303,7 @@ export function ReservePythBoughtChart({
                   axisLine={false}
                   width={compact ? 58 : 80}
                   domain={[firstValue ?? "dataMin", "dataMax"]}
-                  tick={{ fill: "#94a3b8", fontSize: 11 }}
+                  tick={{ fill: "#94A3B8", fontSize: 11 }}
                   tickFormatter={(value) =>
                     compact
                       ? formatPythAmount(Number(value))
@@ -313,7 +313,7 @@ export function ReservePythBoughtChart({
                 <ChartTooltip
                   content={
                     <ChartTooltipContent
-                      className="border-white/10 bg-[#241b35] text-white"
+                      className="border-[rgba(232,236,244,0.14)] bg-[#1B202A] text-[#F3F1EC]"
                       formatter={(value) =>
                         `${Number(value).toLocaleString()} PYTH`
                       }
@@ -332,7 +332,7 @@ export function ReservePythBoughtChart({
                   fill={`url(#${gradientId})`}
                   strokeWidth={2.5}
                   dot={false}
-                  activeDot={{ r: 4, fill: "var(--color-totalPythBought)" }}
+                  activeDot={{ r: 4, fill: "var(--color-totalPythBought)", stroke: "#151921", strokeWidth: 2 }}
                 />
               </AreaChart>
             </ChartContainer>

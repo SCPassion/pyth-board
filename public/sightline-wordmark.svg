@@ -1,0 +1,10 @@
+<svg width="190" height="48" viewBox="0 0 190 48" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Sightline by SCPTech">
+  <g transform="translate(2 4)">
+    <path d="M5 17.5V10L10 5H30L35 10V14.5H29V11.2L27.8 10H12.2L11 11.2V17.5H5Z" fill="#E6B85C"/>
+    <path d="M35 22.5V30L30 35H10L5 30V25.5H11V28.8L12.2 30H27.8L29 28.8V22.5H35Z" fill="#4FD1C5"/>
+    <path d="M14.2 23.6L23.6 14.2L26.2 16.8L16.8 26.2Z" fill="#F3F1EC"/>
+    <circle cx="20.2" cy="20.2" r="1.45" fill="#0D1014"/>
+  </g>
+  <text x="52" y="22" fill="#F3F1EC" font-family="Fraunces, Georgia, serif" font-size="22" font-weight="500" letter-spacing="-0.4">Sightline</text>
+  <text x="53" y="40.5" fill="#A6ADBC" font-family="'IBM Plex Mono', ui-monospace, monospace" font-size="9" font-weight="500" letter-spacing="1.8">BY SCPTECH</text>
+</svg>

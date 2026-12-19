@@ -66,6 +66,16 @@ const nextConfig: NextConfig = {
     }
     return config;
   },
+  async redirects() {
+    return [
+      {
+        source: "/:path*",
+        has: [{ type: "host", value: "pyth.scptech.xyz" }],
+        destination: "https://sightline.scptech.xyz/:path*",
+        permanent: true,
+      },
+    ];
+  },
   // Add headers for better caching
   async headers() {
     return [

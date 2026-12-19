@@ -21,10 +21,10 @@ const number = new Intl.NumberFormat("en-US");
 const signedNumber = new Intl.NumberFormat("en-US", { signDisplay: "exceptZero" });
 const periods = { "30D": 30, "90D": 90, "1Y": 365, ALL: null } as const;
 const series = {
-  stable: { label: "Stable", color: "#67e8f9", description: "Live feeds. Stable describes the feed's lifecycle, not whether its price fluctuates." },
-  comingSoon: { label: "Coming soon", color: "#fbbf24", description: "Announced feeds that have not started publishing prices yet." },
-  inactive: { label: "Inactive", color: "#c4b5fd", description: "Retired or expired feeds that remain in the catalog." },
-  total: { label: "Total listed", color: "#86efac", description: "All catalog feeds: stable + coming soon + inactive. Includes every status, even when its individual line is hidden." },
+  stable: { label: "Stable", color: "#4FD1C5", description: "Live feeds. Stable describes the feed's lifecycle, not whether its price fluctuates." },
+  comingSoon: { label: "Coming soon", color: "#E6B85C", description: "Announced feeds that have not started publishing prices yet." },
+  inactive: { label: "Inactive", color: "#94A3B8", description: "Retired or expired feeds that remain in the catalog." },
+  total: { label: "Total listed", color: "#F3F1EC", description: "All catalog feeds: stable + coming soon + inactive. Includes every status, even when its individual line is hidden." },
 };
 const utcDate = (time: number) => new Date(time).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
 
@@ -41,14 +41,14 @@ function StatusHint({ status }: { status: PriceFeedSeries }) {
       onPointerLeave={event => { if (!event.currentTarget.contains(document.activeElement)) setOpen(false); }}>
       <button type="button" aria-label={`About ${series[status].label.toLowerCase()} feeds`}
         aria-describedby={open ? hintId : undefined}
-        className="pointer-events-auto flex size-7 shrink-0 items-center justify-center rounded-full text-white/50 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300"
+        className="pointer-events-auto flex size-7 shrink-0 items-center justify-center rounded-full text-[#6E7687] hover:bg-[#1B202A] hover:text-[#F3F1EC] focus-visible:outline-2 focus-visible:outline-[#E6B85C]"
         onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onClick={() => setOpen(true)}
         onKeyDown={event => { if (event.key === "Escape") { setOpen(false); event.stopPropagation(); } }}>
         <Info className="size-3.5" aria-hidden="true" />
       </button>
       {open && <span id={hintId} role="tooltip"
         className={`pointer-events-auto absolute top-full z-20 w-64 max-w-[calc(100vw-3rem)] pt-1 ${alignment}`}>
-        <span className="block rounded-xl border border-white/20 bg-[#241b35] px-3 py-2 text-xs leading-relaxed text-white/85 shadow-xl">{series[status].description}</span>
+        <span className="block rounded-xl border border-[rgba(232,236,244,0.16)] bg-[#1B202A] px-3 py-2 text-xs leading-relaxed text-[#F3F1EC] shadow-xl">{series[status].description}</span>
       </span>}
     </div>
   );
@@ -125,13 +125,13 @@ export function PriceFeedsPanel({ compact = false, samples }: { compact?: boolea
         data={chart}
         margin={{ left: 0, right: 12, top: 12, bottom: 8 }}
       >
-        <CartesianGrid vertical={false} stroke="rgba(255,255,255,0.12)" />
+        <CartesianGrid vertical={false} stroke="rgba(232,236,244,0.08)" />
         <XAxis
           dataKey="time"
           type="number"
           domain={["dataMin", "dataMax"]}
           scale="time"
-          tick={{ fill: "#cbd5e1", fontSize: 12, style: { fill: "#cbd5e1" } }}
+          tick={{ fill: "#A6ADBC", fontSize: 12, style: { fill: "#A6ADBC" } }}
           tickFormatter={(time) =>
             new Date(time).toLocaleDateString("en-GB", {
               timeZone: "UTC",
@@ -148,18 +148,18 @@ export function PriceFeedsPanel({ compact = false, samples }: { compact?: boolea
           ticks={yScale.ticks}
           allowDecimals={false}
           tickCount={5}
-          tick={{ fill: "#cbd5e1", fontSize: 12, style: { fill: "#cbd5e1" } }}
+          tick={{ fill: "#A6ADBC", fontSize: 12, style: { fill: "#A6ADBC" } }}
           tickFormatter={(value) => (changeView ? signedNumber : number).format(value)}
           tickLine={false}
           axisLine={false}
           width={60}
         />
-        {changeView && <ReferenceLine y={0} stroke="rgba(255,255,255,0.4)" strokeDasharray="4 4" />}
+        {changeView && <ReferenceLine y={0} stroke="rgba(232,236,244,0.28)" strokeDasharray="4 4" />}
         <ChartTooltip
           content={({ active, payload, label }) =>
             active && payload?.some((item) => item.value != null) ? (
-              <div className="rounded-xl border border-white/25 bg-[#241b35] p-3 text-xs text-white shadow-lg">
-                <p className="mb-2 text-white/75">
+              <div className="rounded-xl border border-[rgba(232,236,244,0.16)] bg-[#1B202A] p-3 text-xs text-[#F3F1EC] shadow-xl">
+                <p className="mb-2 text-[#A6ADBC]">
                   {utcDate(Number(label))} · UTC
                 </p>
                 {payload
@@ -171,9 +171,9 @@ export function PriceFeedsPanel({ compact = false, samples }: { compact?: boolea
                       style={{ color: item.color }}
                     >
                       <span>{item.name}</span>
-                      <span className="font-medium tabular-nums">
+                      <span className="font-data font-medium tabular-nums">
                         {changeView ? <>
-                          <span className="mr-2 text-white/65">{number.format(item.payload.counts[item.dataKey as PriceFeedSeries])} total</span>{" "}
+                          <span className="mr-2 text-[#A6ADBC]">{number.format(item.payload.counts[item.dataKey as PriceFeedSeries])} total</span>{" "}
                           {signedNumber.format(Number(item.value))} {Math.abs(Number(item.value)) === 1 ? "feed" : "feeds"}
                         </> : number.format(Number(item.value))}
                       </span>
@@ -190,9 +190,10 @@ export function PriceFeedsPanel({ compact = false, samples }: { compact?: boolea
             dataKey={key}
             name={series[key].label}
             stroke={chartSeries[key].color}
-            strokeWidth={key === "total" ? 3 : 2.5}
+            strokeWidth={key === "total" ? 2.75 : 2.25}
+            strokeDasharray={key === "inactive" ? "5 4" : undefined}
             dot={isolatedTimes.size ? <IsolatedSnapshotDot times={isolatedTimes} /> : false}
-            activeDot={{ r: 5 }}
+            activeDot={{ r: 5, stroke: "#151921", strokeWidth: 2 }}
             isAnimationActive={false}
           />
         ))}
@@ -207,21 +208,21 @@ export function PriceFeedsPanel({ compact = false, samples }: { compact?: boolea
         aria-labelledby={titleId}
       >
         <div>
-          <p className="font-data text-[11px] uppercase tracking-[0.25em] text-cyan-300/60">
+          <p className="font-data text-[11px] uppercase tracking-[0.25em] text-[#E6B85C]/80">
             Network growth · 30D
           </p>
           <h3
             id={titleId}
-            className="font-display mt-1 text-xl text-white sm:text-2xl"
+            className="font-display mt-1 text-xl text-[#F3F1EC] sm:text-2xl"
           >
             Price feeds
           </h3>
         </div>
-        <div className="min-h-[108px] border-t border-white/8 pt-4">
-          <p className="text-xs text-[#a8a1bf]">Total listed feeds</p>
+        <div className="min-h-[108px] border-t border-[rgba(232,236,244,0.08)] pt-4">
+          <p className="text-xs text-[#A6ADBC]">Total listed feeds</p>
           <div className="mt-1 flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
             <p
-              className="font-data text-3xl font-medium tabular-nums text-white"
+              className="font-data text-3xl font-medium tabular-nums text-[#F3F1EC]"
               title={
                 latest
                   ? `Collected ${new Date(latest.collectedAt).toUTCString()}`
@@ -232,17 +233,17 @@ export function PriceFeedsPanel({ compact = false, samples }: { compact?: boolea
             </p>
             {change !== null && first && last && (
               <div className="pb-0.5 text-right text-[10px] leading-relaxed" title={`${utcDate(Date.parse(`${first.date}T00:00:00Z`))} – ${utcDate(Date.parse(`${last.date}T00:00:00Z`))} · UTC`}>
-                <p className={`font-data tabular-nums ${change > 0 ? "text-cyan-200" : change < 0 ? "text-rose-300" : "text-[#a8a1bf]"}`}>
+                <p className={`font-data tabular-nums ${change > 0 ? "text-[#4FD1C5]" : change < 0 ? "text-[#FB7185]" : "text-[#A6ADBC]"}`}>
                   {change === 0 ? "No net change" : <>{change > 0 ? "+" : ""}{number.format(change)} feeds{changePercent !== null && <> ({change > 0 ? "+" : ""}{changePercent.toLocaleString("en-US", { maximumFractionDigits: 2 })}%)</>}</>}
                 </p>
-                <p className="text-[#a8a1bf]">since {new Date(`${first.date}T00:00:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short" })}</p>
+                <p className="text-[#6E7687]">since {new Date(`${first.date}T00:00:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short" })}</p>
               </div>
             )}
           </div>
           <dl className="mt-2 grid grid-cols-3 gap-2 text-[10px]">
             {PRICE_FEED_STATUSES.map((key) => (
               <div key={key} className="min-w-0">
-                <dt className="text-[#a8a1bf]">{series[key].label}</dt>
+                <dt className="text-[#A6ADBC]">{series[key].label}</dt>
                 <dd
                   className="font-data mt-0.5 tabular-nums"
                   style={{ color: series[key].color }}
@@ -255,7 +256,7 @@ export function PriceFeedsPanel({ compact = false, samples }: { compact?: boolea
         </div>
         <div>
           {ready && chart.length > 0 && (
-            <div className="mb-1 flex items-center justify-between gap-2 text-[10px] text-[#a8a1bf]">
+            <div className="mb-1 flex items-center justify-between gap-2 text-[10px] text-[#A6ADBC]">
               <span>Daily totals · UTC</span>
               <span>Zoomed scale</span>
             </div>
@@ -263,7 +264,7 @@ export function PriceFeedsPanel({ compact = false, samples }: { compact?: boolea
           {historyChart}
         </div>
         {stale && (
-          <p role="status" className="text-xs text-amber-300">
+          <p role="status" className="text-xs text-[#E6B85C]">
             Collection is overdue. Showing the last successful snapshot.
           </p>
         )}
@@ -272,15 +273,15 @@ export function PriceFeedsPanel({ compact = false, samples }: { compact?: boolea
   }
 
   return (
-    <section className="min-w-0 rounded-2xl border border-white/15 bg-white/[0.025] p-5 sm:p-6" aria-labelledby={titleId}>
+    <section className="min-w-0 rounded-2xl border border-[rgba(232,236,244,0.08)] bg-[#151921] p-5 shadow-[0_20px_50px_rgba(4,6,10,0.3)] sm:p-6" aria-labelledby={titleId}>
       <div className="flex flex-wrap items-start justify-between gap-5">
         <div>
-          <h3 id={titleId} className="text-sm font-medium text-white/85">{compact ? "Total listed price feeds" : "Total listed feeds"}</h3>
+          <h3 id={titleId} className="text-sm font-medium text-[#A6ADBC]">{compact ? "Total listed price feeds" : "Total listed feeds"}</h3>
           <div className="mt-2 flex flex-wrap items-baseline gap-3">
-            <p className="text-4xl font-medium tracking-tight tabular-nums text-white sm:text-5xl">{latest ? number.format(totalPriceFeeds(latest)) : "—"}</p>
-            <span className="text-sm text-white/65">across all three statuses</span>
+            <p className="font-data text-4xl font-medium tracking-tight tabular-nums text-[#F3F1EC] sm:text-5xl">{latest ? number.format(totalPriceFeeds(latest)) : "—"}</p>
+            <span className="text-sm text-[#6E7687]">across all three statuses</span>
           </div>
-          {compact && latest && <p className="mt-2 text-sm text-cyan-200">{number.format(latest.stable)} stable · {number.format(latest.comingSoon)} coming soon · {number.format(latest.inactive)} inactive</p>}
+          {compact && latest && <p className="mt-2 text-sm text-[#8CE6DD]">{number.format(latest.stable)} stable · {number.format(latest.comingSoon)} coming soon · {number.format(latest.inactive)} inactive</p>}
         </div>
         <GrowthSegmentedControl label="Price feed history period" value={period} onChange={setPeriod} options={(Object.keys(periods) as (keyof typeof periods)[]).map(value=>({value,label:value}))} />
       </div>
@@ -294,8 +295,8 @@ export function PriceFeedsPanel({ compact = false, samples }: { compact?: boolea
               <Button variant="ghost" aria-pressed={selected}
                 aria-label={`${series[key].label}: ${latest ? number.format(seriesCount(latest, key)) : "unavailable"}. ${selected ? "Hide" : "Show"} series`}
                 onClick={() => setVisible(current => current.includes(key) ? current.filter(value => value !== key) : [...current, key])}
-                className={`h-auto w-full min-w-0 flex-col items-start gap-2 rounded-xl border px-3 py-3 text-left focus-visible:ring-cyan-300 hover:bg-white/5 ${selected ? "" : "opacity-60"}`}
-                style={{ borderColor: selected ? `${series[key].color}70` : "rgba(255,255,255,0.15)", backgroundColor: selected ? `${series[key].color}12` : "rgba(255,255,255,0.025)" }}>
+                className={`h-auto w-full min-w-0 flex-col items-start gap-2 rounded-xl border px-3 py-3 text-left transition-colors focus-visible:ring-[#E6B85C] hover:bg-[#1B202A] ${selected ? "" : "opacity-55"}`}
+                style={{ borderColor: selected ? `${series[key].color}66` : "rgba(232,236,244,0.12)", backgroundColor: selected ? `${series[key].color}12` : "#101318" }}>
                 <span className="flex min-h-8 min-w-0 items-center gap-2 pr-7 sm:min-h-7">
                   <span className="flex size-4 shrink-0 items-center justify-center rounded border" style={{ borderColor: series[key].color, color: series[key].color }}>
                     {selected && <Check className="size-3.5" aria-hidden="true" />}
@@ -303,7 +304,7 @@ export function PriceFeedsPanel({ compact = false, samples }: { compact?: boolea
                   <span className="whitespace-normal text-xs sm:text-sm" style={{ color: series[key].color }}>{series[key].label}</span>
                 </span>
                 {changeView && <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                  <span className="text-2xl font-medium tabular-nums text-white">{latest ? number.format(seriesCount(latest, key)) : "—"}</span>
+                  <span className="font-data text-2xl font-medium tabular-nums text-[#F3F1EC]">{latest ? number.format(seriesCount(latest, key)) : "—"}</span>
                   {ready && first && last && results.length >= 2 && <span className="font-data text-xs tabular-nums" style={{ color: series[key].color }}>
                     {signedNumber.format(seriesCount(last, key) - seriesCount(first, key))} {Math.abs(seriesCount(last, key) - seriesCount(first, key)) === 1 ? "feed" : "feeds"}
                   </span>}
@@ -316,15 +317,15 @@ export function PriceFeedsPanel({ compact = false, samples }: { compact?: boolea
         </div>
       )}
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs leading-relaxed text-white/70" aria-live="polite">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs leading-relaxed text-[#A6ADBC]" aria-live="polite">
         <p>{change !== null && first && last ? <>
-          <span className={change >= 0 ? "text-cyan-200" : "text-rose-300"}>{change > 0 ? "+" : ""}{number.format(change)} {includesAllFeeds ? "listed" : "selected"} {Math.abs(change) === 1 ? "feed" : "feeds"}</span>
+          <span className={`font-data tabular-nums ${change >= 0 ? "text-[#4FD1C5]" : "text-[#FB7185]"}`}>{change > 0 ? "+" : ""}{number.format(change)} {includesAllFeeds ? "listed" : "selected"} {Math.abs(change) === 1 ? "feed" : "feeds"}</span>
           {" · "}{utcDate(Date.parse(`${first.date}T00:00:00Z`))} – {utcDate(Date.parse(`${last.date}T00:00:00Z`))}
         </> : ready ? "Trend changes appear after two daily snapshots." : "Loading history…"}</p>
         <GrowthSegmentedControl label="Price feed chart view" value={view} onChange={setView} options={[{value:"counts",label:"Counts"},{value:"change",label:"Change"}]} />
       </div>
 
-      <p className="mt-3 text-xs text-white/60">
+      <p className="mt-3 text-xs text-[#6E7687]">
         {changeView
           ? first ? `Change in feeds since ${utcDate(Date.parse(`${first.date}T00:00:00Z`))} · each series starts at 0` : "Change in feeds · each series starts at 0"
           : "Each series has its own count scale · Charts share the same dates"}
@@ -332,18 +333,18 @@ export function PriceFeedsPanel({ compact = false, samples }: { compact?: boolea
       </p>
       {historyChart}
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-4 text-xs leading-relaxed text-white/65">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[rgba(232,236,244,0.08)] pt-4 text-xs leading-relaxed text-[#A6ADBC]">
         <p title={!samples && latest ? new Date(latest.collectedAt).toUTCString() : undefined}>{samples ? "Sample data · fictional daily snapshots" : latest === undefined ? "Loading collection status…" : latest ? `Collected ${new Date(latest.collectedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC" })} UTC` : "Awaiting the first collection"}</p>
-        {!samples && <a href="https://app.pyth.com/explore/all" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-white/80 hover:text-cyan-200 focus-visible:outline-2 focus-visible:outline-cyan-300">Source: Pyth Explore <ArrowUpRight className="size-3" aria-hidden="true" /></a>}
+        {!samples && <a href="https://app.pyth.com/explore/all" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded text-[#A6ADBC] transition-colors hover:text-[#E6B85C] focus-visible:outline-2 focus-visible:outline-[#E6B85C]">Source: Pyth Explore <ArrowUpRight className="size-3" aria-hidden="true" /></a>}
       </div>
-      {stale && <p role="status" className="mt-2 text-sm text-amber-300">Collection is overdue. Showing the last successful snapshot.</p>}
-      {!compact && <details className="mt-3 text-xs leading-relaxed text-white/65">
-        <summary className="cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-cyan-300">About these counts</summary>
+      {stale && <p role="status" className="mt-2 text-sm text-[#E6B85C]">Collection is overdue. Showing the last successful snapshot.</p>}
+      {!compact && <details className="mt-3 text-xs leading-relaxed text-[#A6ADBC]">
+        <summary className="w-fit cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-[#E6B85C]">About these counts</summary>
         <p className="mt-2">{samples ? "These fictional counts demonstrate the chart after 90 daily snapshots. They are generated for this preview and are not stored in the database." : "Collected daily at 04:15 UTC. Total listed = stable + coming soon + inactive. History starts with the first collection. Lines connect across missed days."}</p>
         <dl className="mt-3 space-y-2">
           {PRICE_FEED_STATUSES.map(key => <div key={key}><dt className="inline font-medium" style={{ color: series[key].color }}>{series[key].label}: </dt><dd className="inline">{series[key].description}</dd></div>)}
         </dl>
-        <a href="https://docs.pyth.network/price-feeds/pro/symbology-reference#pricing--data-quality" target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex items-center gap-1 rounded text-white/80 hover:text-cyan-200 focus-visible:outline-2 focus-visible:outline-cyan-300">Pyth&apos;s status definitions <ArrowUpRight className="size-3" aria-hidden="true" /></a>
+        <a href="https://docs.pyth.network/price-feeds/pro/symbology-reference#pricing--data-quality" target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex items-center gap-1 rounded text-[#A6ADBC] transition-colors hover:text-[#E6B85C] focus-visible:outline-2 focus-visible:outline-[#E6B85C]">Pyth&apos;s status definitions <ArrowUpRight className="size-3" aria-hidden="true" /></a>
       </details>}
     </section>
   );

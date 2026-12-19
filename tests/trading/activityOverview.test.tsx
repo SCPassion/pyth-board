@@ -191,7 +191,7 @@ describe("TradingActivityOverview & DashboardProtocolCharts", () => {
     const html = renderToStaticMarkup(<TradingActivityOverview />);
 
     expect(html).toContain("Trading activity");
-    expect(html).toContain("Beta");
+    expect(html).not.toContain("Beta");
     expect(html).toContain("Loading trading activity…");
     expect(html).toContain("—");
   });
@@ -229,7 +229,7 @@ describe("TradingActivityOverview & DashboardProtocolCharts", () => {
     expect(args.to % 300_000).toBe(0);
 
     expect(html).toContain("Trading activity");
-    expect(html).toContain("Beta");
+    expect(html).not.toContain("Beta");
     expect(html).toContain("$12K");
     expect(html).toContain("+50K PYTH net");
     expect(html).toContain("42 swaps");

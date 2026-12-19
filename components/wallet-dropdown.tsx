@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Loader, Plus, Trash2, X } from "lucide-react";
+import { Loader, Plus, Trash2, Wallet, X } from "lucide-react";
 import { useWalletInfosStore } from "@/store/store";
 import { getGovernanceStakingInfo } from "@/action/pythActions";
 import toast from "react-hot-toast";
@@ -67,9 +67,9 @@ export function WalletDropdown({
       toast.error("This wallet address is already added.", {
         duration: 4000,
         style: {
-          background: "#7f1d1d",
-          color: "#f1f5f9",
-          border: "1px solid #991b1b",
+          background: "#29161D",
+          color: "#FDA4AF",
+          border: "1px solid rgba(251,113,133,0.35)",
         },
       });
       return;
@@ -103,9 +103,9 @@ export function WalletDropdown({
       toast.success(`Wallet "${name}" added successfully!`, {
         duration: 4000,
         style: {
-          background: "#065f46",
-          color: "#f1f5f9",
-          border: "1px solid #047857",
+          background: "#132626",
+          color: "#8CE6DD",
+          border: "1px solid rgba(79,209,197,0.35)",
         },
       });
     } catch (error) {
@@ -119,9 +119,9 @@ export function WalletDropdown({
       toast.error(errorMessage, {
         duration: 5000,
         style: {
-          background: "#7f1d1d",
-          color: "#f1f5f9",
-          border: "1px solid #991b1b",
+          background: "#29161D",
+          color: "#FDA4AF",
+          border: "1px solid rgba(251,113,133,0.35)",
         },
       });
     } finally {
@@ -134,17 +134,17 @@ export function WalletDropdown({
       {/* Dropdown */}
       <Card
         ref={dropdownRef}
-        className="absolute top-full right-0 mt-2 w-[min(24rem,calc(100vw-2rem))] rounded-[28px] border-white/10 bg-[linear-gradient(148deg,rgba(58,48,84,0.98)_0%,rgba(44,36,66,0.98)_100%)] py-0 shadow-[0_24px_60px_rgba(8,5,18,0.4)] z-50 max-h-[calc(100vh-6rem)] sm:max-h-[calc(100vh-8rem)] overflow-y-auto"
+        className="absolute right-0 top-full z-50 mt-2 max-h-[calc(100vh-6rem)] w-[min(24rem,calc(100vw-2rem))] overflow-y-auto rounded-[24px] border-[rgba(232,236,244,0.16)] bg-[#151921] py-0 shadow-[0_24px_60px_rgba(4,6,10,0.58)] sm:max-h-[calc(100vh-8rem)]"
       >
-        <CardHeader className="flex flex-row items-center justify-between px-6 pt-6 pb-3">
-          <CardTitle className="text-white text-base sm:text-lg">
+        <CardHeader className="flex flex-row items-center justify-between px-6 pb-3 pt-6">
+          <CardTitle className="font-display text-base font-medium text-[#F3F1EC] sm:text-lg">
             Manage wallets
           </CardTitle>
           <Button
             variant="ghost"
             size="sm"
             onClick={onClose}
-            className="h-8 w-8 rounded-full p-0 text-[#8f88a9] hover:bg-white/5 hover:text-white cursor-pointer"
+            className="h-8 w-8 cursor-pointer rounded-full p-0 text-[#A6ADBC] hover:bg-[rgba(232,236,244,0.06)] hover:text-[#F3F1EC]"
           >
             <X className="h-4 w-4" />
           </Button>
@@ -154,11 +154,11 @@ export function WalletDropdown({
           <div className="space-y-2">
             {wallets.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-8 text-center">
-                <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-[#312940] ring-1 ring-white/8">
-                  <Plus className="h-6 w-6 text-[#a8a1bf]" />
+                <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-[#1B202A] ring-1 ring-[rgba(232,236,244,0.08)]">
+                  <Plus className="h-6 w-6 text-[#A6ADBC]" />
                 </div>
-                <p className="text-[#b4aec8] text-sm">No wallets tracked</p>
-                <p className="text-[#8f88a9] text-xs mt-1">
+                <p className="text-sm text-[#F3F1EC]/85">No wallets tracked</p>
+                <p className="mt-1 text-xs text-[#6E7687]">
                   Track PYTH governance staking with a wallet address
                 </p>
               </div>
@@ -166,25 +166,25 @@ export function WalletDropdown({
               wallets.map((wallet) => (
                 <div
                   key={wallet.id}
-                  className="rounded-2xl border border-white/8 bg-[#2f2942] p-4 transition-all duration-300 hover:bg-[#352d47] hover:border-white/12 group"
+                  className="group rounded-2xl border border-[rgba(232,236,244,0.08)] bg-[#1B202A] p-4 transition-colors duration-200 hover:border-[rgba(232,236,244,0.16)] hover:bg-[#232936]"
                 >
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-start gap-3 flex-1 min-w-0">
-                      <div className="w-6 h-6 sm:w-8 sm:h-8 bg-blue-500/20 rounded-xl flex items-center justify-center flex-shrink-0 group-hover:bg-blue-500/30 transition-colors">
-                        {/* Wallet Icon */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
+                      <div className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-xl bg-[#E6B85C]/12 text-[#E6B85C] ring-1 ring-[#E6B85C]/25 sm:h-8 sm:w-8">
+                        <Wallet className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
                       </div>
-                      <div className="flex flex-col gap-1 sm:gap-2 min-w-0 flex-1">
-                        <p className="text-white font-medium text-sm sm:text-base group-hover:text-purple-100 transition-colors">
+                      <div className="flex min-w-0 flex-1 flex-col gap-1 sm:gap-1.5">
+                        <p className="truncate text-sm font-medium text-[#F3F1EC] sm:text-base">
                           {wallet.name}
                         </p>
-                        <p className="text-[#a8a1bf] text-xs sm:text-sm font-data break-all transition-colors">
+                        <p className="font-data break-all text-xs text-[#A6ADBC] sm:text-xs">
                           Solana:{" "}
                           {wallet.address.slice(0, 5) +
                             "..." +
                             wallet.address.slice(-4)}
                         </p>
 
-                        <p className="text-[#a8a1bf] text-xs sm:text-sm transition-colors">
+                        <p className="font-data text-xs text-[#A6ADBC] tabular-nums">
                           Governance:{" "}
                           {wallet.stakingInfo?.kind === "governance"
                             ? `${wallet.stakingInfo.totalStakedPyth.toFixed(2)} PYTH`
@@ -192,7 +192,7 @@ export function WalletDropdown({
                         </p>
                       </div>
                     </div>
-                    <div className="flex items-center gap-2 flex-shrink-0">
+                    <div className="flex flex-shrink-0 items-center gap-2">
                       <Button
                         variant="ghost"
                         size="sm"
@@ -210,17 +210,17 @@ export function WalletDropdown({
                             {
                               duration: 3000,
                               style: {
-                                background: "#065f46",
-                                color: "#f1f5f9",
-                                border: "1px solid #047857",
+                                background: "#132626",
+                                color: "#8CE6DD",
+                                border: "1px solid rgba(79,209,197,0.35)",
                               },
                             }
                           );
                           onClose();
                         }}
-                        className="h-8 w-8 rounded-full p-0 text-red-400 hover:text-red-300 hover:bg-red-500/10 cursor-pointer transition-all duration-200"
+                        className="h-8 w-8 cursor-pointer rounded-full p-0 text-[#FB7185] transition-colors hover:bg-[#FB7185]/12 hover:text-[#FDA4AF]"
                       >
-                        <Trash2 className="h-3 w-3 sm:h-4 sm:w-4" />
+                        <Trash2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                       </Button>
                     </div>
                   </div>
@@ -233,11 +233,11 @@ export function WalletDropdown({
           {showAddForm ? (
             <form
               onSubmit={handleAddWallet}
-              className="flex-shrink-0 space-y-3 rounded-2xl border border-white/8 bg-[#2f2942] p-4 transition-all duration-300"
+              className="flex-shrink-0 space-y-3 rounded-2xl border border-[rgba(232,236,244,0.08)] bg-[#1B202A] p-4 transition-colors"
             >
-              <p className="text-xs leading-relaxed text-[#b4aec8]">Track governance balances across all staking accounts. No wallet connection or signing required.</p>
-              <div className="space-y-2 sm:space-y-4">
-                <Label htmlFor="wallet-name" className="text-[#d8d3ea] text-sm">
+              <p className="text-xs leading-relaxed text-[#A6ADBC]">Track governance balances across all staking accounts. No wallet connection or signing required.</p>
+              <div className="space-y-2 sm:space-y-3">
+                <Label htmlFor="wallet-name" className="text-sm text-[#F3F1EC]">
                   Wallet Name
                 </Label>
                 <Input
@@ -245,14 +245,14 @@ export function WalletDropdown({
                   name="wallet-name"
                   type="text"
                   placeholder="e.g., Trading Wallet"
-                  className="rounded-2xl border-white/8 bg-[#241d34] text-white text-sm"
+                  className="rounded-xl border-[rgba(232,236,244,0.1)] bg-[#0D1014] text-sm text-[#F3F1EC] placeholder:text-[#6E7687] focus-visible:border-[#E6B85C]/50 focus-visible:ring-[#E6B85C]/25"
                   required
                 />
               </div>
-              <div className="space-y-2 sm:space-y-4">
+              <div className="space-y-2 sm:space-y-3">
                 <Label
                   htmlFor="wallet-address"
-                  className="text-[#d8d3ea] text-sm"
+                  className="text-sm text-[#F3F1EC]"
                 >
                   Solana Wallet Address
                 </Label>
@@ -261,19 +261,19 @@ export function WalletDropdown({
                   name="wallet-address"
                   type="text"
                   placeholder="Enter Solana wallet address"
-                  className="rounded-2xl border-white/8 bg-[#241d34] text-white font-data text-xs sm:text-sm"
+                  className="font-data rounded-xl border-[rgba(232,236,244,0.1)] bg-[#0D1014] text-xs text-[#F3F1EC] placeholder:text-[#6E7687] focus-visible:border-[#E6B85C]/50 focus-visible:ring-[#E6B85C]/25 sm:text-sm"
                   required
                 />
               </div>
-              <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+              <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
                 <Button
                   type="submit"
                   size="sm"
-                  className="h-10 w-full rounded-2xl bg-[#9f1df0] px-4 text-white shadow-[0_10px_24px_rgba(159,29,240,0.32)] hover:bg-[#b12bff] sm:w-auto transition-all duration-300"
+                  className="h-10 w-full rounded-xl bg-[#E6B85C] px-4 font-semibold text-[#0B0D11] transition-colors hover:bg-[#F5D58E] sm:w-auto"
                   disabled={isLoading}
                 >
                   {isLoading ? (
-                    <Loader className="animate-spin h-4 w-4 mr-2" />
+                    <Loader className="mr-2 h-4 w-4 animate-spin" />
                   ) : null}
                   Add Wallet
                 </Button>
@@ -282,7 +282,7 @@ export function WalletDropdown({
                   variant="outline"
                   size="sm"
                   onClick={() => setShowAddForm(false)}
-                  className="h-10 w-full rounded-2xl border-white/8 bg-[#241d34] text-[#b4aec8] sm:w-auto hover:bg-white/5 hover:text-white transition-all duration-300"
+                  className="h-10 w-full rounded-xl border-[rgba(232,236,244,0.1)] bg-[#0D1014] text-[#A6ADBC] transition-colors hover:bg-[#232936] hover:text-[#F3F1EC] sm:w-auto"
                   disabled={isLoading}
                 >
                   Cancel
@@ -292,7 +292,7 @@ export function WalletDropdown({
           ) : (
             <Button
               onClick={() => setShowAddForm(true)}
-              className="h-11 w-full rounded-2xl bg-[#9f1df0] text-white hover:bg-[#b12bff] gap-2 cursor-pointer shadow-[0_12px_26px_rgba(159,29,240,0.32)] transition-all duration-300"
+              className="h-11 w-full cursor-pointer gap-2 rounded-2xl bg-[#E6B85C] font-semibold text-[#0B0D11] transition-colors hover:bg-[#F5D58E]"
             >
               <Plus className="h-4 w-4" />
               Add New Wallet

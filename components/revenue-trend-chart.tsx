@@ -38,7 +38,7 @@ export function RevenueTrendChart({
     {
       key: "monthlyGrossRevenueUsd",
       label: "Monthly gross",
-      color: "#67e8f9",
+      color: "#4FD1C5",
       note: "left axis",
       active: isVisible("monthlyGrossRevenueUsd"),
       onToggle: () => toggleSeries("monthlyGrossRevenueUsd"),
@@ -46,7 +46,7 @@ export function RevenueTrendChart({
     {
       key: "monthlyDaoShareUsd",
       label: "Monthly DAO share",
-      color: "#c084fc",
+      color: "#E6B85C",
       note: "left axis",
       active: isVisible("monthlyDaoShareUsd"),
       onToggle: () => toggleSeries("monthlyDaoShareUsd"),
@@ -54,7 +54,7 @@ export function RevenueTrendChart({
     {
       key: "cumulativeGrossRevenueUsd",
       label: "Cumulative gross",
-      color: "#86efac",
+      color: "#F3F1EC",
       note: "right axis",
       active: isVisible("cumulativeGrossRevenueUsd"),
       onToggle: () => toggleSeries("cumulativeGrossRevenueUsd"),
@@ -64,20 +64,20 @@ export function RevenueTrendChart({
   return (
     <div className={`flex flex-col gap-5 ${compact ? "" : "h-full"}`}>
       <div>
-        <p className="font-data text-[11px] uppercase tracking-[0.25em] text-cyan-300/60">
+        <p className="font-data text-[11px] uppercase tracking-[0.25em] text-[#E6B85C]">
           {compact ? "Douro Labs reports" : "Monthly & cumulative"}
         </p>
-        <h3 className="font-display mt-1 text-xl text-white sm:text-2xl">
+        <h3 className="font-display mt-1 text-xl text-[#F3F1EC] sm:text-2xl">
           {compact ? "Revenue" : "Revenue trend"}
         </h3>
       </div>
       {compact ? (
-        <div className="min-h-[108px] border-t border-white/8 pt-4">
-          <p className="text-xs text-[#a8a1bf]">Cumulative gross revenue</p>
-          <p className="font-data mt-1 text-3xl font-medium tabular-nums text-white">
+        <div className="min-h-[108px] border-t border-[rgba(232,236,244,0.08)] pt-4">
+          <p className="text-xs text-[#A6ADBC]">Cumulative gross revenue</p>
+          <p className="font-data mt-1 text-3xl font-medium tabular-nums text-[#F3F1EC]">
             {compactUsd(latest?.cumulativeGrossRevenueUsd)}
           </p>
-          <p className="mt-2 text-xs text-[#a8a1bf]">
+          <p className="mt-2 text-xs text-[#A6ADBC]">
             {latest
               ? `Latest report: ${latest.label}`
               : isLoading
@@ -97,7 +97,7 @@ export function RevenueTrendChart({
         (isLoading ||
           !data.some((point) => point.cumulativeGrossRevenueUsd !== null)) ? (
           <div
-            className="flex h-full items-center justify-center text-center text-sm text-[#a8a1bf]"
+            className="flex h-full items-center justify-center text-center text-sm text-[#A6ADBC]"
             role="status"
           >
             {isLoading
@@ -115,12 +115,12 @@ export function RevenueTrendChart({
             config={{
               monthlyGrossRevenueUsd: {
                 label: "Monthly Gross",
-                color: "#67e8f9",
+                color: "#4FD1C5",
               },
-              monthlyDaoShareUsd: { label: "DAO Share", color: "#c084fc" },
+              monthlyDaoShareUsd: { label: "DAO Share", color: "#E6B85C" },
               cumulativeGrossRevenueUsd: {
                 label: "Cumulative Gross",
-                color: "#86efac",
+                color: "#F3F1EC",
               },
             }}
           >
@@ -129,12 +129,12 @@ export function RevenueTrendChart({
               data={data}
               margin={{ left: 0, right: 0, top: 14, bottom: 6 }}
             >
-              <CartesianGrid stroke="rgba(255,255,255,0.08)" vertical={false} />
+              <CartesianGrid stroke="rgba(232,236,244,0.08)" vertical={false} />
               <XAxis
                 dataKey="label"
                 tickLine={false}
                 axisLine={false}
-                tick={{ fill: "#8f88a9", fontSize: 11 }}
+                tick={{ fill: "#6E7687", fontSize: 11 }}
                 minTickGap={24}
               />
               {hasMonthlyAxis ? (
@@ -143,7 +143,7 @@ export function RevenueTrendChart({
                   width={58}
                   tickLine={false}
                   axisLine={false}
-                  tick={{ fill: "#8f88a9", fontSize: 11 }}
+                  tick={{ fill: "#6E7687", fontSize: 11 }}
                   tickFormatter={(value) => compactUsd(Number(value))}
                 />
               ) : null}
@@ -154,18 +154,18 @@ export function RevenueTrendChart({
                   width={58}
                   tickLine={false}
                   axisLine={false}
-                  tick={{ fill: "#8f88a9", fontSize: 11 }}
+                  tick={{ fill: "#6E7687", fontSize: 11 }}
                   tickFormatter={(value) => compactUsd(Number(value))}
                 />
               ) : null}
               <ChartTooltip
                 content={
                   <ChartTooltipContent
-                    className="border-white/10 bg-[#241b35] text-white"
+                    className="border-[rgba(232,236,244,0.14)] bg-[#1B202A] text-[#F3F1EC]"
                     formatter={(value, name) => (
                       <div className="flex w-full items-center justify-between gap-5">
-                        <span className="text-[#b4aec8]">{String(name)}</span>
-                        <span className="font-data tabular-nums text-white">
+                        <span className="text-[#A6ADBC]">{String(name)}</span>
+                        <span className="font-data tabular-nums text-[#F3F1EC]">
                           {compactUsd(Number(value))}
                         </span>
                       </div>

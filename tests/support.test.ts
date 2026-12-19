@@ -37,11 +37,12 @@ describe("voluntary community support", () => {
     expect(html).toContain("NOT affiliated with the Pyth DAO");
   });
 
-  it("links to /about#support in the footer without linking to /pythenians", () => {
+  it("links to /about#support in the footer without linking to removed routes", () => {
     const html = renderToStaticMarkup(createElement(AppFooter));
 
     expect(html).toContain('href="/about#support"');
     expect(html).toContain(">Support<");
     expect(html).not.toContain("/pythenians");
+    expect(html).not.toContain("/news");
   });
 });

@@ -89,10 +89,10 @@ export function PythHolderBubbles({ entries, days, ready, selectedOwner, onSelec
   const selectedEntity = selected && HOLDER_ENTITY_BY_OWNER.get(selected.owner);
   const hovered = entries.find(row => row.owner === hover?.owner);
   return <div className="mt-4">
-    <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-white/65">
+    <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[#A6ADBC]">
       <div className="flex flex-wrap gap-x-4 gap-y-2" aria-label="Bubble color legend">
-        <span><span aria-hidden="true" className="mr-1.5 inline-block h-2 w-2 rounded-full bg-emerald-300" />Increase +</span>
-        <span><span aria-hidden="true" className="mr-1.5 inline-block h-2 w-2 rounded-full bg-rose-300" />Reduction −</span>
+        <span><span aria-hidden="true" className="mr-1.5 inline-block h-2 w-2 rounded-full bg-[#4FD1C5]" />Increase +</span>
+        <span><span aria-hidden="true" className="mr-1.5 inline-block h-2 w-2 rounded-full bg-[#FB7185]" />Reduction −</span>
       </div>
       <div className="flex flex-wrap items-center gap-3">
       <button type="button" onClick={() => setMotion(!motionEnabled)} aria-pressed={motionEnabled} className={growthActionClassName}>{motionEnabled ? <Pause aria-hidden="true" className="h-3.5 w-3.5" /> : <Play aria-hidden="true" className="h-3.5 w-3.5" />}{motionEnabled ? "Pause motion" : "Resume motion"}</button>
@@ -103,14 +103,14 @@ export function PythHolderBubbles({ entries, days, ready, selectedOwner, onSelec
       </label>
       </div>
     </div>
-    <div ref={container} className="relative mt-3 overflow-hidden rounded-xl border border-white/10" style={{ height, background: "#101112" }} role="group" aria-label="PYTH holder bubble map">
+    <div ref={container} className="relative mt-3 overflow-hidden rounded-xl border border-[rgba(232,236,244,0.08)]" style={{ height, background: "#0B0D11" }} role="group" aria-label="PYTH holder bubble map">
       {points.map(point => {
         const row = byOwner.get(point.owner)!;
         const entity = HOLDER_ENTITY_BY_OWNER.get(row.owner);
         const delta = changeFor(row, days, ready);
         const amount = delta?.amountDelta != null ? BigInt(delta.amountDelta) : null;
-        const color = amount == null || amount === 0n ? "#94a3b8" : amount > 0n ? "#54e45b" : "#ed6570";
-        const center = amount != null && amount > 0n ? "#101d13" : "#221316";
+        const color = amount == null || amount === 0n ? "#94A3B8" : amount > 0n ? "#4FD1C5" : "#FB7185";
+        const center = amount == null || amount === 0n ? "#151921" : amount > 0n ? "#0C1D1B" : "#241216";
         const label = entity ? bubbleEntityLabel(entity.label) : `${row.owner.slice(0, 4)}…${row.owner.slice(-4)}`;
         const changeLabel = percentageLabel(delta);
         const labelSize = Math.max(10, Math.min(40, point.radius * 1.5 / (label.length * 0.7)));
@@ -151,22 +151,22 @@ export function PythHolderBubbles({ entries, days, ready, selectedOwner, onSelec
     {hover && hovered && createPortal(<div id={tooltipId} role="tooltip" className={styles.tooltip} ref={node => { tooltip.current = node; if (node) positionTooltip(hover.x, hover.y); }}>
       {HOLDER_ENTITY_BY_OWNER.get(hovered.owner)?.label ?? `${hovered.owner.slice(0, 6)}…${hovered.owner.slice(-6)}`} — Rank {hovered.viewRank}
     </div>, document.body)}
-    <p className="mt-2 text-xs leading-relaxed text-white/55">Drag bubbles to move them; click to inspect a wallet. Only wallets with a recorded nonzero change in this interval appear. Larger bubbles represent larger {sizing === "balance" ? "PYTH balances" : "absolute net PYTH changes"}; a minimum size keeps small values visible. Percentages show balance change. Placement does not indicate wallet relationships.</p>
-    <div id={detailId} className="mt-4 rounded-xl border border-white/10 bg-white/[0.025] p-4" aria-live="polite">
+    <p className="mt-2 text-xs leading-relaxed text-[#6E7687]">Drag bubbles to move them; click to inspect a wallet. Only wallets with a recorded nonzero change in this interval appear. Larger bubbles represent larger {sizing === "balance" ? "PYTH balances" : "absolute net PYTH changes"}; a minimum size keeps small values visible. Percentages show balance change. Placement does not indicate wallet relationships.</p>
+    <div id={detailId} className="mt-4 rounded-xl border border-[rgba(232,236,244,0.08)] bg-[#101318] p-4" aria-live="polite">
       {selected ? <>
         <div className="flex items-center justify-between gap-3">
-          <p className="text-sm font-medium text-white">{selectedEntity?.label ?? "Wallet details"}<span className="ml-2 text-xs font-normal text-white/55">Holder rank #{selected.viewRank}</span></p>
-          <button type="button" onClick={() => onSelectOwner(null)} className="rounded px-2 py-1 text-xs text-white/65 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-cyan-300">Close</button>
+          <p className="text-sm font-medium text-[#F3F1EC]">{selectedEntity?.label ?? "Wallet details"}<span className="ml-2 text-xs font-normal text-[#6E7687]">Holder rank #{selected.viewRank}</span></p>
+          <button type="button" onClick={() => onSelectOwner(null)} className="rounded px-2 py-1 text-xs text-[#A6ADBC] hover:bg-[#1B202A] hover:text-[#F3F1EC] focus-visible:outline-2 focus-visible:outline-[#E6B85C]">Close</button>
         </div>
-        <a href={`https://solscan.io/account/${selected.owner}`} target="_blank" rel="noopener noreferrer" className="mt-2 block break-all rounded font-data text-xs text-cyan-200 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-cyan-300">{selected.owner} ↗</a>
+        <a href={`https://solscan.io/account/${selected.owner}`} target="_blank" rel="noopener noreferrer" className="mt-2 block break-all rounded font-data text-xs text-[#8CE6DD] underline underline-offset-4 hover:text-[#F3F1EC] focus-visible:outline-2 focus-visible:outline-[#E6B85C]">{selected.owner} ↗</a>
         <dl className="mt-4 grid gap-4 sm:grid-cols-3">
-          <div><dt className="text-xs text-white/55">Current balance</dt><dd className="mt-1 text-sm tabular-nums text-white">{tokens(selected.amount)} PYTH</dd></div>
-          <div><dt className="text-xs text-white/55">Net change · {days === 1 ? "24 hours" : `${days} days`}</dt><dd className={`mt-1 text-sm tabular-nums ${selectedChange?.amountDelta == null || BigInt(selectedChange.amountDelta) === 0n ? "text-white/70" : BigInt(selectedChange.amountDelta) > 0n ? "text-emerald-300" : "text-rose-300"}`}>{selectedChange?.amountDelta != null ? `${tokens(selectedChange.amountDelta, true)} PYTH (${percentageLabel(selectedChange)})` : "Previous balance unavailable"}</dd></div>
-          <div><dt className="text-xs text-white/55">Previous balance</dt><dd className="mt-1 text-sm tabular-nums text-white/80">{selectedChange?.amountDelta != null ? `${tokens((BigInt(selected.amount) - BigInt(selectedChange.amountDelta)).toString())} PYTH` : "Unknown"}</dd></div>
+          <div><dt className="text-xs text-[#6E7687]">Current balance</dt><dd className="font-data mt-1 text-sm tabular-nums text-[#F3F1EC]">{tokens(selected.amount)} PYTH</dd></div>
+          <div><dt className="text-xs text-[#6E7687]">Net change · {days === 1 ? "24 hours" : `${days} days`}</dt><dd className={`font-data mt-1 text-sm tabular-nums ${selectedChange?.amountDelta == null || BigInt(selectedChange.amountDelta) === 0n ? "text-[#A6ADBC]" : BigInt(selectedChange.amountDelta) > 0n ? "text-[#4FD1C5]" : "text-[#FB7185]"}`}>{selectedChange?.amountDelta != null ? `${tokens(selectedChange.amountDelta, true)} PYTH (${percentageLabel(selectedChange)})` : "Previous balance unavailable"}</dd></div>
+          <div><dt className="text-xs text-[#6E7687]">Previous balance</dt><dd className="font-data mt-1 text-sm tabular-nums text-[#A6ADBC]">{selectedChange?.amountDelta != null ? `${tokens((BigInt(selected.amount) - BigInt(selectedChange.amountDelta)).toString())} PYTH` : "Unknown"}</dd></div>
         </dl>
-        <p className="mt-3 text-xs text-white/50">Net balance changes can include transfers and staking activity; they do not establish buys or sells.</p>
+        <p className="mt-3 text-xs text-[#6E7687]">Net balance changes can include transfers and staking activity; they do not establish buys or sells.</p>
         <PythHolderHistory key={`${selected.owner}-${days}`} owner={selected.owner} days={days} />
-      </> : <p className="text-sm text-white/60">Choose a wallet bubble to see its full address, exact PYTH balance, and change over the selected period.</p>}
+      </> : <p className="text-sm text-[#A6ADBC]">Choose a wallet bubble to see its full address, exact PYTH balance, and change over the selected period.</p>}
     </div>
   </div>;
 }

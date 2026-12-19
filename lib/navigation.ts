@@ -5,7 +5,6 @@ import {
   Building2,
   Info,
   LayoutDashboard,
-  Newspaper,
   Wallet,
   TrendingUp,
 } from "lucide-react";
@@ -23,7 +22,6 @@ export const navItems: NavItem[] = [
   { href: "/reserve", label: "DAO Reserve", icon: Building2 },
   { href: "/revenue", label: "Protocol Revenue", icon: BriefcaseBusiness },
   { href: "/growth", label: "Growth", icon: TrendingUp },
-  { href: "/activity", label: "Trading Activity", icon: Activity, badge: "Beta" },
-  { href: "/news", label: "News", icon: Newspaper },
+  { href: "/activity", label: "Trading Activity", icon: Activity },
   { href: "/about", label: "About", icon: Info },
 ];

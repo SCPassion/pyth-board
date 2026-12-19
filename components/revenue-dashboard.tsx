@@ -52,20 +52,22 @@ export type PythProReport = ParsedDouroReport & {
 };
 
 const PRODUCT_COLORS = [
-  "#67e8f9",
-  "#c084fc",
-  "#86efac",
-  "#fbbf24",
-  "#f472b6",
-  "#93c5fd",
+  "#E6B85C",
+  "#4FD1C5",
+  "#F3F1EC",
+  "#94A3B8",
+  "#F5D58E",
+  "#8CE6DD",
+  "#FDA4AF",
+  "#6E7687",
 ];
 
 // Pin known products to a color so adding a new stream never reshuffles them.
 const PRODUCT_COLOR_BY_NAME: Record<string, string> = {
-  "Pyth Pro": "#67e8f9",
-  LaaS: "#c084fc",
-  Indices: "#86efac",
-  Marketplace: "#fbbf24",
+  "Pyth Pro": "#E6B85C",
+  LaaS: "#4FD1C5",
+  Indices: "#F3F1EC",
+  Marketplace: "#94A3B8",
 };
 const PINNED_COLORS = new Set(Object.values(PRODUCT_COLOR_BY_NAME));
 const FALLBACK_PRODUCT_COLORS = PRODUCT_COLORS.filter(
@@ -95,15 +97,15 @@ function ChangePill({ changePct }: { changePct: number }) {
     <span
       className={`font-data inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] tabular-nums ring-1 ${
         isUp
-          ? "bg-emerald-300/10 text-emerald-200 ring-emerald-200/20"
-          : "bg-rose-300/10 text-rose-200 ring-rose-200/20"
+          ? "bg-[#4FD1C5]/12 text-[#8CE6DD] ring-[#4FD1C5]/25"
+          : "bg-[#FB7185]/12 text-[#FDA4AF] ring-[#FB7185]/25"
       }`}
       title="Change vs. previous report"
     >
       <Arrow className="h-3 w-3" aria-hidden />
       {isUp ? "+" : ""}
       {changePct.toFixed(1)}%
-      <span className="text-white/45">MoM</span>
+      <span className="text-[#6E7687]">MoM</span>
     </span>
   );
 }
@@ -122,17 +124,17 @@ function MetricCard({
   changePct?: number | null;
 }) {
   return (
-    <div className="rounded-[26px] border border-white/10 bg-[linear-gradient(148deg,rgba(255,255,255,0.065)_0%,rgba(255,255,255,0.025)_100%)] p-5 shadow-[0_20px_50px_rgba(9,5,20,0.18)]">
+    <div className="rounded-[26px] border border-[rgba(232,236,244,0.08)] bg-[#151921] p-5 shadow-[0_20px_50px_rgba(4,6,10,0.34)] transition-colors hover:border-[rgba(232,236,244,0.16)]">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <p className="font-data text-[11px] uppercase tracking-[0.22em] text-cyan-300/60">
+          <p className="font-data text-[11px] uppercase tracking-[0.22em] text-[#E6B85C]">
             {label}
           </p>
-          <p className="font-data mt-3 break-words text-2xl font-semibold tabular-nums text-white sm:text-3xl">
+          <p className="font-data mt-3 break-words text-2xl font-semibold tabular-nums text-[#F3F1EC] sm:text-3xl">
             {value}
           </p>
           {detail || (changePct !== null && changePct !== undefined) ? (
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs leading-relaxed text-[#a8a1bf]">
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs leading-relaxed text-[#A6ADBC]">
               {changePct !== null && changePct !== undefined ? (
                 <ChangePill changePct={changePct} />
               ) : null}
@@ -140,7 +142,7 @@ function MetricCard({
             </div>
           ) : null}
         </div>
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-cyan-300/10 text-cyan-200 ring-1 ring-cyan-200/20">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#E6B85C]/10 text-[#E6B85C] ring-1 ring-[#E6B85C]/25">
           <Icon className="h-5 w-5" />
         </div>
       </div>
@@ -158,8 +160,8 @@ const PRODUCT_CHART_VIEWS: Array<{ key: ProductChartView; label: string }> = [
 
 const tooltipRow = (name: unknown, formatted: string) => (
   <div className="flex w-full items-center justify-between gap-5">
-    <span className="text-[#b4aec8]">{String(name)}</span>
-    <span className="font-data tabular-nums text-white">{formatted}</span>
+    <span className="text-[#A6ADBC]">{String(name)}</span>
+    <span className="font-data tabular-nums text-[#F3F1EC]">{formatted}</span>
   </div>
 );
 
@@ -233,24 +235,24 @@ function ProductLinesChart({
   const axisProps = {
     tickLine: false,
     axisLine: false,
-    tick: { fill: "#8f88a9", fontSize: 11 },
+    tick: { fill: "#6E7687", fontSize: 11 },
   } as const;
 
   return (
     <div className="flex h-full flex-col gap-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="font-data text-[11px] uppercase tracking-[0.25em] text-cyan-300/60">
+          <p className="font-data text-[11px] uppercase tracking-[0.25em] text-[#E6B85C]">
             Product mix
           </p>
-          <h3 className="font-display mt-1 text-xl text-white sm:text-2xl">
+          <h3 className="font-display mt-1 text-xl text-[#F3F1EC] sm:text-2xl">
             {view === "share" ? "Revenue share by product" : "Product revenue"}
           </h3>
         </div>
         <div
           role="group"
           aria-label="Product chart view"
-          className="flex rounded-full border border-white/10 bg-white/[0.03] p-0.5"
+          className="flex rounded-full border border-[rgba(232,236,244,0.10)] bg-[#0D1014] p-0.5"
         >
           {PRODUCT_CHART_VIEWS.map((option) => (
             <button
@@ -260,8 +262,8 @@ function ProductLinesChart({
               onClick={() => changeView(option.key)}
               className={`font-data rounded-full px-3 py-1 text-[11px] uppercase tracking-[0.14em] transition-colors ${
                 view === option.key
-                  ? "bg-white/10 text-white"
-                  : "text-[#8f88a9] hover:text-white"
+                  ? "bg-[#232936] text-[#F3F1EC]"
+                  : "text-[#6E7687] hover:text-[#F3F1EC]"
               }`}
             >
               {option.label}
@@ -277,7 +279,7 @@ function ProductLinesChart({
               data={series.points}
               margin={{ left: 0, right: 10, top: 14, bottom: 6 }}
             >
-              <CartesianGrid stroke="rgba(255,255,255,0.08)" vertical={false} />
+              <CartesianGrid stroke="rgba(232,236,244,0.08)" vertical={false} />
               <XAxis dataKey="label" {...axisProps} />
               {hasPrimaryAxis ? (
                 <YAxis
@@ -299,7 +301,7 @@ function ProductLinesChart({
               <ChartTooltip
                 content={
                   <ChartTooltipContent
-                    className="border-white/10 bg-[#241b35] text-white"
+                    className="border-[rgba(232,236,244,0.14)] bg-[#1B202A] text-[#F3F1EC]"
                     formatter={(value, name) =>
                       tooltipRow(name, compactUsd(Number(value)))
                     }
@@ -325,7 +327,7 @@ function ProductLinesChart({
               data={view === "share" ? sharePoints : barPoints}
               margin={{ left: 0, right: 10, top: 14, bottom: 6 }}
             >
-              <CartesianGrid stroke="rgba(255,255,255,0.08)" vertical={false} />
+              <CartesianGrid stroke="rgba(232,236,244,0.08)" vertical={false} />
               <XAxis dataKey="label" {...axisProps} />
               <YAxis
                 width={58}
@@ -339,10 +341,10 @@ function ProductLinesChart({
                 }
               />
               <ChartTooltip
-                cursor={{ fill: "rgba(255,255,255,0.04)" }}
+                cursor={{ fill: "rgba(232,236,244,0.04)" }}
                 content={
                   <ChartTooltipContent
-                    className="border-white/10 bg-[#241b35] text-white"
+                    className="border-[rgba(232,236,244,0.14)] bg-[#1B202A] text-[#F3F1EC]"
                     formatter={(value, name) =>
                       tooltipRow(
                         name,
@@ -361,7 +363,7 @@ function ProductLinesChart({
                   name={product}
                   stackId="products"
                   fill={productColor(product)}
-                  fillOpacity={0.78}
+                  fillOpacity={0.86}
                   maxBarSize={42}
                   radius={
                     index === visibleProducts.length - 1 ? [6, 6, 0, 0] : 0
@@ -384,19 +386,19 @@ function DistributionChart({
   return (
     <div className="flex h-full flex-col gap-5">
       <div>
-        <p className="font-data text-[11px] uppercase tracking-[0.25em] text-cyan-300/60">
+        <p className="font-data text-[11px] uppercase tracking-[0.25em] text-[#E6B85C]">
           DAO payments
         </p>
-        <h3 className="font-display mt-1 text-xl text-white sm:text-2xl">
+        <h3 className="font-display mt-1 text-xl text-[#F3F1EC] sm:text-2xl">
           Distributions to DAO
         </h3>
-        <p className="mt-2 text-sm leading-relaxed text-[#a8a1bf]">
+        <p className="mt-2 text-sm leading-relaxed text-[#A6ADBC]">
           Since{" "}
           <a
             href="https://forum.pyth.network/t/passed-co-pip-104-pyth-pro-governance-payment-currency-flexibility/2480"
             target="_blank"
             rel="noopener noreferrer"
-            className="text-cyan-300 underline decoration-cyan-300/30 underline-offset-4 transition-colors hover:text-white"
+            className="text-[#E6B85C] underline decoration-[#E6B85C]/35 underline-offset-4 transition-colors hover:text-[#F3F1EC]"
           >
             CO-PIP-104
           </a>
@@ -409,31 +411,31 @@ function DistributionChart({
         <ChartContainer
           className="!block h-full w-full min-w-0 aspect-auto"
           config={{
-            usdValue: { label: "USD Value", color: "#86efac" },
+            usdValue: { label: "USD Value", color: "#E6B85C" },
           }}
         >
           <BarChart data={data} margin={{ left: 0, right: 0, top: 14, bottom: 6 }}>
-            <CartesianGrid stroke="rgba(255,255,255,0.08)" vertical={false} />
+            <CartesianGrid stroke="rgba(232,236,244,0.08)" vertical={false} />
             <XAxis
               dataKey="label"
               interval="preserveStartEnd"
               minTickGap={18}
               tickLine={false}
               axisLine={false}
-              tick={{ fill: "#8f88a9", fontSize: 11 }}
+              tick={{ fill: "#6E7687", fontSize: 11 }}
             />
             <YAxis
               width={58}
               tickLine={false}
               axisLine={false}
-              tick={{ fill: "#8f88a9", fontSize: 11 }}
+              tick={{ fill: "#6E7687", fontSize: 11 }}
               tickFormatter={(value) => compactUsd(Number(value))}
             />
             <ChartTooltip
-              cursor={{ fill: "rgba(255,255,255,0.04)" }}
+              cursor={{ fill: "rgba(232,236,244,0.04)" }}
               content={
                 <ChartTooltipContent
-                  className="border-white/10 bg-[#241b35] text-white"
+                  className="border-[rgba(232,236,244,0.14)] bg-[#1B202A] text-[#F3F1EC]"
                   formatter={(value, name, item) => {
                     const point = item.payload as
                       | ReturnType<typeof buildDouroDistributionSeries>[number]
@@ -458,7 +460,7 @@ function DistributionChart({
             <Bar
               dataKey="usdValue"
               name="USD Value"
-              fill="rgba(134,239,172,0.72)"
+              fill="rgba(230,184,92,0.82)"
               maxBarSize={42}
               radius={[6, 6, 0, 0]}
             />
@@ -499,35 +501,35 @@ function DistributionTable({
             href={point.reportUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="rounded-[22px] border border-white/10 bg-[#2b223d]/70 p-4 transition-colors hover:border-cyan-300/35"
+            className="rounded-[22px] border border-[rgba(232,236,244,0.08)] bg-[#1B202A] p-4 transition-colors hover:border-[#E6B85C]/40 hover:bg-[#232936]"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="font-display text-lg text-white">
+                <p className="font-display text-lg text-[#F3F1EC]">
                   {point.label}
                 </p>
-                <p className="mt-1 text-xs uppercase tracking-[0.18em] text-cyan-300/60">
+                <p className="font-data mt-1 text-xs uppercase tracking-[0.18em] text-[#E6B85C]">
                   {point.tokenSymbol} payment
                 </p>
               </div>
-              <ArrowUpRight className="mt-1 h-4 w-4 shrink-0 text-[#8f88a9]" />
+              <ArrowUpRight className="mt-1 h-4 w-4 shrink-0 text-[#6E7687]" />
             </div>
             <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
               <div>
-                <p className="text-xs text-[#8f88a9]">Amount</p>
-                <p className="font-data mt-1 tabular-nums text-white">
+                <p className="text-xs text-[#6E7687]">Amount</p>
+                <p className="font-data mt-1 tabular-nums text-[#F3F1EC]">
                   {formatPaymentAmount(point)}
                 </p>
               </div>
               <div>
-                <p className="text-xs text-[#8f88a9]">USD value</p>
-                <p className="font-data mt-1 tabular-nums text-white">
+                <p className="text-xs text-[#6E7687]">USD value</p>
+                <p className="font-data mt-1 tabular-nums text-[#F3F1EC]">
                   {compactUsd(point.usdValue)}
                 </p>
               </div>
               <div className="col-span-2">
-                <p className="text-xs text-[#8f88a9]">TWAP</p>
-                <p className="font-data mt-1 tabular-nums text-cyan-300/70">
+                <p className="text-xs text-[#6E7687]">TWAP</p>
+                <p className="font-data mt-1 tabular-nums text-[#F5D58E]">
                   {point.twapUsd ? formatUsdPerPyth(point.twapUsd) : "-"}
                 </p>
               </div>
@@ -535,10 +537,10 @@ function DistributionTable({
           </a>
         ))}
       </div>
-      <div className="hidden overflow-hidden rounded-[26px] border border-white/10 bg-[#2b223d]/70 sm:block">
+      <div className="hidden overflow-hidden rounded-[26px] border border-[rgba(232,236,244,0.08)] bg-[#1B202A] sm:block">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-left text-sm">
-            <thead className="border-b border-white/10 text-[11px] uppercase tracking-[0.18em] text-cyan-300/60">
+            <thead className="border-b border-[rgba(232,236,244,0.08)] font-data text-[11px] uppercase tracking-[0.18em] text-[#E6B85C]">
               <tr>
                 <th className="px-4 py-3 font-medium">Month</th>
                 <th className="px-4 py-3 font-medium">Payment Token</th>
@@ -548,22 +550,22 @@ function DistributionTable({
                 <th className="px-4 py-3 font-medium">Source</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/8">
+            <tbody className="divide-y divide-[rgba(232,236,244,0.06)]">
               {rows.map((point) => (
-                <tr key={`${point.timestampMs}-${point.tokenSymbol}`}>
-                  <td className="px-4 py-3 font-medium text-white">
+                <tr key={`${point.timestampMs}-${point.tokenSymbol}`} className="transition-colors hover:bg-[#232936]/70">
+                  <td className="px-4 py-3 font-medium text-[#F3F1EC]">
                     {point.label}
                   </td>
-                  <td className="font-data px-4 py-3 text-[#d8d1ea]">
+                  <td className="font-data px-4 py-3 text-[#A6ADBC]">
                     {point.tokenSymbol}
                   </td>
-                  <td className="font-data px-4 py-3 tabular-nums text-[#d8d1ea]">
+                  <td className="font-data px-4 py-3 tabular-nums text-[#F3F1EC]">
                     {formatPaymentAmount(point)}
                   </td>
-                  <td className="font-data px-4 py-3 tabular-nums text-[#d8d1ea]">
+                  <td className="font-data px-4 py-3 tabular-nums text-[#F3F1EC]">
                     {compactUsd(point.usdValue)}
                   </td>
-                  <td className="font-data px-4 py-3 tabular-nums text-cyan-300/70">
+                  <td className="font-data px-4 py-3 tabular-nums text-[#F5D58E]">
                     {point.twapUsd ? formatUsdPerPyth(point.twapUsd) : "-"}
                   </td>
                   <td className="px-4 py-3">
@@ -571,7 +573,7 @@ function DistributionTable({
                       href={point.reportUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[#d8d1ea] transition-colors hover:text-white"
+                      className="inline-flex items-center gap-1 text-[#A6ADBC] transition-colors hover:text-[#E6B85C]"
                     >
                       Report
                       <ArrowUpRight className="h-3.5 w-3.5" />
@@ -593,10 +595,10 @@ function RevenueTable({ rows }: { rows: RevenueRow[] }) {
   const tableRows = total ? [...visibleRows, total] : visibleRows;
 
   return (
-    <div className="overflow-hidden rounded-[26px] border border-white/10 bg-[#2b223d]/70">
+    <div className="overflow-hidden rounded-[26px] border border-[rgba(232,236,244,0.08)] bg-[#1B202A]">
       <div className="overflow-x-auto">
         <table className="w-full min-w-[680px] text-left text-sm">
-          <thead className="border-b border-white/10 text-[11px] uppercase tracking-[0.18em] text-cyan-300/60">
+          <thead className="border-b border-[rgba(232,236,244,0.08)] font-data text-[11px] uppercase tracking-[0.18em] text-[#E6B85C]">
             <tr>
               <th className="px-4 py-3 font-medium">Product</th>
               <th className="px-4 py-3 font-medium">Gross</th>
@@ -604,31 +606,31 @@ function RevenueTable({ rows }: { rows: RevenueRow[] }) {
               <th className="px-4 py-3 font-medium">Douro Labs</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-white/8">
+          <tbody className="divide-y divide-[rgba(232,236,244,0.06)]">
             {tableRows.map((row) => (
-              <tr key={`${row.product}-${row.isTotal ? "total" : "row"}`}>
-                <td className="px-4 py-3 text-white">
+              <tr key={`${row.product}-${row.isTotal ? "total" : "row"}`} className={`transition-colors hover:bg-[#232936]/70 ${row.isTotal ? "bg-[#151921]/70 font-medium" : ""}`}>
+                <td className="px-4 py-3 text-[#F3F1EC]">
                   {row.product}
                   {row.splitLabel ? (
-                    <span className="ml-2 text-xs text-[#8f88a9]">
+                    <span className="ml-2 text-xs text-[#6E7687]">
                       {row.splitLabel}
                     </span>
                   ) : null}
                 </td>
-                <td className="font-data px-4 py-3 tabular-nums text-[#d8d1ea]">
+                <td className="font-data px-4 py-3 tabular-nums text-[#F3F1EC]">
                   {row.grossRevenueUsd !== undefined
                     ? formatUsd(row.grossRevenueUsd)
                     : "-"}
                 </td>
-                <td className="font-data px-4 py-3 tabular-nums text-[#d8d1ea]">
+                <td className="font-data px-4 py-3 tabular-nums text-[#F3F1EC]">
                   {row.daoShareUsd !== undefined ? formatUsd(row.daoShareUsd) : "-"}
                   {row.daoSharePyth !== undefined ? (
-                    <span className="ml-2 text-xs text-cyan-300/70">
+                    <span className="ml-2 text-xs text-[#F5D58E]">
                       {formatPythAmount(row.daoSharePyth)} PYTH
                     </span>
                   ) : null}
                 </td>
-                <td className="font-data px-4 py-3 tabular-nums text-[#d8d1ea]">
+                <td className="font-data px-4 py-3 tabular-nums text-[#A6ADBC]">
                   {row.douroLabsUsd !== undefined
                     ? formatUsd(row.douroLabsUsd)
                     : "-"}
@@ -702,20 +704,20 @@ export function RevenueDashboard({
 
   return (
     <div className="w-full min-w-0 space-y-10 overflow-x-hidden">
-      <header className="relative border-b border-white/10 pb-7">
+      <header className="relative border-b border-[rgba(232,236,244,0.08)] pb-7">
         <div
           aria-hidden
-          className="absolute -top-1 left-0 h-px w-full bg-gradient-to-r from-cyan-400/70 via-fuchsia-400/60 to-transparent"
+          className="absolute -top-1 left-0 h-px w-full bg-[linear-gradient(90deg,rgba(230,184,92,0.85)_0%,rgba(79,209,197,0.55)_55%,transparent_100%)]"
         />
         <div className="flex flex-col gap-6 pt-5 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0 space-y-2">
-            <p className="font-data text-[11px] uppercase tracking-[0.32em] text-cyan-300/70">
+            <p className="font-data text-[11px] uppercase tracking-[0.32em] text-[#E6B85C]">
               Revenue Streams &middot; Douro Labs
             </p>
-            <h1 className="font-display text-3xl italic text-white sm:text-4xl lg:text-5xl">
+            <h1 className="font-display text-3xl italic text-[#F3F1EC] sm:text-4xl lg:text-5xl">
               Revenue Streams
             </h1>
-            <p className="max-w-2xl text-sm leading-relaxed text-white/70 sm:text-base">
+            <p className="max-w-2xl text-sm leading-relaxed text-[#A6ADBC] sm:text-base">
               DAO revenue distributions and product-level revenue from Pyth Pro,
               LaaS, Pyth Marketplace, indices, and future streams disclosed
               through the Pyth forum.
@@ -725,17 +727,17 @@ export function RevenueDashboard({
             href="https://forum.pyth.network/c/pyth-pro"
             target="_blank"
             rel="noopener noreferrer"
-            className="font-data inline-flex items-center gap-2 rounded-full border border-white/15 px-4 py-2 text-[11px] uppercase tracking-[0.18em] text-white/80 transition-colors hover:border-white/35 hover:text-white"
+            className="font-data inline-flex items-center gap-2 rounded-full border border-[rgba(232,236,244,0.16)] bg-[#1B202A] px-4 py-2 text-[11px] uppercase tracking-[0.18em] text-[#F3F1EC] transition-colors hover:border-[#E6B85C]/50 hover:bg-[#232936] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E6B85C]"
           >
             Source
-            <ArrowUpRight className="h-3.5 w-3.5" />
+            <ArrowUpRight className="h-3.5 w-3.5 text-[#E6B85C]" />
           </a>
         </div>
       </header>
 
       {!reports ? (
-        <div className="flex min-h-[320px] items-center justify-center rounded-[28px] border border-white/10 bg-[linear-gradient(148deg,rgba(255,255,255,0.06)_0%,rgba(255,255,255,0.02)_100%)] text-[#a8a1bf]">
-          <Loader2 className="mr-2 h-5 w-5 animate-spin" />
+        <div className="flex min-h-[320px] items-center justify-center rounded-[28px] border border-[rgba(232,236,244,0.08)] bg-[#151921] text-[#A6ADBC]">
+          <Loader2 className="mr-2 h-5 w-5 animate-spin text-[#E6B85C]" />
           Loading revenue reports...
         </div>
       ) : (
@@ -786,13 +788,13 @@ export function RevenueDashboard({
 
       <section className="space-y-5">
         <SectionRule index="02" title="Revenue Trends" />
-        <p className="text-sm leading-relaxed text-[#a8a1bf]">
+        <p className="text-sm leading-relaxed text-[#A6ADBC]">
           DAO share reflects the CO-PIP-104 revenue splits across products;
           distributions may be paid in USDC or PYTH depending on the source
           report.
         </p>
         <div className="space-y-5">
-          <div className="grid grid-cols-1 divide-y divide-white/10 overflow-hidden rounded-[30px] border border-white/10 bg-[linear-gradient(148deg,rgba(255,255,255,0.06)_0%,rgba(255,255,255,0.02)_100%)] shadow-[0_20px_50px_rgba(9,5,20,0.18)] xl:grid-cols-2 xl:divide-x xl:divide-y-0">
+          <div className="grid grid-cols-1 divide-y divide-[rgba(232,236,244,0.08)] overflow-hidden rounded-[30px] border border-[rgba(232,236,244,0.08)] bg-[#151921] shadow-[0_20px_50px_rgba(4,6,10,0.34)] xl:grid-cols-2 xl:divide-x xl:divide-y-0">
             <div className="min-w-0 p-5 sm:p-7">
               <RevenueTrendChart data={revenueSeries} />
             </div>
@@ -800,7 +802,7 @@ export function RevenueDashboard({
               <ProductLinesChart series={productSeries} />
             </div>
           </div>
-          <div className="overflow-hidden rounded-[30px] border border-white/10 bg-[linear-gradient(148deg,rgba(255,255,255,0.06)_0%,rgba(255,255,255,0.02)_100%)] shadow-[0_20px_50px_rgba(9,5,20,0.18)]">
+          <div className="overflow-hidden rounded-[30px] border border-[rgba(232,236,244,0.08)] bg-[#151921] shadow-[0_20px_50px_rgba(4,6,10,0.34)]">
             <div className="min-w-0 p-5 sm:p-7">
               {distributionSeries.length > 0 ? (
                 <div className="space-y-5">
@@ -808,7 +810,7 @@ export function RevenueDashboard({
                   <DistributionTable data={distributionSeries} />
                 </div>
               ) : (
-                <div className="rounded-[26px] border border-white/10 bg-[#2b223d]/70 p-6 text-sm text-[#a8a1bf]">
+                <div className="rounded-[26px] border border-[rgba(232,236,244,0.08)] bg-[#1B202A] p-6 text-sm text-[#A6ADBC]">
                   No DAO distribution data has been synced yet.
                 </div>
               )}
@@ -823,36 +825,36 @@ export function RevenueDashboard({
           <div className="space-y-5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
               <div className="min-w-0">
-                <h2 className="font-display text-2xl text-white">
+                <h2 className="font-display text-2xl text-[#F3F1EC]">
                   <a
                     href={breakdownReport.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 transition-colors hover:text-cyan-200"
+                    className="inline-flex items-center gap-1.5 transition-colors hover:text-[#E6B85C]"
                   >
                     {breakdownReport.title.replace("Pyth Pro: ", "")}
-                    <ArrowUpRight className="h-4 w-4 shrink-0 text-[#8f88a9]" />
+                    <ArrowUpRight className="h-4 w-4 shrink-0 text-[#6E7687]" />
                   </a>
                 </h2>
-                <p className="text-sm text-[#a8a1bf]">
+                <p className="text-sm text-[#A6ADBC]">
                   Product rows appear only when the source report includes them.
                 </p>
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-3 sm:justify-end">
                 {breakdownReport.distribution?.twapUsd ? (
-                  <p className="font-data text-xs tabular-nums text-cyan-300/70">
+                  <p className="font-data text-xs tabular-nums text-[#F5D58E]">
                     {formatUsdPerPyth(breakdownReport.distribution.twapUsd)}
                   </p>
                 ) : null}
                 {breakdownOptions.length > 1 ? (
-                  <label className="font-data flex items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-cyan-300/60">
+                  <label className="font-data flex items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-[#E6B85C]">
                     Month
                     <select
                       value={breakdownReport.topicId}
                       onChange={(event) =>
                         setSelectedBreakdownId(Number(event.target.value))
                       }
-                      className="rounded-full border border-white/15 bg-[#2b223d] px-3 py-1.5 text-xs normal-case tracking-normal text-white outline-none transition-colors hover:border-white/35 focus-visible:border-cyan-300/60"
+                      className="rounded-full border border-[rgba(232,236,244,0.16)] bg-[#1B202A] px-3 py-1.5 text-xs normal-case tracking-normal text-[#F3F1EC] outline-none transition-colors hover:border-[#E6B85C]/45 focus-visible:border-[#E6B85C]"
                     >
                       {breakdownOptions.map(({ report, label }) => (
                         <option key={report.topicId} value={report.topicId}>
@@ -868,10 +870,10 @@ export function RevenueDashboard({
               {breakdownSections.map((section) => (
                 <div key={section.key} className="space-y-3">
                   <div>
-                    <h3 className="font-display text-xl text-white">
+                    <h3 className="font-display text-xl text-[#F3F1EC]">
                       {section.title}
                     </h3>
-                    <p className="text-xs text-[#8f88a9]">
+                    <p className="text-xs text-[#6E7687]">
                       {section.description}
                     </p>
                   </div>
@@ -881,7 +883,7 @@ export function RevenueDashboard({
             </div>
           </div>
         ) : (
-          <div className="rounded-[26px] border border-white/10 bg-[#2b223d]/70 p-6 text-sm text-[#a8a1bf]">
+          <div className="rounded-[26px] border border-[rgba(232,236,244,0.08)] bg-[#1B202A] p-6 text-sm text-[#A6ADBC]">
             No product-level revenue breakdown has been synced yet.
           </div>
         )}
@@ -896,26 +898,26 @@ export function RevenueDashboard({
               href={report.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="group grid gap-3 rounded-[24px] border border-white/10 bg-[#2b223d]/70 p-4 transition-colors hover:border-cyan-300/35 hover:bg-[#312642]/80 sm:grid-cols-[1fr_auto] sm:items-center"
+              className="group grid gap-3 rounded-[24px] border border-[rgba(232,236,244,0.08)] bg-[#151921] p-4 transition-colors hover:border-[#E6B85C]/40 hover:bg-[#1B202A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E6B85C] sm:grid-cols-[1fr_auto] sm:items-center"
             >
               <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-white">
+                <p className="truncate text-sm font-medium text-[#F3F1EC] group-hover:text-[#F5D58E] transition-colors">
                   {report.title}
                 </p>
-                <p className="mt-1 text-xs text-[#8f88a9]">
+                <p className="font-data mt-1 text-xs tabular-nums text-[#6E7687]">
                   {formatDate(report.createdAtMs)}
                 </p>
               </div>
               <div className="grid grid-cols-2 gap-4 text-left sm:text-right">
                 <div>
-                  <p className="text-[11px] text-[#8f88a9]">Distribution</p>
-                  <p className="font-data tabular-nums text-[#d8d1ea]">
+                  <p className="text-[11px] text-[#6E7687]">Distribution</p>
+                  <p className="font-data tabular-nums text-[#F3F1EC]">
                     {compactUsd(report.distribution?.usdValue)}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[11px] text-[#8f88a9]">Cumulative</p>
-                  <p className="font-data tabular-nums text-[#d8d1ea]">
+                  <p className="text-[11px] text-[#6E7687]">Cumulative</p>
+                  <p className="font-data tabular-nums text-[#A6ADBC]">
                     {compactUsd(report.cumulativeGrossRevenueUsd)}
                   </p>
                 </div>
@@ -929,13 +931,13 @@ export function RevenueDashboard({
 
       <section className="space-y-5 pb-2">
         <SectionRule index="05" title="About Revenue Reports" />
-        <div className="grid grid-cols-1 gap-x-8 gap-y-4 text-sm leading-relaxed text-[#b4aec8] sm:text-[15px] lg:grid-cols-[1fr_1px_1fr]">
+        <div className="grid grid-cols-1 gap-x-8 gap-y-4 text-sm leading-relaxed text-[#A6ADBC] sm:text-[15px] lg:grid-cols-[1fr_1px_1fr]">
           <p>
             The sync job checks the forum category feed by slug and fetches
             full Douro Labs report bodies only when a report is new or its
             forum cursor changes.
           </p>
-          <div className="hidden bg-white/10 lg:block" aria-hidden />
+          <div className="hidden bg-[rgba(232,236,244,0.08)] lg:block" aria-hidden />
           <p>
             Revenue breakdown tables are modeled dynamically, so new streams
             such as marketplace fees, LaaS, indices, or future products can

@@ -101,17 +101,17 @@ export function ReservePythHoldingChart() {
     <div className="flex h-full flex-col gap-6">
       <div>
         <p
-          className={`font-data text-[11px] uppercase tracking-[0.25em] text-fuchsia-300/60`}
+          className={`font-data text-[11px] uppercase tracking-[0.25em] text-[#E6B85C]`}
         >
           DAO Treasury &rarr; PYTH
         </p>
         <h3
-          className={`font-display mt-1 text-xl text-white sm:text-2xl`}
+          className={`font-display mt-1 text-xl text-[#F3F1EC] sm:text-2xl`}
         >
           DAO PYTH Holdings over time
         </h3>
         <p
-          className={`font-data mt-1 text-[11px] text-[#8f88a9]`}
+          className={`font-data mt-1 text-[11px] text-[#6E7687]`}
         >
           {lastUpdated
             ? `UPDATED ${new Date(lastUpdated).toLocaleString()}`
@@ -119,13 +119,13 @@ export function ReservePythHoldingChart() {
         </p>
       </div>
 
-      <dl className="grid grid-cols-1 gap-x-4 gap-y-5 border-t border-white/8 pt-5 sm:grid-cols-2">
+      <dl className="grid grid-cols-1 gap-x-4 gap-y-5 border-t border-[rgba(232,236,244,0.08)] pt-5 sm:grid-cols-2">
         <div>
-          <dt className="text-[11px] text-[#a8a1bf] sm:text-xs">
+          <dt className="text-[11px] text-[#A6ADBC] sm:text-xs">
             Current Reserve Size
           </dt>
           <dd
-            className={`font-data mt-1 flex items-center gap-2 text-lg font-medium tabular-nums text-white sm:text-xl`}
+            className={`font-data mt-1 flex items-center gap-2 text-lg font-medium tabular-nums text-[#F3F1EC] sm:text-xl`}
           >
             <TokenIcon symbol="PYTH" />
             {latestValue !== null ? latestValue.toLocaleString() : "-"}
@@ -133,18 +133,18 @@ export function ReservePythHoldingChart() {
         </div>
 
         <div>
-          <dt className="text-[11px] text-[#a8a1bf] sm:text-xs">
+          <dt className="text-[11px] text-[#A6ADBC] sm:text-xs">
             Since Tracking
           </dt>
           <dd
-            className={`font-data mt-1 flex items-center gap-2 text-lg font-medium tabular-nums text-white sm:text-xl`}
+            className={`font-data mt-1 flex items-center gap-2 text-lg font-medium tabular-nums text-[#F3F1EC] sm:text-xl`}
           >
             <TokenIcon symbol="PYTH" />
             {changeSinceTracking !== null
               ? `${changeSinceTracking >= 0 ? "+" : ""}${changeSinceTracking.toLocaleString()}`
               : "-"}
           </dd>
-          <dd className={`font-data mt-0.5 text-[10px] text-[#7d7593]`}>
+          <dd className={`font-data mt-0.5 text-[10px] text-[#6E7687]`}>
             since {formattedTrackingStart}
           </dd>
         </div>
@@ -152,12 +152,12 @@ export function ReservePythHoldingChart() {
 
       <div className="min-h-0 flex-1">
         {!rawHistory ? (
-          <div className="flex aspect-[16/10] max-h-[320px] min-h-[220px] items-center justify-center text-[#a8a1bf]">
-            <Loader2 className="mr-2 h-5 w-5 animate-spin" />
+          <div className="flex aspect-[16/10] max-h-[320px] min-h-[220px] items-center justify-center text-[#A6ADBC]">
+            <Loader2 className="mr-2 h-5 w-5 animate-spin text-[#E6B85C]" />
             Loading history...
           </div>
         ) : chartData.length === 0 ? (
-          <div className="flex aspect-[16/10] max-h-[320px] min-h-[220px] items-center justify-center text-sm text-[#a8a1bf]">
+          <div className="flex aspect-[16/10] max-h-[320px] min-h-[220px] items-center justify-center text-sm text-[#A6ADBC]">
             No holding snapshots yet. Wait for the reserve cron to populate
             data.
           </div>
@@ -169,7 +169,7 @@ export function ReservePythHoldingChart() {
               config={{
                 totalPythHeld: {
                   label: "PYTH",
-                  color: "#a855f7",
+                  color: "#E6B85C",
                 },
               }}
             >
@@ -188,24 +188,24 @@ export function ReservePythHoldingChart() {
                     <stop
                       offset="0%"
                       stopColor="var(--color-totalPythHeld)"
-                      stopOpacity={0.4}
+                      stopOpacity={0.34}
                     />
                     <stop
                       offset="55%"
                       stopColor="var(--color-totalPythHeld)"
-                      stopOpacity={0.16}
+                      stopOpacity={0.14}
                     />
                     <stop
                       offset="100%"
                       stopColor="var(--color-totalPythHeld)"
-                      stopOpacity={0.03}
+                      stopOpacity={0.02}
                     />
                   </linearGradient>
                 </defs>
                 <CartesianGrid
                   vertical={false}
                   strokeDasharray="3 3"
-                  stroke="rgba(148, 163, 184, 0.25)"
+                  stroke="rgba(232,236,244,0.08)"
                 />
                 <XAxis
                   dataKey="minuteBucketMs"
@@ -216,7 +216,7 @@ export function ReservePythHoldingChart() {
                   tickLine={false}
                   axisLine={false}
                   minTickGap={24}
-                  tick={{ fill: "#94a3b8", fontSize: 11 }}
+                  tick={{ fill: "#94A3B8", fontSize: 11 }}
                   tickFormatter={(value) =>
                     axisMode === "monthly"
                       ? new Date(value).toLocaleDateString([], {
@@ -234,12 +234,13 @@ export function ReservePythHoldingChart() {
                   axisLine={false}
                   width={80}
                   domain={[firstValue ?? "dataMin", "dataMax"]}
-                  tick={{ fill: "#94a3b8", fontSize: 11 }}
+                  tick={{ fill: "#94A3B8", fontSize: 11 }}
                   tickFormatter={(value) => Number(value).toLocaleString()}
                 />
                 <ChartTooltip
                   content={
                     <ChartTooltipContent
+                      className="border-[rgba(232,236,244,0.14)] bg-[#1B202A] text-[#F3F1EC]"
                       formatter={(value) =>
                         `${Number(value).toLocaleString()} PYTH`
                       }
@@ -259,7 +260,7 @@ export function ReservePythHoldingChart() {
                   fill="url(#pythHoldingsFill)"
                   strokeWidth={2.5}
                   dot={false}
-                  activeDot={{ r: 4, fill: "var(--color-totalPythHeld)" }}
+                  activeDot={{ r: 4, fill: "var(--color-totalPythHeld)", stroke: "#151921", strokeWidth: 2 }}
                 />
               </AreaChart>
             </ChartContainer>

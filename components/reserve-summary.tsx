@@ -47,25 +47,25 @@ export function ReserveSummary({
 
   return (
     <div className="grid grid-cols-1 gap-4 md:grid-cols-2 sm:gap-5">
-      <Card className="rounded-[28px] border-white/10 bg-[linear-gradient(148deg,rgba(255,255,255,0.06)_0%,rgba(255,255,255,0.02)_100%)] py-0 shadow-[0_20px_55px_rgba(8,5,18,0.2)]">
+      <Card className="rounded-[28px] border-[rgba(232,236,244,0.08)] bg-[#151921] py-0 shadow-[0_20px_55px_rgba(4,6,10,0.34)] transition-colors hover:border-[rgba(232,236,244,0.16)]">
         <CardContent className="p-4 sm:p-6">
           <div className="flex items-center gap-3 sm:gap-4">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#2a2238] ring-1 ring-white/8 sm:h-12 sm:w-12">
-              <TrendingUp className="h-5 w-5 text-[#c4a6ff] sm:h-6 sm:w-6" />
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#1B202A] ring-1 ring-[#E6B85C]/25 sm:h-12 sm:w-12">
+              <TrendingUp className="h-5 w-5 text-[#E6B85C] sm:h-6 sm:w-6" />
             </div>
             <div>
-              <p className="text-xs text-[#a8a1bf] sm:text-sm">
+              <p className="text-xs text-[#A6ADBC] sm:text-sm">
                 Total Reserve Value
               </p>
               <p
-                className={`font-data text-2xl font-medium tracking-tight text-white sm:text-3xl`}
+                className={`font-data text-2xl font-medium tracking-tight tabular-nums text-[#F3F1EC] sm:text-3xl`}
               >
                 {formatCurrency(
                   reserveSummary.totalReserveValue + dcaVaultUsd
                 )}
               </p>
               {dcaVaultUsd > 0 && (
-                <p className="mt-1 text-xs text-[#8f88a9]">
+                <p className="mt-1 text-xs text-[#6E7687]">
                   includes DCA vault
                 </p>
               )}
@@ -74,10 +74,10 @@ export function ReserveSummary({
         </CardContent>
       </Card>
 
-      <Card className="rounded-[28px] border-white/10 bg-[linear-gradient(148deg,rgba(255,255,255,0.06)_0%,rgba(255,255,255,0.02)_100%)] py-0 shadow-[0_20px_55px_rgba(8,5,18,0.2)]">
+      <Card className="rounded-[28px] border-[rgba(232,236,244,0.08)] bg-[#151921] py-0 shadow-[0_20px_55px_rgba(4,6,10,0.34)] transition-colors hover:border-[rgba(232,236,244,0.16)]">
         <CardContent className="p-4 sm:p-6">
           <div className="flex items-center gap-3 sm:gap-4">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#2a2238] ring-1 ring-white/8 sm:h-12 sm:w-12">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#1B202A] ring-1 ring-[rgba(232,236,244,0.10)] sm:h-12 sm:w-12">
               <Image
                 src="/pyth.svg"
                 alt="PYTH"
@@ -87,16 +87,16 @@ export function ReserveSummary({
               />
             </div>
             <div>
-              <p className="text-xs text-[#a8a1bf] sm:text-sm">
+              <p className="text-xs text-[#A6ADBC] sm:text-sm">
                 Total PYTH Held
               </p>
               <p
-                className={`font-data text-2xl font-medium tracking-tight text-white sm:text-3xl`}
+                className={`font-data text-2xl font-medium tracking-tight tabular-nums text-[#F3F1EC] sm:text-3xl`}
               >
                 {formatTokenAmount(reserveSummary.totalPythHeld)} PYTH
               </p>
-              <p className="mt-1 text-xs text-[#8f88a9]">
-                <span className="font-data text-sm font-semibold tabular-nums text-[#86efac]">
+              <p className="mt-1 text-xs text-[#6E7687]">
+                <span className="font-data text-sm font-semibold tabular-nums text-[#4FD1C5]">
                   {formatPythSupplyShare(reserveSummary.totalPythHeld)}
                 </span>{" "}
                 of 10B supply

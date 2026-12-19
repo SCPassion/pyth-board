@@ -17,16 +17,16 @@ import { DashboardProtocolCharts } from "@/components/dashboard-protocol-charts"
 
 function AddWalletPrompt() {
   return (
-    <div className="flex flex-col gap-5 rounded-[28px] border border-white/10 bg-[linear-gradient(135deg,rgba(182,88,165,0.28)_0%,rgba(65,30,220,0.22)_100%)] p-6 shadow-[0_20px_55px_rgba(8,5,18,0.2)] sm:flex-row sm:items-center sm:justify-between sm:p-7">
+    <div className="flex flex-col gap-5 rounded-[28px] border border-[rgba(232,236,244,0.12)] bg-[linear-gradient(135deg,rgba(230,184,92,0.13)_0%,#151921_48%,rgba(79,209,197,0.13)_100%)] p-6 shadow-[0_24px_60px_rgba(4,6,10,0.4)] sm:flex-row sm:items-center sm:justify-between sm:p-7">
       <div className="flex items-start gap-4">
-        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/10 ring-1 ring-white/10">
-          <WalletCards className="h-5 w-5 text-white" aria-hidden />
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#1B202A] ring-1 ring-[#E6B85C]/25">
+          <WalletCards className="h-5 w-5 text-[#E6B85C]" aria-hidden />
         </div>
         <div className="min-w-0 space-y-1">
-          <p className="font-display text-xl text-white sm:text-2xl">
+          <p className="font-display text-xl text-[#F3F1EC] sm:text-2xl">
             Track your governance stake
           </p>
-          <p className="max-w-xl text-sm leading-relaxed text-white/70">
+          <p className="max-w-xl text-sm leading-relaxed text-[#A6ADBC]">
             Add a Solana wallet to see its active, warming-up and unstaking
             PYTH, and what it&apos;s worth at the current price. Wallets are
             saved only in this browser.
@@ -35,7 +35,7 @@ function AddWalletPrompt() {
       </div>
       <Link
         href="/wallets"
-        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-2xl bg-[#23144d] px-5 py-3 text-sm font-semibold text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)] transition-colors hover:bg-[#2a1958] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-300"
+        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-2xl bg-[#E6B85C] px-5 py-3 text-sm font-semibold text-[#0B0D11] shadow-[0_1px_0_rgba(255,255,255,0.22)_inset] transition-colors hover:bg-[#F5D58E] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#4FD1C5]"
       >
         Add a wallet <ArrowUpRight className="h-4 w-4" aria-hidden />
       </Link>

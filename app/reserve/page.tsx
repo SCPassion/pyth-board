@@ -56,7 +56,7 @@ async function fetchJson<T>(url: string, fresh: boolean): Promise<T> {
 function SectionSkeleton({ className }: { className: string }) {
   return (
     <div
-      className={`animate-pulse rounded-[28px] border border-white/10 bg-[linear-gradient(148deg,rgba(255,255,255,0.06)_0%,rgba(255,255,255,0.02)_100%)] ${className}`}
+      className={`animate-pulse rounded-[28px] border border-[rgba(232,236,244,0.08)] bg-[#151921] ${className}`}
     />
   );
 }
@@ -69,20 +69,20 @@ function SectionError({
   onRetry: () => void;
 }) {
   return (
-    <Card className="rounded-[28px] border-red-500/25 bg-[#39324a] py-0 shadow-[0_20px_55px_rgba(8,5,18,0.2)]">
+    <Card className="rounded-[28px] border-[#FB7185]/30 bg-[#151921] py-0 shadow-[0_20px_55px_rgba(4,6,10,0.34)]">
       <CardContent className="flex flex-col gap-4 p-6 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-start gap-3 text-red-400">
+        <div className="flex items-start gap-3 text-[#FB7185]">
           <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
           <div className="min-w-0">
-            <h3 className="mb-1 font-semibold text-white">
+            <h3 className="mb-1 font-semibold text-[#F3F1EC]">
               Couldn&apos;t load reserve balances
             </h3>
-            <p className="break-words text-sm text-[#b4aec8]">{message}</p>
+            <p className="break-words text-sm text-[#A6ADBC]">{message}</p>
           </div>
         </div>
         <button
           onClick={onRetry}
-          className="font-data shrink-0 rounded-full border border-white/15 px-4 py-2 text-[11px] uppercase tracking-[0.18em] text-white/80 transition-colors hover:border-white/35 hover:text-white"
+          className="font-data shrink-0 rounded-full border border-[rgba(232,236,244,0.16)] bg-[#1B202A] px-4 py-2 text-[11px] uppercase tracking-[0.18em] text-[#F3F1EC] transition-colors hover:border-[#FB7185]/50 hover:bg-[#232936] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FB7185]"
         >
           Retry
         </button>
@@ -227,30 +227,31 @@ export default function ReservePage() {
   return (
     <div className="w-full min-w-0 space-y-10 overflow-x-hidden">
       {/* Masthead */}
-      <header className="relative border-b border-white/10 pb-7">
+      <header className="relative border-b border-[rgba(232,236,244,0.08)] pb-7">
         <div
           aria-hidden
-          className="absolute -top-1 left-0 h-px w-full bg-gradient-to-r from-cyan-400/70 via-fuchsia-400/60 to-transparent"
+          className="absolute top-0 left-0 h-px w-full"
+          style={{ background: "var(--page-masthead-rule)" }}
         />
         <div className="flex flex-col gap-6 pt-5 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0 space-y-2">
             <p
-              className={`font-data text-[11px] uppercase tracking-[0.32em] text-cyan-300/70`}
+              className={`font-data text-[11px] uppercase tracking-[0.32em] text-[#E6B85C]`}
             >
               Strategic Reserve V2 &middot; OP&#8209;PIP&#8209;136
             </p>
             <h1
-              className={`font-display text-3xl italic text-white sm:text-4xl lg:text-5xl`}
+              className={`font-display text-3xl italic text-[#F3F1EC] sm:text-4xl lg:text-5xl`}
             >
               Pyth Strategic Reserve
             </h1>
-            <p className="max-w-2xl text-sm leading-relaxed text-white/70 sm:text-base">
+            <p className="max-w-2xl text-sm leading-relaxed text-[#A6ADBC] sm:text-base">
               Track PYTH accumulation under the DAO&apos;s{" "}
               <a
                 href="https://forum.pyth.network/t/passed-op-pip-136-pyth-strategic-reserve-v2/2711"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-medium text-white underline decoration-white/30 underline-offset-4 hover:decoration-white"
+                className="font-medium text-[#F3F1EC] underline decoration-[#E6B85C]/45 underline-offset-4 transition-colors hover:decoration-[#E6B85C]"
               >
                 Strategic Reserve V2 framework
               </a>
@@ -260,14 +261,14 @@ export default function ReservePage() {
 
           <div className="flex items-center justify-between gap-6 sm:flex-col sm:items-end sm:gap-3">
             <div className={`font-data text-right`}>
-              <div className="flex items-center justify-end gap-1.5 text-[11px] text-emerald-300/90">
+              <div className="flex items-center justify-end gap-1.5 text-[11px] text-[#8CE6DD]">
                 <span className="relative flex h-1.5 w-1.5">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400/70" />
-                  <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#4FD1C5]/75" />
+                  <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#4FD1C5]" />
                 </span>
                 LIVE
               </div>
-              <p className="mt-1 text-[11px] text-white/40">
+              <p className="mt-1 text-[11px] tabular-nums text-[#6E7687]">
                 {swapTransactions.length.toString().padStart(2, "0")} swaps
                 tracked
               </p>
@@ -280,10 +281,10 @@ export default function ReservePage() {
                 fetchSwapPage(swapPage, true);
               }}
               disabled={loading}
-              className={`font-data group flex items-center gap-2 rounded-full border border-white/15 px-4 py-2 text-[11px] uppercase tracking-[0.18em] text-white/80 transition-colors hover:border-white/35 hover:text-white disabled:opacity-50`}
+              className={`font-data group flex items-center gap-2 rounded-full border border-[rgba(232,236,244,0.16)] bg-[#1B202A] px-4 py-2 text-[11px] uppercase tracking-[0.18em] text-[#F3F1EC] transition-colors hover:border-[#E6B85C]/50 hover:bg-[#232936] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E6B85C] disabled:opacity-50`}
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${loading ? "animate-spin" : "transition-transform group-hover:rotate-90"}`}
+                className={`h-3.5 w-3.5 text-[#E6B85C] ${loading ? "animate-spin" : "transition-transform group-hover:rotate-90"}`}
               />
               Refresh
             </button>
@@ -318,7 +319,7 @@ export default function ReservePage() {
       {/* 02 — Buyback & Holdings Trends */}
       <section className="space-y-5">
         <SectionRule index="02" title="Buyback & Holdings Trends" />
-        <div className="grid grid-cols-1 divide-y divide-white/10 overflow-hidden rounded-[30px] border border-white/10 bg-[linear-gradient(148deg,rgba(255,255,255,0.06)_0%,rgba(255,255,255,0.02)_100%)] shadow-[0_20px_50px_rgba(9,5,20,0.18)] lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+        <div className="grid grid-cols-1 divide-y divide-[rgba(232,236,244,0.08)] overflow-hidden rounded-[30px] border border-[rgba(232,236,244,0.08)] bg-[#151921] shadow-[0_20px_50px_rgba(4,6,10,0.34)] lg:grid-cols-2 lg:divide-x lg:divide-y-0">
           <div className="min-w-0 p-5 sm:p-7">
             <ReservePythBoughtChart />
           </div>
@@ -344,7 +345,7 @@ export default function ReservePage() {
             />
           </div>
         ) : showSummaryError ? (
-          <p className="text-sm text-[#b4aec8]">
+          <p className="text-sm text-[#A6ADBC]">
             Account balances are unavailable until the reserve data loads.
           </p>
         ) : (
@@ -373,7 +374,7 @@ export default function ReservePage() {
       {/* 05 — About */}
       <section className="space-y-5 pb-2">
         <SectionRule index="05" title="About Strategic Reserve V2" />
-        <div className="grid grid-cols-1 gap-x-8 gap-y-4 text-sm leading-relaxed text-[#b4aec8] sm:text-[15px] lg:grid-cols-[1fr_1px_1fr]">
+        <div className="grid grid-cols-1 gap-x-8 gap-y-4 text-sm leading-relaxed text-[#A6ADBC] sm:text-[15px] lg:grid-cols-[1fr_1px_1fr]">
           <div className="space-y-4">
             <p>
               OP-PIP-136 replaces monthly one-third Treasury purchases with
@@ -386,7 +387,7 @@ export default function ReservePage() {
                 href="https://forum.pyth.network/t/passed-op-pip-140-recover-stranded-dao-usdc-transfer-the-treasury-to-the-pythian-council-ops-multisig-and-clarify-direct-fee-repatriation/2722"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-white underline decoration-white/30 underline-offset-4 hover:decoration-white"
+                className="text-[#F3F1EC] underline decoration-[#E6B85C]/45 underline-offset-4 transition-colors hover:decoration-[#E6B85C]"
               >
                 OP-PIP-140
               </a>{" "}
@@ -394,46 +395,38 @@ export default function ReservePage() {
               directly to Council-controlled multisigs for conversion under V2.
             </p>
           </div>
-          <div className="hidden bg-white/10 lg:block" aria-hidden />
+          <div className="hidden bg-[rgba(232,236,244,0.08)] lg:block" aria-hidden />
           <ul className="space-y-2">
             <li className="flex gap-3">
-              <span
-                className={`font-data shrink-0 text-cyan-300/60`}
-              >
+              <span className="font-data shrink-0 text-[#E6B85C]/80">
                 &#8226;
               </span>
               Eligible assets can be converted without separate monthly purchase votes
             </li>
             <li className="flex gap-3">
-              <span
-                className={`font-data shrink-0 text-cyan-300/60`}
-              >
+              <span className="font-data shrink-0 text-[#E6B85C]/80">
                 &#8226;
               </span>
               Council Ops executes conversions and returns purchased PYTH to the DAO Treasury
             </li>
             <li className="flex gap-3">
-              <span
-                className={`font-data shrink-0 text-cyan-300/60`}
-              >
+              <span className="font-data shrink-0 text-[#E6B85C]/80">
                 &#8226;
               </span>
               Direct PYTH distributions are held by the DAO; they are not market purchases
             </li>
             <li className="flex gap-3">
-              <span
-                className={`font-data shrink-0 text-cyan-300/60`}
-              >
+              <span className="font-data shrink-0 text-[#E6B85C]/80">
                 &#8226;
               </span>
               Execution limits: 5% slippage, $25,000 per transaction; limit orders at least 0.1% below market
             </li>
             <li className="flex gap-3">
-              <span className="font-data shrink-0 text-cyan-300/60">&#8226;</span>
+              <span className="font-data shrink-0 text-[#E6B85C]/80">&#8226;</span>
               No selling, borrowing against, leveraging or distributing accumulated PYTH without separate DAO approval
             </li>
             <li className="flex gap-3">
-              <span className="font-data shrink-0 text-cyan-300/60">&#8226;</span>
+              <span className="font-data shrink-0 text-[#E6B85C]/80">&#8226;</span>
               Monthly Council reports include execution details, balances and public transaction proofs
             </li>
           </ul>

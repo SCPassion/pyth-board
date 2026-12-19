@@ -52,15 +52,19 @@ export function DashboardProtocolCharts() {
         <article
           key={href}
           aria-label={label}
-          className="flex min-w-0 flex-col rounded-[24px] border border-white/10 bg-[linear-gradient(148deg,rgba(255,255,255,0.06)_0%,rgba(255,255,255,0.02)_100%)] p-5 shadow-[0_20px_50px_rgba(9,5,20,0.18)] sm:p-5"
+          className="group flex min-w-0 flex-col rounded-[24px] border border-[rgba(232,236,244,0.08)] bg-[#151921] p-5 shadow-[0_20px_50px_rgba(4,6,10,0.34)] transition-colors hover:border-[rgba(232,236,244,0.16)] sm:p-6"
         >
           <div className="min-w-0 flex-1">{chart}</div>
-          <div className="mt-5 border-t border-white/10 pt-4">
+          <div className="mt-5 border-t border-[rgba(232,236,244,0.08)] pt-4">
             <Link
               href={href}
-              className="inline-flex items-center gap-1.5 rounded-sm text-sm text-cyan-200 transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-300"
+              className="inline-flex items-center gap-1.5 rounded-sm text-sm font-medium text-[#4FD1C5] transition-colors hover:text-[#F3F1EC] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#4FD1C5]"
             >
-              {link} <ArrowUpRight className="size-4" aria-hidden="true" />
+              {link}{" "}
+              <ArrowUpRight
+                className="size-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+                aria-hidden="true"
+              />
             </Link>
           </div>
         </article>

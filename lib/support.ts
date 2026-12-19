@@ -11,13 +11,13 @@ export const SUPPORT_QR_SRC = "/support-qr.svg";
 
 export const SUPPORT_COPY = {
   eyebrow: "Community Support",
-  heading: "Support Pyth Board",
-  body: "Pyth Board is free, open-source, and independently maintained by SCPTech (@scp_web3). If it helps you track PYTH staking or follow the network, voluntary tips help cover hosting, RPC, and ongoing development.",
+  heading: "Support Sightline",
+  body: "Sightline (sightline.scptech.xyz, formerly pyth.scptech.xyz) is free, open-source, and independently maintained by SCPTech (@scp_web3). If it helps you track PYTH staking or follow the network, voluntary tips help cover hosting, RPC, and ongoing development.",
   networkBadge: "Solana network only",
   networkWarning:
     "Send only on the Solana network. Assets sent on other networks (e.g., Ethereum/EVM) cannot be recovered.",
   disclosure:
-    "Recipient: SCPTech (@scp_web3) — personal maintainer wallet. Voluntary tips go solely to the independent creator of Pyth Board and are NOT affiliated with the Pyth DAO, Pyth Strategic Reserve, Pyth Data Association, Douro Labs, or the Pythian Council. Tips are non-refundable and grant no governance rights, tokens, or special access.",
+    "Recipient: SCPTech (@scp_web3) — personal maintainer wallet. Voluntary tips go solely to the independent creator of Sightline and are NOT affiliated with the Pyth DAO, Pyth Strategic Reserve, Pyth Data Association, Douro Labs, or the Pythian Council. Tips are non-refundable and grant no governance rights, tokens, or special access.",
 } as const;
 
 export const SUPPORT_ACCEPTED_TOKENS = [

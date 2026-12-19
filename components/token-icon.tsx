@@ -89,7 +89,7 @@ export function MaybeTokenIcon({
     <span
       aria-hidden="true"
       title={trimmed}
-      className={`inline-flex shrink-0 items-center justify-center rounded-full border border-violet-300/25 bg-violet-400/15 font-data font-semibold uppercase leading-none text-violet-200 ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center rounded-full border border-[#E6B85C]/25 bg-[#E6B85C]/12 font-data font-semibold uppercase leading-none text-[#F5D58E] ${className}`}
       style={{
         width: size,
         height: size,
@@ -103,7 +103,7 @@ export function MaybeTokenIcon({
 
 export function TokenUnitLabel({ symbol }: { symbol: TokenSymbol }) {
   return (
-    <p className="font-data mb-2 flex items-center gap-1.5 text-[10px] uppercase tracking-[0.18em] text-[#8f88a9]">
+    <p className="font-data mb-2 flex items-center gap-1.5 text-[10px] uppercase tracking-[0.18em] text-[#6E7687]">
       <TokenIcon symbol={symbol} size={12} />
       {symbol}
     </p>

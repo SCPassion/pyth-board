@@ -33,9 +33,9 @@ export function PriceTicker() {
 
   if (loading && !prices) {
     return (
-      <div className="flex items-center gap-4">
-        <div className="h-8 w-20 bg-gray-700/50 rounded animate-pulse" />
-        <div className="h-8 w-20 bg-gray-700/50 rounded animate-pulse" />
+      <div className="flex items-center gap-2 sm:gap-3">
+        <div className="h-8 w-28 animate-pulse rounded-xl bg-[rgba(232,236,244,0.06)]" />
+        <div className="h-8 w-28 animate-pulse rounded-xl bg-[rgba(232,236,244,0.06)]" />
       </div>
     );
   }
@@ -58,33 +58,33 @@ export function PriceTicker() {
     const isPositive = data.change24h > 0;
     const isNegative = data.change24h < 0;
     const changeColor = isPositive
-      ? "text-green-400"
+      ? "text-[#4FD1C5]"
       : isNegative
-      ? "text-red-400"
-      : "text-gray-400";
+      ? "text-[#FB7185]"
+      : "text-[#A6ADBC]";
 
     return (
-      <div className="flex items-center gap-2 px-3 py-1.5 bg-gray-800/50 rounded-lg border border-gray-700/50 hover:border-gray-600 transition-colors">
-        <div className="w-5 h-5 flex items-center justify-center flex-shrink-0">
+      <div className="flex items-center gap-2 rounded-xl border border-[rgba(232,236,244,0.08)] bg-[#151921] px-3 py-1.5 transition-colors hover:border-[rgba(232,236,244,0.16)]">
+        <div className="flex h-5 w-5 flex-shrink-0 items-center justify-center">
           <Image
             src={icon}
             alt={data.symbol}
             width={20}
             height={20}
-            className="w-5 h-5"
+            className="h-5 w-5 rounded-full"
           />
         </div>
-        <div className="font-data flex items-center gap-2">
-          <span className="text-white text-sm font-medium">
+        <div className="font-data flex items-center gap-2 tabular-nums">
+          <span className="text-xs font-medium text-[#A6ADBC]">
             ${data.symbol}
           </span>
-          <span className="text-white text-sm font-semibold">
+          <span className="text-sm font-semibold text-[#F3F1EC]">
             ${formatPrice(data.price)}
           </span>
           <div className={`flex items-center gap-1 ${changeColor}`}>
-            {isPositive && <TrendingUp className="w-3 h-3" />}
-            {isNegative && <TrendingDown className="w-3 h-3" />}
-            {!isPositive && !isNegative && <Minus className="w-3 h-3" />}
+            {isPositive && <TrendingUp className="h-3 w-3" />}
+            {isNegative && <TrendingDown className="h-3 w-3" />}
+            {!isPositive && !isNegative && <Minus className="h-3 w-3" />}
             <span className="text-xs font-medium">
               {formatChange(data.change24h)}
             </span>
