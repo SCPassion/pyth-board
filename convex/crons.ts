@@ -58,4 +58,25 @@ crons.daily(
   {}
 );
 
+crons.interval(
+  "sync pyth entropy chains",
+  { minutes: 30 },
+  internal.pythEntropySync.syncEntropyChains,
+  {}
+);
+
+crons.daily(
+  "prune old pyth entropy data",
+  { hourUTC: 5, minuteUTC: 30 },
+  internal.pythEntropyPrune.pruneEntropyData,
+  {}
+);
+
+crons.daily(
+  "check pyth entropy chain registry",
+  { hourUTC: 6, minuteUTC: 0 },
+  internal.pythEntropyPrune.checkEntropyChainRegistry,
+  {}
+);
+
 export default crons;

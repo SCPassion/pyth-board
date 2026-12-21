@@ -338,4 +338,167 @@ export default defineSchema({
     .index("by_topicId", ["topicId"])
     .index("by_createdAtMs", ["createdAtMs"])
     .index("by_lastPostedAtMs", ["lastPostedAtMs"]),
+
+  pythEntropyChains: defineTable({
+    chainId: v.number(),
+    slug: v.string(),
+    name: v.string(),
+    nativeSymbol: v.string(),
+    nativeDecimals: v.number(),
+    hermesPriceId: v.string(),
+    llamaCoinId: v.string(),
+    tier: v.union(v.literal(1), v.literal(2), v.literal(3)),
+    active: v.boolean(),
+    status: v.union(
+      v.literal("active"),
+      v.literal("paused"),
+      v.literal("discovered"),
+      v.literal("deprecated_upstream"),
+      v.literal("error"),
+    ),
+    deprecated: v.boolean(),
+    contractAddresses: v.array(v.string()),
+    defaultProvider: v.string(),
+    drpcSlug: v.string(),
+    publicRpcUrls: v.array(v.string()),
+    explorerBaseUrl: v.string(),
+    entropyExplorerChainName: v.string(),
+    finalityLagBlocks: v.number(),
+    defaultChunkSize: v.number(),
+    minChunkSize: v.number(),
+    maxChunksPerTick: v.number(),
+    revealDelayBlocks: v.number(),
+    providersJson: v.string(),
+    lastPythFeeWei: v.optional(v.string()),
+    lastAccruedPythFeesWei: v.optional(v.string()),
+    lastSyncedBlock: v.optional(v.number()),
+    lastSyncedBlockHash: v.optional(v.string()),
+    lastSyncedBlockTimestamp: v.optional(v.number()),
+    trackedSince: v.optional(v.number()),
+    lastSyncedAt: v.optional(v.number()),
+    nextSyncAt: v.optional(v.number()),
+    onChainSequenceNumber: v.number(),
+    lastError: v.optional(v.string()),
+    upgradeDetectedAt: v.optional(v.number()),
+    latestImplementation: v.optional(v.string()),
+    sequenceGapDetected: v.optional(v.boolean()),
+    pendingReconcileFeeWei: v.optional(v.string()),
+  })
+    .index("by_chainId", ["chainId"])
+    .index("by_active", ["active"]),
+
+  pythEntropySyncState: defineTable({
+    key: v.literal("main"),
+    syncLockUntil: v.optional(v.number()),
+    syncRunId: v.optional(v.string()),
+    summaryCacheIdsJson: v.optional(v.string()),
+    nativePricesUsdJson: v.optional(v.string()),
+    lastGlobalSyncAt: v.optional(v.number()),
+    lastRegistryCheckAt: v.optional(v.number()),
+    registryEtag: v.optional(v.string()),
+    lastShortCacheRefreshAt: v.optional(v.number()),
+    lastConsumerRefreshAt: v.optional(v.number()),
+    last7dCacheRefreshAt: v.optional(v.number()),
+    lastLongCacheRefreshAt: v.optional(v.number()),
+    lastError: v.optional(v.string()),
+  }).index("by_key", ["key"]),
+
+  pythEntropyHourlyRollups: defineTable({
+    bucketStart: v.number(),
+    byChainJson: v.string(),
+  }).index("by_bucketStart", ["bucketStart"]),
+
+  pythEntropyDailyRollups: defineTable({
+    dayStart: v.number(),
+    byChainJson: v.string(),
+  }).index("by_dayStart", ["dayStart"]),
+
+  pythEntropyMonthlyRollups: defineTable({
+    monthStart: v.number(),
+    byChainJson: v.string(),
+  }).index("by_monthStart", ["monthStart"]),
+
+  pythEntropyConsumerDailyBuckets: defineTable({
+    dayStart: v.number(),
+    chainId: v.number(),
+    consumer: v.string(),
+    requestCount: v.number(),
+    fulfilledCount: v.number(),
+    callbackFailedCount: v.number(),
+    feesUsd: v.number(),
+    lastSeenAt: v.number(),
+  })
+    .index("by_dayStart", ["dayStart"])
+    .index("by_dayStart_and_requestCount", ["dayStart", "requestCount"])
+    .index("by_chainId_and_consumer_and_dayStart", [
+      "chainId",
+      "consumer",
+      "dayStart",
+    ]),
+
+  pythEntropyConsumerAllTime: defineTable({
+    chainId: v.number(),
+    consumer: v.string(),
+    requestCount: v.number(),
+    fulfilledCount: v.number(),
+    callbackFailedCount: v.number(),
+    feesUsd: v.number(),
+    lastSeenAt: v.number(),
+  })
+    .index("by_chainId_and_consumer", ["chainId", "consumer"])
+    .index("by_requestCount", ["requestCount"])
+    .index("by_chainId_and_requestCount", ["chainId", "requestCount"]),
+
+  pythEntropyPendingRequests: defineTable({
+    dedupKey: v.string(),
+    chainId: v.number(),
+    provider: v.string(),
+    consumer: v.string(),
+    sequenceNumber: v.string(),
+    protocolVersion: v.string(),
+    requestTxHash: v.string(),
+    requestBlock: v.number(),
+    requestTime: v.number(),
+    gasLimit: v.union(v.number(), v.null()),
+    feeUsd: v.union(v.number(), v.null()),
+    feeNative: v.optional(v.number()),
+    markedUnfulfilled: v.optional(v.boolean()),
+  })
+    .index("by_dedupKey", ["dedupKey"])
+    .index("by_requestTime", ["requestTime"]),
+
+  pythEntropyRecentRequests: defineTable({
+    dedupKey: v.string(),
+    chainId: v.number(),
+    provider: v.string(),
+    consumer: v.string(),
+    sequenceNumber: v.string(),
+    protocolVersion: v.string(),
+    status: v.union(
+      v.literal("fulfilled"),
+      v.literal("callback_failed"),
+      v.literal("pending"),
+      v.literal("unfulfilled"),
+    ),
+    requestTxHash: v.string(),
+    requestBlock: v.number(),
+    requestTime: v.number(),
+    revealTxHash: v.union(v.string(), v.null()),
+    revealBlock: v.union(v.number(), v.null()),
+    revealTime: v.union(v.number(), v.null()),
+    latencySeconds: v.union(v.number(), v.null()),
+    gasLimit: v.union(v.number(), v.null()),
+    callbackGasUsed: v.union(v.number(), v.null()),
+    feeUsd: v.union(v.number(), v.null()),
+  })
+    .index("by_dedupKey", ["dedupKey"])
+    .index("by_requestTime", ["requestTime"])
+    .index("by_chainId_and_requestTime", ["chainId", "requestTime"])
+    .index("by_status_and_requestTime", ["status", "requestTime"]),
+
+  pythEntropySummaryCache: defineTable({
+    key: v.string(),
+    computedAt: v.number(),
+    payloadJson: v.string(),
+  }).index("by_key", ["key"]),
 });
