@@ -91,8 +91,8 @@ const CHAINS = [
     finalityLagBlocks: 40,
     defaultChunkSize: 2000,
     publicRpcUrls: [
-      "https://arbitrum-one-rpc.publicnode.com",
       "https://arb1.arbitrum.io/rpc",
+      "https://arbitrum-one-rpc.publicnode.com",
     ],
     nativeSymbol: "ETH",
     llamaCoinId: "coingecko:ethereum",
@@ -217,12 +217,12 @@ const CHAINS = [
   },
 ];
 
-// Precomputed function selectors (matches lib/entropy/abi.ts)
+// Precomputed function selectors (matches ENTROPY_FUNCTION_SELECTORS in lib/entropy/abi.ts)
 const SELECTORS = {
-  getAccruedPythFees: "0x1586a2f6",
-  getPythFee: "0xb1331e86",
-  getProviderInfoV2: "0x6bc07a21",
-  getFeeV2ProviderGasLimit: "0x06e61f13",
+  getAccruedPythFees: "0xc970835c",
+  getPythFee: "0x7e0020af",
+  getProviderInfoV2: "0x2f9b787b",
+  getFeeV2ProviderGasLimit: "0x7ab2ac36",
 };
 
 const TIMEOUT_MS = 12_000;
@@ -373,25 +373,37 @@ async function probeChain(chain) {
     out.error = err.message;
   }
 
-  try {
-    const span = chain.probeLogSpan ?? Math.min(500, chain.defaultChunkSize);
-    const fromBlock = Math.max(0, safeHead - span + 1);
-    const logsRes = await rpcPost(endpoint, "eth_getLogs", [
-      {
-        address: chain.contract,
-        fromBlock: toBlockHex(fromBlock),
-        toBlock: tag,
-      },
-    ]);
-    const logs = Array.isArray(logsRes.result) ? logsRes.result : [];
-    if (logs.length === 0) {
-      out.blockTs = `0 logs (${span}b)`;
-    } else {
-      const withTs = logs.filter((l) => Boolean(l.blockTimestamp)).length;
-      out.blockTs = `${withTs}/${logs.length} (${span}b)`;
+  const span = chain.probeLogSpan ?? Math.min(500, chain.defaultChunkSize);
+  const fromBlock = Math.max(0, safeHead - span + 1);
+  const logEndpoints = [
+    endpoint,
+    ...chain.publicRpcUrls.filter((u) => u !== endpoint),
+  ];
+  let lastLogErr = null;
+  for (const logUrl of logEndpoints) {
+    try {
+      const logsRes = await rpcPost(logUrl, "eth_getLogs", [
+        {
+          address: chain.contract,
+          fromBlock: toBlockHex(fromBlock),
+          toBlock: tag,
+        },
+      ]);
+      const logs = Array.isArray(logsRes.result) ? logsRes.result : [];
+      if (logs.length === 0) {
+        out.blockTs = `0 logs (${span}b)`;
+      } else {
+        const withTs = logs.filter((l) => Boolean(l.blockTimestamp)).length;
+        out.blockTs = `${withTs}/${logs.length} (${span}b)`;
+      }
+      lastLogErr = null;
+      break;
+    } catch (err) {
+      lastLogErr = err;
     }
-  } catch (err) {
-    out.blockTs = `ERR: ${err.message.slice(0, 32)}`;
+  }
+  if (lastLogErr) {
+    out.blockTs = `ERR: ${lastLogErr.message.slice(0, 32)}`;
   }
 
   return out;

@@ -437,7 +437,8 @@ export default defineSchema({
       "chainId",
       "consumer",
       "dayStart",
-    ]),
+    ])
+    .index("by_chainId", ["chainId"]),
 
   pythEntropyConsumerAllTime: defineTable({
     chainId: v.number(),
@@ -468,7 +469,8 @@ export default defineSchema({
     markedUnfulfilled: v.optional(v.boolean()),
   })
     .index("by_dedupKey", ["dedupKey"])
-    .index("by_requestTime", ["requestTime"]),
+    .index("by_requestTime", ["requestTime"])
+    .index("by_chainId", ["chainId"]),
 
   pythEntropyRecentRequests: defineTable({
     dedupKey: v.string(),

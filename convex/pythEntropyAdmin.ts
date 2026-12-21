@@ -288,8 +288,6 @@ export const removeChain = internalMutation({
   args: {
     chainId: v.number(),
     purgeData: v.optional(v.boolean()),
-    pendingAfter: v.optional(v.number()),
-    dailyConsumerAfter: v.optional(v.number()),
     hourlyAfter: v.optional(v.number()),
     dailyAfter: v.optional(v.number()),
     monthlyAfter: v.optional(v.number()),
@@ -319,8 +317,6 @@ export const removeChain = internalMutation({
     const nextArgs: {
       chainId: number;
       purgeData: boolean;
-      pendingAfter?: number;
-      dailyConsumerAfter?: number;
       hourlyAfter?: number;
       dailyAfter?: number;
       monthlyAfter?: number;
@@ -351,25 +347,17 @@ export const removeChain = internalMutation({
         rescheduled = true;
       }
 
-      // Purge pending requests for this chain (bounded scan with cursor).
+      // Purge pending requests for this chain via by_chainId (exact, zero skips, no cross-chain scan).
       const pendingRows = await ctx.db
         .query("pythEntropyPendingRequests")
-        .withIndex("by_requestTime", (q) =>
-          args.pendingAfter !== undefined
-            ? q.gt("requestTime", args.pendingAfter)
-            : q,
-        )
-        .take(PURGE_BATCH_SIZE * 2);
+        .withIndex("by_chainId", (q) => q.eq("chainId", args.chainId))
+        .take(PURGE_BATCH_SIZE);
       for (const row of pendingRows) {
-        if (row.chainId === args.chainId) {
-          await ctx.db.delete(row._id);
-          purgedPending += 1;
-        }
+        await ctx.db.delete(row._id);
+        purgedPending += 1;
       }
-      if (pendingRows.length >= PURGE_BATCH_SIZE * 2) {
+      if (pendingRows.length >= PURGE_BATCH_SIZE) {
         rescheduled = true;
-        nextArgs.pendingAfter =
-          pendingRows[pendingRows.length - 1].requestTime;
       }
 
       // Purge consumer all-time rows for this chain via by_chainId_and_requestCount.
@@ -396,25 +384,17 @@ export const removeChain = internalMutation({
         rescheduled = true;
       }
 
-      // Purge consumer daily rows for this chain (bounded scan with cursor).
+      // Purge consumer daily rows for this chain via by_chainId (exact, zero skips, no cross-chain scan).
       const dailyConsumerRows = await ctx.db
         .query("pythEntropyConsumerDailyBuckets")
-        .withIndex("by_dayStart", (q) =>
-          args.dailyConsumerAfter !== undefined
-            ? q.gt("dayStart", args.dailyConsumerAfter)
-            : q,
-        )
-        .take(PURGE_BATCH_SIZE * 2);
+        .withIndex("by_chainId", (q) => q.eq("chainId", args.chainId))
+        .take(PURGE_BATCH_SIZE);
       for (const row of dailyConsumerRows) {
-        if (row.chainId === args.chainId) {
-          await ctx.db.delete(row._id);
-          purgedConsumerDaily += 1;
-        }
+        await ctx.db.delete(row._id);
+        purgedConsumerDaily += 1;
       }
-      if (dailyConsumerRows.length >= PURGE_BATCH_SIZE * 2) {
+      if (dailyConsumerRows.length >= PURGE_BATCH_SIZE) {
         rescheduled = true;
-        nextArgs.dailyConsumerAfter =
-          dailyConsumerRows[dailyConsumerRows.length - 1].dayStart;
       }
 
       // Strip chainId from hourly, daily, and monthly rollup docs in bounded batches.

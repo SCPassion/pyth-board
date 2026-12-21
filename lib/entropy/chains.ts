@@ -133,8 +133,8 @@ export const DEFAULT_ENTROPY_CHAINS: EntropyChainConfig[] = [
     maxChunksPerTick: DEFAULT_MAX_CHUNKS_PER_TICK,
     drpcSlug: "arbitrum",
     publicRpcUrls: [
-      "https://arbitrum-one-rpc.publicnode.com",
       "https://arb1.arbitrum.io/rpc",
+      "https://arbitrum-one-rpc.publicnode.com",
     ],
     explorerBaseUrl: "https://arbiscan.io",
     nativeSymbol: "ETH",
