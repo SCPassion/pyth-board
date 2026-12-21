@@ -18,10 +18,13 @@ import {
   fmtCompact,
   fmtInt,
   fmtLatency,
+  fmtPct,
   fmtUsd,
   fmtUsdAxis,
   fmtUtcDateTime,
   fmtUtcDay,
+  versionBreakdown,
+  type EntropyChainRow,
   type EntropySummaryResponse,
 } from "./types";
 
@@ -52,6 +55,7 @@ interface ChartPoint {
   totalFees: number;
   cumFees: number;
   latency: number | null;
+  gasEfficiency: number | null;
 }
 
 function buildPoints(
@@ -84,6 +88,7 @@ function buildPoints(
       totalFees: m.totalFeesUsd,
       cumFees,
       latency: m.avgLatencySeconds,
+      gasEfficiency: m.avgCallbackGasEfficiency ?? null,
     };
   });
 }
@@ -160,6 +165,9 @@ function EntropyChartTooltip({ active, payload, metric, daily }: TooltipProps) {
         {metric === "latency" ? (
           <>
             <TooltipRow color={BRASS} label="Avg reveal latency" value={fmtLatency(point.latency)} />
+            {point.gasEfficiency !== null ? (
+              <TooltipRow color="#94A3B8" label="Callback gas used" value={fmtPct(point.gasEfficiency)} />
+            ) : null}
             <TooltipRow color={TEAL} label="Requests" value={fmtInt(point.requests)} />
           </>
         ) : null}
@@ -189,6 +197,175 @@ function legendFor(metric: ChartMetric) {
             { key: "latency", label: "Avg latency", color: BRASS, note: "line" },
           ];
   return items.map((item) => ({ ...item, active: true }));
+}
+
+const SHARE_PALETTE = [
+  "#E6B85C",
+  "#4FD1C5",
+  "#60A5FA",
+  "#A78BFA",
+  "#F472B6",
+  "#6E7687",
+];
+
+/**
+ * Interactive Chain Share bar + Protocol Version migration strip.
+ * Lets users spot chain concentration and V1->V2->V3 adoption at a glance,
+ * and click any chain segment to filter the entire dashboard.
+ */
+export function ChainShareAndVersionStrip({
+  rows,
+  byVersion,
+  selectedChainId,
+  onSelectChain,
+}: {
+  rows: EntropyChainRow[];
+  byVersion: Record<string, number>;
+  selectedChainId: number | null;
+  onSelectChain: (chainId: number | null) => void;
+}) {
+  const activeRows = rows
+    .filter((r) => r.metrics.requests > 0)
+    .sort((a, b) => b.metrics.requests - a.metrics.requests);
+  const totalReq = activeRows.reduce((s, r) => s + r.metrics.requests, 0);
+  const v = versionBreakdown(byVersion);
+  const vTotal = v.v1 + v.v2 + v.v3plus;
+
+  if (totalReq === 0 && vTotal === 0) return null;
+
+  const top = activeRows.slice(0, 5);
+  const otherReqs = activeRows
+    .slice(5)
+    .reduce((s, r) => s + r.metrics.requests, 0);
+
+  return (
+    <div className="grid gap-4 border-b border-[rgba(232,236,244,0.08)] pb-4 lg:grid-cols-[1.6fr_1fr]">
+      <div className="space-y-2">
+        <div className="flex items-center justify-between text-[11px]">
+          <span className="font-data uppercase tracking-[0.16em] text-[#6E7687]">
+            Chain share
+          </span>
+          {selectedChainId !== null ? (
+            <button
+              type="button"
+              onClick={() => onSelectChain(null)}
+              className="font-data text-[#F5D58E] transition-colors hover:text-[#FFE099]"
+            >
+              Show all
+            </button>
+          ) : null}
+        </div>
+        <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-[#1B202A]">
+          {top.map((r, idx) => {
+            const share = totalReq > 0 ? r.metrics.requests / totalReq : 0;
+            const isDimmed =
+              selectedChainId !== null && selectedChainId !== r.chainId;
+            return (
+              <button
+                key={r.chainId}
+                type="button"
+                onClick={() =>
+                  onSelectChain(selectedChainId === r.chainId ? null : r.chainId)
+                }
+                title={`${r.name}: ${fmtInt(r.metrics.requests)} reqs (${fmtPct(share)}) — click to filter`}
+                aria-label={`Filter to ${r.name} (${fmtPct(share)})`}
+                style={{
+                  width: `${Math.max(1.5, share * 100)}%`,
+                  backgroundColor: SHARE_PALETTE[idx % SHARE_PALETTE.length],
+                  opacity: isDimmed ? 0.25 : 0.9,
+                }}
+                className="h-full transition-opacity hover:opacity-100"
+              />
+            );
+          })}
+          {otherReqs > 0 ? (
+            <div
+              title={`Other chains: ${fmtInt(otherReqs)} reqs (${fmtPct(otherReqs / totalReq)})`}
+              style={{
+                width: `${Math.max(1.5, (otherReqs / totalReq) * 100)}%`,
+                backgroundColor: SHARE_PALETTE[5],
+              }}
+              className="h-full opacity-75"
+            />
+          ) : null}
+        </div>
+        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[#A6ADBC]">
+          {top.map((r, idx) => {
+            const share = totalReq > 0 ? r.metrics.requests / totalReq : 0;
+            const active = selectedChainId === r.chainId;
+            return (
+              <button
+                key={r.chainId}
+                type="button"
+                onClick={() => onSelectChain(active ? null : r.chainId)}
+                className={`font-data inline-flex items-center gap-1.5 tabular-nums transition-colors hover:text-[#F3F1EC] ${active ? "text-[#F5D58E]" : ""}`}
+              >
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{
+                    backgroundColor: SHARE_PALETTE[idx % SHARE_PALETTE.length],
+                  }}
+                />
+                {r.name} {fmtPct(share)}
+              </button>
+            );
+          })}
+          {otherReqs > 0 ? (
+            <span className="font-data inline-flex items-center gap-1.5 tabular-nums text-[#6E7687]">
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{ backgroundColor: SHARE_PALETTE[5] }}
+              />
+              Other {fmtPct(otherReqs / totalReq)}
+            </span>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <span className="font-data block text-[11px] uppercase tracking-[0.16em] text-[#6E7687]">
+          Protocol version mix
+        </span>
+        <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-[#1B202A]">
+          {v.v1 > 0 && vTotal > 0 ? (
+            <div
+              title={`V1: ${fmtInt(v.v1)} (${fmtPct(v.v1 / vTotal)})`}
+              style={{ width: `${(v.v1 / vTotal) * 100}%` }}
+              className="h-full bg-[#94A3B8]/80"
+            />
+          ) : null}
+          {v.v2 > 0 && vTotal > 0 ? (
+            <div
+              title={`V2: ${fmtInt(v.v2)} (${fmtPct(v.v2 / vTotal)})`}
+              style={{ width: `${(v.v2 / vTotal) * 100}%` }}
+              className="h-full bg-[#4FD1C5]/90"
+            />
+          ) : null}
+          {v.v3plus > 0 && vTotal > 0 ? (
+            <div
+              title={`V3+: ${fmtInt(v.v3plus)} (${fmtPct(v.v3plus / vTotal)})`}
+              style={{ width: `${(v.v3plus / vTotal) * 100}%` }}
+              className="h-full bg-[#E6B85C]/95"
+            />
+          ) : null}
+        </div>
+        <div className="font-data flex flex-wrap gap-x-3 gap-y-1 text-[11px] tabular-nums text-[#A6ADBC]">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-[#94A3B8]" />
+            V1 {vTotal > 0 ? fmtPct(v.v1 / vTotal) : "0%"}
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-[#4FD1C5]" />
+            V2 {vTotal > 0 ? fmtPct(v.v2 / vTotal) : "0%"}
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-[#E6B85C]" />
+            V3+ {vTotal > 0 ? fmtPct(v.v3plus / vTotal) : "0%"}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function EntropyTimeSeriesChart({

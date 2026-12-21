@@ -31,6 +31,7 @@ export interface EntropyRawLog {
   data: string;
   blockNumber: string | number;
   blockHash?: string;
+  blockTimestamp?: string | number;
   transactionHash: string;
   transactionIndex?: string | number;
   logIndex: string | number;
@@ -42,6 +43,7 @@ export interface EntropyLogBase {
   contractAddress: string;
   blockNumber: number;
   blockHash?: string;
+  blockTimestampSec?: number;
   transactionHash: string;
   logIndex: number;
   removed: boolean;

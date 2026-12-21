@@ -17,6 +17,9 @@ const PENDING_REQUEST_RETENTION_MS = 72 * HOUR_MS;
 export const REGISTRY_URL =
   "https://raw.githubusercontent.com/pyth-network/pyth-crosschain/main/contract_manager/src/store/contracts/EvmEntropyContracts.json";
 
+export const EVM_CHAINS_URL =
+  "https://raw.githubusercontent.com/pyth-network/pyth-crosschain/main/contract_manager/src/store/chains/EvmChains.json";
+
 export const pruneEntropyData = internalMutation({
   args: {
     now: v.optional(v.number()),
@@ -154,19 +157,83 @@ export function parseEntropyRegistryEntries(
   return [];
 }
 
+export interface EvmChainLookupEntry {
+  chainId: number;
+  rpcUrl?: string;
+  mainnet?: boolean;
+}
+
+interface RawEvmChainEntry {
+  id?: string;
+  chainId?: number;
+  networkId?: number;
+  rpcUrl?: string;
+  mainnet?: boolean;
+}
+
+/**
+ * Parses Pyth's EvmChains.json (`{ id, networkId, rpcUrl?, mainnet? }`) into a
+ * lookup map keyed by both exact lowercase id and canonicalized slug.
+ */
+export function parseEvmChainsLookup(
+  raw: unknown,
+): Map<string, EvmChainLookupEntry> {
+  const lookup = new Map<string, EvmChainLookupEntry>();
+  const entries: RawEvmChainEntry[] = [];
+
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === "object" && item !== null && !Array.isArray(item)) {
+        entries.push(item as RawEvmChainEntry);
+      }
+    }
+  } else if (typeof raw === "object" && raw !== null) {
+    for (const [key, value] of Object.entries(raw)) {
+      if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        continue;
+      }
+      const entry = value as RawEvmChainEntry;
+      entries.push({ ...entry, id: entry.id ?? key });
+    }
+  }
+
+  for (const entry of entries) {
+    if (!entry.id) continue;
+    const rawId = Number(entry.networkId ?? entry.chainId);
+    if (!Number.isInteger(rawId) || rawId <= 0) continue;
+    const record: EvmChainLookupEntry = {
+      chainId: rawId,
+      ...(typeof entry.rpcUrl === "string" && entry.rpcUrl.startsWith("http")
+        ? { rpcUrl: entry.rpcUrl }
+        : {}),
+      ...(typeof entry.mainnet === "boolean"
+        ? { mainnet: entry.mainnet }
+        : {}),
+    };
+    const lower = entry.id.toLowerCase();
+    lookup.set(lower, record);
+    lookup.set(canonicalizeChainSlug(lower), record);
+  }
+  return lookup;
+}
+
 export function resolveRegistryChanges(
   raw: unknown,
   knownChains: KnownChainRef[],
+  evmChainsRaw?: unknown,
 ): {
   discovered: Array<{
     chainId: number;
     slug: string;
     name: string;
     address: string;
+    rpcUrl?: string;
   }>;
   deprecatedChainIds: number[];
 } {
   const entries = parseEntropyRegistryEntries(raw);
+  const evmChainsLookup =
+    evmChainsRaw !== undefined ? parseEvmChainsLookup(evmChainsRaw) : null;
   const knownChainIds = new Set(knownChains.map((c) => c.chainId));
   const chainIdByCanonicalSlug = new Map<string, number>();
   for (const chain of knownChains) {
@@ -184,6 +251,7 @@ export function resolveRegistryChanges(
     slug: string;
     name: string;
     address: string;
+    rpcUrl?: string;
   }> = [];
   const deprecatedSet = new Set<number>();
 
@@ -191,13 +259,22 @@ export function resolveRegistryChanges(
     const rawChain = entry.chain ? String(entry.chain).toLowerCase() : "";
     if (rawChain && TESTNET_PATTERN.test(rawChain)) continue;
 
-    const rawChainId = Number(entry.chainId ?? entry.chain_id);
-    const hasExplicitChainId = Number.isInteger(rawChainId) && rawChainId > 0;
+    const canonical = rawChain ? canonicalizeChainSlug(rawChain) : "";
+    const evmMeta =
+      evmChainsLookup && rawChain
+        ? (evmChainsLookup.get(rawChain) ?? evmChainsLookup.get(canonical))
+        : undefined;
+    if (evmMeta?.mainnet === false) continue;
+
+    const rawChainId = Number(
+      entry.chainId ?? entry.chain_id ?? evmMeta?.chainId,
+    );
+    const hasChainId = Number.isInteger(rawChainId) && rawChainId > 0;
     const matchedKnownChainId =
-      hasExplicitChainId && knownChainIds.has(rawChainId)
+      hasChainId && knownChainIds.has(rawChainId)
         ? rawChainId
-        : rawChain
-          ? chainIdByCanonicalSlug.get(canonicalizeChainSlug(rawChain))
+        : canonical
+          ? chainIdByCanonicalSlug.get(canonical)
           : undefined;
 
     if (entry.deprecated === true) {
@@ -208,7 +285,7 @@ export function resolveRegistryChanges(
     }
 
     if (
-      hasExplicitChainId &&
+      hasChainId &&
       !knownChainIds.has(rawChainId) &&
       typeof entry.address === "string"
     ) {
@@ -221,6 +298,7 @@ export function resolveRegistryChanges(
           .map((p) => (p ? p[0].toUpperCase() + p.slice(1) : ""))
           .join(" "),
         address: entry.address,
+        ...(evmMeta?.rpcUrl ? { rpcUrl: evmMeta.rpcUrl } : {}),
       });
       knownChainIds.add(rawChainId);
     }
@@ -243,6 +321,7 @@ export const applyRegistryCheckResult = internalMutation({
         slug: v.string(),
         name: v.string(),
         address: v.string(),
+        rpcUrl: v.optional(v.string()),
       }),
     ),
     deprecatedChainIds: v.array(v.number()),
@@ -284,7 +363,7 @@ export const applyRegistryCheckResult = internalMutation({
         contractAddresses: [item.address],
         defaultProvider: DEFAULT_ENTROPY_PROVIDER,
         drpcSlug: item.slug,
-        publicRpcUrls: [],
+        publicRpcUrls: item.rpcUrl ? [item.rpcUrl] : [],
         explorerBaseUrl: "",
         entropyExplorerChainName: item.slug,
         finalityLagBlocks: 20,
@@ -369,9 +448,26 @@ export const checkEntropyChainRegistry = internalAction({
 
     const etag = res.headers.get("etag") ?? undefined;
     const raw = (await res.json()) as unknown;
+
+    // Only fetch EvmChains.json when the contracts registry changed (HTTP 200).
+    let evmChainsRaw: unknown = undefined;
+    try {
+      const chainsRes = await fetch(EVM_CHAINS_URL, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (chainsRes.ok) {
+        evmChainsRaw = (await chainsRes.json()) as unknown;
+      }
+    } catch {
+      // Non-fatal: deprecation checks still succeed via slug matching.
+    }
+
     const { discovered, deprecatedChainIds } = resolveRegistryChanges(
       raw,
       syncCtx.chains,
+      evmChainsRaw,
     );
 
     const applied: { insertedDiscovered: number; markedDeprecated: number } =

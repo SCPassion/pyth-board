@@ -5,10 +5,16 @@ import schema from "../convex/schema";
 import { api, internal } from "../convex/_generated/api";
 import { DAY_MS, HOUR_MS, makeEntropyDedupKey } from "../convex/pythEntropy";
 import {
+  EVM_CHAINS_URL,
   REGISTRY_URL,
+  parseEvmChainsLookup,
   resolveRegistryChanges,
 } from "../convex/pythEntropyPrune";
-import { shouldCheckSequenceGap } from "../convex/pythEntropySync";
+import {
+  planCaughtUpEthCalls,
+  resolveEventTimestamps,
+  shouldCheckSequenceGap,
+} from "../convex/pythEntropySync";
 import { DEFAULT_ENTROPY_CHAINS, DEFAULT_ENTROPY_PROVIDER } from "../lib/entropy";
 
 const modules = import.meta.glob("../convex/**/*.ts");
@@ -33,6 +39,7 @@ function makeRequest(opts: {
   daoFeeNative?: number;
   daoFeeUsd?: number;
   providerFeeUsd?: number;
+  gasLimit?: number | null;
   reveal?: {
     revealTime?: number;
     revealBlock?: number;
@@ -54,7 +61,7 @@ function makeRequest(opts: {
     requestTxHash: `0xreq${opts.seq.padStart(61, "0")}`,
     requestBlock,
     requestTime,
-    gasLimit: 100_000,
+    gasLimit: opts.gasLimit !== undefined ? opts.gasLimit : 100_000,
     feeNative: opts.feeNative ?? 0.0001,
     feeUsd: opts.feeUsd ?? 0.35,
     daoFeeNative: opts.daoFeeNative ?? 0.00001,
@@ -777,5 +784,215 @@ describe("pythEntropy backend", () => {
         continuationDepth: 1,
       }),
     ).toBe(false);
+  });
+
+  it("auto-discovers brand-new mainnet chains via EvmChains.json and skips testnets", () => {
+    expect(EVM_CHAINS_URL).toBe(
+      "https://raw.githubusercontent.com/pyth-network/pyth-crosschain/main/contract_manager/src/store/chains/EvmChains.json",
+    );
+
+    const rawEvmChains = [
+      {
+        id: "robinhood",
+        mainnet: true,
+        networkId: 4663,
+        rpcUrl: "https://rpc.robinhoodchain.example",
+        type: "EvmChain",
+      },
+      {
+        id: "some_testnet",
+        mainnet: false,
+        networkId: 99999,
+        rpcUrl: "https://rpc.testnet.example",
+        type: "EvmChain",
+      },
+    ];
+    const lookup = parseEvmChainsLookup(rawEvmChains);
+    expect(lookup.get("robinhood")?.chainId).toBe(4663);
+
+    const known = DEFAULT_ENTROPY_CHAINS.map((c) => ({
+      chainId: c.chainId,
+      slug: c.slug,
+      entropyExplorerChainName: c.entropyExplorerChainName,
+    }));
+
+    const changes = resolveRegistryChanges(
+      [
+        {
+          address: "0x1234567890123456789012345678901234567890",
+          chain: "robinhood",
+          type: "EvmEntropyContract",
+        },
+        {
+          address: "0x2234567890123456789012345678901234567890",
+          chain: "some_testnet",
+          type: "EvmEntropyContract",
+        },
+      ],
+      known,
+      rawEvmChains,
+    );
+
+    expect(changes.discovered).toEqual([
+      {
+        chainId: 4663,
+        slug: "robinhood",
+        name: "Robinhood",
+        address: "0x1234567890123456789012345678901234567890",
+        rpcUrl: "https://rpc.robinhoodchain.example",
+      },
+    ]);
+  });
+
+  it("resolves event timestamps synchronously using blockTimestampSec or interpolation", () => {
+    const map = resolveEventTimestamps(
+      [
+        { blockNumber: 100, blockTimestampSec: 1_700_000_055 },
+        { blockNumber: 150 }, // halfway between 100 (1000s) and 200 (2000s) -> 1500s
+      ],
+      100,
+      1_000,
+      200,
+      2_000,
+    );
+    expect(map.get(100)).toBe(1_700_000_055_000);
+    expect(map.get(150)).toBe(1_500_000);
+  });
+
+  it("skips redundant caught-up eth_calls on quiet ticks and refreshes on events or TTL", () => {
+    const quiet = planCaughtUpEthCalls({
+      hasRequests: false,
+      hasWithdrawals: false,
+      hasPythFeeSet: false,
+      hasProviderFeeConfig: false,
+      hasLastPythFee: true,
+      hasLastAccruedPyth: true,
+      hasProviderFeeConfigCache: true,
+      lastFeeConfigSyncAt: BASE_NOW - 60_000,
+      lastProviderCheckAt: BASE_NOW - 60_000,
+      now: BASE_NOW,
+    });
+    expect(quiet).toEqual({
+      readPythFee: false,
+      readAccruedPyth: false,
+      readProviderInfo: false,
+      readFeeV2: false,
+    });
+
+    const activeWithFeeEvent = planCaughtUpEthCalls({
+      hasRequests: true,
+      hasWithdrawals: false,
+      hasPythFeeSet: true,
+      hasProviderFeeConfig: false,
+      hasLastPythFee: true,
+      hasLastAccruedPyth: true,
+      hasProviderFeeConfigCache: true,
+      lastFeeConfigSyncAt: BASE_NOW - 60_000,
+      lastProviderCheckAt: BASE_NOW - 60_000,
+      now: BASE_NOW,
+    });
+    expect(activeWithFeeEvent).toEqual({
+      readPythFee: true,
+      readAccruedPyth: true,
+      readProviderInfo: true,
+      readFeeV2: false,
+    });
+
+    const staleFeeConfig = planCaughtUpEthCalls({
+      hasRequests: false,
+      hasWithdrawals: false,
+      hasPythFeeSet: false,
+      hasProviderFeeConfig: false,
+      hasLastPythFee: true,
+      hasLastAccruedPyth: true,
+      hasProviderFeeConfigCache: true,
+      lastFeeConfigSyncAt: BASE_NOW - 25 * HOUR_MS,
+      lastProviderCheckAt: BASE_NOW - 7 * HOUR_MS,
+      now: BASE_NOW,
+    });
+    expect(staleFeeConfig).toEqual({
+      readPythFee: true,
+      readAccruedPyth: false,
+      readProviderInfo: true,
+      readFeeV2: true,
+    });
+  });
+
+  it("tracks callback gas efficiency, exact all-time consumer count, syncMeta, and daily all-window fallback", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    const req1 = makeRequest({
+      chainId: BASE_CHAIN_ID,
+      seq: "10",
+      consumer: CONSUMER_A,
+      requestTime: BASE_NOW - 2 * DAY_MS,
+      gasLimit: 500_000,
+      reveal: { callbackGasUsed: 200_000 },
+    });
+    const req2 = makeRequest({
+      chainId: BASE_CHAIN_ID,
+      seq: "11",
+      consumer: CONSUMER_B,
+      requestTime: BASE_NOW - DAY_MS,
+      gasLimit: 500_000,
+      reveal: { callbackGasUsed: 300_000 },
+    });
+
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: BASE_CHAIN_ID,
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + HOUR_MS,
+      tapeMode: "lean",
+      requests: [req1, req2],
+      orphanReveals: [],
+    });
+
+    // Re-ingest same consumers -> totalConsumersAllTime must remain 2.
+    const req3 = makeRequest({
+      chainId: BASE_CHAIN_ID,
+      seq: "12",
+      consumer: CONSUMER_A,
+      requestTime: BASE_NOW - HOUR_MS,
+      gasLimit: 500_000,
+      reveal: { callbackGasUsed: 250_000 },
+    });
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: BASE_CHAIN_ID,
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + HOUR_MS,
+      tapeMode: "lean",
+      requests: [req3],
+      orphanReveals: [],
+    });
+
+    await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+      now: BASE_NOW,
+      windows: ["24h", "7d", "30d", "all"],
+      refreshConsumers: true,
+    });
+
+    const allSummary = await t.query(api.pythEntropy.getSummary, {
+      window: "all",
+    });
+    expect(allSummary).not.toBeNull();
+    expect(allSummary!.totals.uniqueConsumers).toBe(2);
+    expect(allSummary!.totals.uniqueConsumersCapped).toBe(false);
+    expect(allSummary!.totals.avgCallbackGasUsed).toBeCloseTo(250_000, 0);
+    expect(allSummary!.totals.avgCallbackGasEfficiency).toBeCloseTo(0.5, 4);
+    expect(allSummary!.syncMeta?.syncEnabled).toBe(false);
+    // Fresh deployment (< 3 monthly docs) falls back to daily rollups -> 3 day buckets.
+    expect(allSummary!.series.length).toBe(3);
+
+    const weekSummary = await t.query(api.pythEntropy.getSummary, {
+      window: "7d",
+    });
+    expect(weekSummary).not.toBeNull();
+    expect(weekSummary!.totals.requests).toBe(3);
+    expect(weekSummary!.totals.uniqueConsumersCapped).toBe(false);
+    // 7d now reads daily rollups instead of 168 hourly docs.
+    expect(weekSummary!.series.length).toBe(3);
   });
 });

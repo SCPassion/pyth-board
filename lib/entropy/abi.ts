@@ -342,11 +342,19 @@ function baseFromLog(
   protocolVersion: EntropyLogEvent["protocolVersion"],
   topic0: string,
 ) {
+  let blockTimestampSec: number | undefined;
+  if (log.blockTimestamp !== undefined && log.blockTimestamp !== null) {
+    const parsedTs = parseHexOrNumber(log.blockTimestamp);
+    if (Number.isFinite(parsedTs) && parsedTs > 0) {
+      blockTimestampSec = parsedTs;
+    }
+  }
   return {
     protocolVersion,
     contractAddress: toChecksumAddress(log.address),
     blockNumber: parseHexOrNumber(log.blockNumber),
     ...(log.blockHash ? { blockHash: log.blockHash.toLowerCase() } : {}),
+    ...(blockTimestampSec !== undefined ? { blockTimestampSec } : {}),
     transactionHash: log.transactionHash.toLowerCase(),
     logIndex: parseHexOrNumber(log.logIndex),
     removed: Boolean(log.removed),

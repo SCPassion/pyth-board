@@ -383,6 +383,8 @@ export default defineSchema({
     latestImplementation: v.optional(v.string()),
     sequenceGapDetected: v.optional(v.boolean()),
     pendingReconcileFeeWei: v.optional(v.string()),
+    lastFeeConfigSyncAt: v.optional(v.number()),
+    lastProviderCheckAt: v.optional(v.number()),
   })
     .index("by_chainId", ["chainId"])
     .index("by_active", ["active"]),
@@ -400,6 +402,7 @@ export default defineSchema({
     lastConsumerRefreshAt: v.optional(v.number()),
     last7dCacheRefreshAt: v.optional(v.number()),
     lastLongCacheRefreshAt: v.optional(v.number()),
+    totalConsumersAllTime: v.optional(v.number()),
     lastError: v.optional(v.string()),
   }).index("by_key", ["key"]),
 

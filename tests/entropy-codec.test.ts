@@ -566,4 +566,28 @@ describe("eth_call encoders and decoders", () => {
       defaultGasLimit: 500_000,
     });
   });
+
+  it("parses optional hex blockTimestamp into blockTimestampSec on decoded logs", () => {
+    const data =
+      wordBytes32(USER_RAND) +
+      wordUint(500_000) +
+      wordUint(96) +
+      encodeDynamicBytes("");
+    const decoded = decodeEntropyLog({
+      address: DEFAULT_ENTROPY_CHAINS[0].contractAddresses[0],
+      topics: [
+        ENTROPY_TOPICS.V2_REQUESTED,
+        wordAddr(PROVIDER),
+        wordAddr(CALLER),
+        "0x" + wordUint(7n),
+      ],
+      data: "0x" + data,
+      blockNumber: "0x64",
+      blockTimestamp: "0x" + (1_766_000_000).toString(16),
+      transactionHash: "0x" + "aa".repeat(32),
+      logIndex: "0x1",
+    });
+    expect(decoded).not.toBeNull();
+    expect(decoded!.blockTimestampSec).toBe(1_766_000_000);
+  });
 });

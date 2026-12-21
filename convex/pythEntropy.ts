@@ -45,6 +45,8 @@ export interface EntropyChainMetrics {
   daoRevenueUsd: number;
   providerFeesUsd: number;
   avgLatencySeconds: number | null;
+  avgCallbackGasUsed?: number | null;
+  avgCallbackGasEfficiency?: number | null;
   byVersion: Record<string, number>;
 }
 
@@ -60,6 +62,9 @@ export interface EntropyRollupBucket {
   providerFeesUsd: number;
   latencySum: number;
   latencyCount: number;
+  callbackGasUsedSum?: number;
+  callbackGasLimitSum?: number;
+  callbackGasCount?: number;
   byVersion: Record<string, number>;
 }
 
@@ -80,7 +85,17 @@ export interface EntropySummaryResponse {
     callbackSuccessRate: number | null;
     activeChains: number;
     uniqueConsumers: number;
+    uniqueConsumersCapped?: boolean;
     allTimeOnChainRequests: number;
+  };
+  syncMeta?: {
+    syncEnabled: boolean;
+    lastGlobalSyncAt: number | null;
+    lastRegistryCheckAt: number | null;
+    nativePricesUsd: Record<
+      string,
+      { usd: number; source: string; updatedAt: number }
+    >;
   };
   series: Array<{
     timestamp: number;
@@ -92,6 +107,8 @@ export interface EntropySummaryResponse {
     daoRevenueUsd: number;
     providerFeesUsd: number;
     avgLatencySeconds: number | null;
+    avgCallbackGasUsed?: number | null;
+    avgCallbackGasEfficiency?: number | null;
     byVersion: Record<string, number>;
     byChain: Record<string, EntropyChainMetrics>;
   }>;
@@ -261,6 +278,9 @@ export function emptyRollupBucket(): EntropyRollupBucket {
     providerFeesUsd: 0,
     latencySum: 0,
     latencyCount: 0,
+    callbackGasUsedSum: 0,
+    callbackGasLimitSum: 0,
+    callbackGasCount: 0,
     byVersion: {},
   };
 }
@@ -290,6 +310,9 @@ export function parseByChainJson(
         providerFeesUsd: Number(b.providerFeesUsd ?? 0),
         latencySum: Number(b.latencySum ?? 0),
         latencyCount: Number(b.latencyCount ?? 0),
+        callbackGasUsedSum: Number(b.callbackGasUsedSum ?? 0),
+        callbackGasLimitSum: Number(b.callbackGasLimitSum ?? 0),
+        callbackGasCount: Number(b.callbackGasCount ?? 0),
         byVersion:
           b.byVersion && typeof b.byVersion === "object"
             ? { ...b.byVersion }
@@ -386,6 +409,18 @@ function mergeRollupBucket(
     0,
     target.latencyCount + (delta.latencyCount ?? 0),
   );
+  target.callbackGasUsedSum = Math.max(
+    0,
+    (target.callbackGasUsedSum ?? 0) + (delta.callbackGasUsedSum ?? 0),
+  );
+  target.callbackGasLimitSum = Math.max(
+    0,
+    (target.callbackGasLimitSum ?? 0) + (delta.callbackGasLimitSum ?? 0),
+  );
+  target.callbackGasCount = Math.max(
+    0,
+    (target.callbackGasCount ?? 0) + (delta.callbackGasCount ?? 0),
+  );
   if (delta.byVersion) {
     for (const [ver, count] of Object.entries(delta.byVersion)) {
       target.byVersion[ver] = (target.byVersion[ver] ?? 0) + count;
@@ -394,6 +429,9 @@ function mergeRollupBucket(
 }
 
 function bucketToMetrics(bucket: EntropyRollupBucket): EntropyChainMetrics {
+  const gasUsedSum = bucket.callbackGasUsedSum ?? 0;
+  const gasLimitSum = bucket.callbackGasLimitSum ?? 0;
+  const gasCount = bucket.callbackGasCount ?? 0;
   return {
     requests: bucket.requests,
     fulfilled: bucket.fulfilled,
@@ -404,6 +442,9 @@ function bucketToMetrics(bucket: EntropyRollupBucket): EntropyChainMetrics {
     providerFeesUsd: bucket.providerFeesUsd,
     avgLatencySeconds:
       bucket.latencyCount > 0 ? bucket.latencySum / bucket.latencyCount : null,
+    avgCallbackGasUsed: gasCount > 0 ? gasUsedSum / gasCount : null,
+    avgCallbackGasEfficiency:
+      gasLimitSum > 0 ? Math.min(1, Math.max(0, gasUsedSum / gasLimitSum)) : null,
     byVersion: { ...bucket.byVersion },
   };
 }
@@ -444,6 +485,12 @@ function accumulateRawDelta(
   target.providerFeesUsd += delta.providerFeesUsd ?? 0;
   target.latencySum += delta.latencySum ?? 0;
   target.latencyCount += delta.latencyCount ?? 0;
+  target.callbackGasUsedSum =
+    (target.callbackGasUsedSum ?? 0) + (delta.callbackGasUsedSum ?? 0);
+  target.callbackGasLimitSum =
+    (target.callbackGasLimitSum ?? 0) + (delta.callbackGasLimitSum ?? 0);
+  target.callbackGasCount =
+    (target.callbackGasCount ?? 0) + (delta.callbackGasCount ?? 0);
   if (delta.byVersion) {
     for (const [ver, count] of Object.entries(delta.byVersion)) {
       target.byVersion[ver] = (target.byVersion[ver] ?? 0) + count;
@@ -551,8 +598,9 @@ async function applyMonthlyRollupDeltas(
 async function applyConsumerDeltas(
   ctx: MutationCtx,
   dailyDeltas: Map<string, ConsumerDelta>,
-): Promise<void> {
+): Promise<number> {
   const allTimeDeltas = new Map<string, ConsumerDelta>();
+  let newAllTimeConsumers = 0;
   for (const d of dailyDeltas.values()) {
     const existingDaily = await ctx.db
       .query("pythEntropyConsumerDailyBuckets")
@@ -648,8 +696,10 @@ async function applyConsumerDeltas(
         feesUsd: Math.max(0, d.feesUsd),
         lastSeenAt: d.lastSeenAt,
       });
+      newAllTimeConsumers += 1;
     }
   }
+  return newAllTimeConsumers;
 }
 
 function addConsumerDelta(
@@ -1046,6 +1096,8 @@ export const applyChainSyncBatch = internalMutation({
         sequenceGapDetected: v.optional(v.boolean()),
         upgradeDetectedAt: v.optional(v.number()),
         latestImplementation: v.optional(v.string()),
+        lastFeeConfigSyncAt: v.optional(v.number()),
+        lastProviderCheckAt: v.optional(v.number()),
         lastError: v.optional(v.union(v.string(), v.null())),
         status: v.optional(entropyChainStatusValidator),
       }),
@@ -1153,12 +1205,24 @@ export const applyChainSyncBatch = internalMutation({
         await ctx.db.delete(existingPending._id);
         resolvedPending += 1;
 
+        const hasGasPair =
+          req.reveal.callbackGasUsed !== null &&
+          req.reveal.callbackGasUsed > 0 &&
+          existingPending.gasLimit !== null &&
+          existingPending.gasLimit > 0;
         recordRollup(existingPending.requestTime, {
           fulfilled: newStatus === "fulfilled" ? 1 : 0,
           callbackFailed: newStatus === "callback_failed" ? 1 : 0,
           unfulfilled: existingPending.markedUnfulfilled ? -1 : 0,
           latencySum: Math.max(0, req.reveal.latencySeconds),
           latencyCount: 1,
+          ...(hasGasPair
+            ? {
+                callbackGasUsedSum: req.reveal.callbackGasUsed!,
+                callbackGasLimitSum: existingPending.gasLimit!,
+                callbackGasCount: 1,
+              }
+            : {}),
         });
 
         addConsumerDelta(
@@ -1227,6 +1291,12 @@ export const applyChainSyncBatch = internalMutation({
           ? "unfulfilled"
           : "pending";
 
+      const hasGasPair =
+        req.reveal !== undefined &&
+        req.reveal.callbackGasUsed !== null &&
+        req.reveal.callbackGasUsed > 0 &&
+        req.gasLimit !== null &&
+        req.gasLimit > 0;
       recordRollup(req.requestTime, {
         requests: 1,
         fulfilled: status === "fulfilled" ? 1 : 0,
@@ -1239,6 +1309,13 @@ export const applyChainSyncBatch = internalMutation({
         providerFeesUsd: req.providerFeeUsd,
         latencySum: req.reveal ? Math.max(0, req.reveal.latencySeconds) : 0,
         latencyCount: req.reveal ? 1 : 0,
+        ...(hasGasPair
+          ? {
+              callbackGasUsedSum: req.reveal!.callbackGasUsed!,
+              callbackGasLimitSum: req.gasLimit!,
+              callbackGasCount: 1,
+            }
+          : {}),
         byVersion: { [req.protocolVersion]: 1 },
       });
 
@@ -1361,12 +1438,24 @@ export const applyChainSyncBatch = internalMutation({
       await ctx.db.delete(existingPending._id);
       resolvedPending += 1;
 
+      const hasGasPair =
+        orphan.callbackGasUsed !== null &&
+        orphan.callbackGasUsed > 0 &&
+        existingPending.gasLimit !== null &&
+        existingPending.gasLimit > 0;
       recordRollup(existingPending.requestTime, {
         fulfilled: newStatus === "fulfilled" ? 1 : 0,
         callbackFailed: newStatus === "callback_failed" ? 1 : 0,
         unfulfilled: existingPending.markedUnfulfilled ? -1 : 0,
         latencySum: latencySeconds,
         latencyCount: 1,
+        ...(hasGasPair
+          ? {
+              callbackGasUsedSum: orphan.callbackGasUsed!,
+              callbackGasLimitSum: existingPending.gasLimit!,
+              callbackGasCount: 1,
+            }
+          : {}),
       });
 
       addConsumerDelta(
@@ -1431,12 +1520,20 @@ export const applyChainSyncBatch = internalMutation({
       });
     }
 
-    await Promise.all([
+    const [, , , newAllTimeConsumers] = await Promise.all([
       applyHourlyRollupDeltas(ctx, hourlyDeltas),
       applyDailyRollupDeltas(ctx, dailyDeltas),
       applyMonthlyRollupDeltas(ctx, monthlyDeltas),
       applyConsumerDeltas(ctx, consumerDeltas),
     ]);
+
+    if (newAllTimeConsumers > 0) {
+      const syncState = await getOrInitEntropySyncState(ctx);
+      await ctx.db.patch(syncState._id, {
+        totalConsumersAllTime:
+          (syncState.totalConsumersAllTime ?? 0) + newAllTimeConsumers,
+      });
+    }
 
     const chainPatch: Record<string, unknown> = {
       lastSyncedAt: args.syncedAt,
@@ -1480,6 +1577,12 @@ export const applyChainSyncBatch = internalMutation({
       if (args.onChainState.latestImplementation !== undefined) {
         chainPatch.latestImplementation =
           args.onChainState.latestImplementation;
+      }
+      if (args.onChainState.lastFeeConfigSyncAt !== undefined) {
+        chainPatch.lastFeeConfigSyncAt = args.onChainState.lastFeeConfigSyncAt;
+      }
+      if (args.onChainState.lastProviderCheckAt !== undefined) {
+        chainPatch.lastProviderCheckAt = args.onChainState.lastProviderCheckAt;
       }
       if (args.onChainState.lastError !== undefined) {
         chainPatch.lastError =
@@ -1605,6 +1708,7 @@ export const rebuildSummaryCache = internalMutation({
     ): Promise<{
       topConsumers: EntropySummaryResponse["topConsumers"];
       uniqueConsumers: number;
+      uniqueConsumersCapped: boolean;
     }> => {
       if (!shouldRefreshConsumers) {
         const existingId = cacheIds[window];
@@ -1622,6 +1726,9 @@ export const rebuildSummaryCache = internalMutation({
             return {
               topConsumers: parsed.topConsumers ?? [],
               uniqueConsumers: parsed.totals?.uniqueConsumers ?? 0,
+              uniqueConsumersCapped: Boolean(
+                parsed.totals?.uniqueConsumersCapped,
+              ),
             };
           } catch {
             // fall through to rebuild
@@ -1636,7 +1743,11 @@ export const rebuildSummaryCache = internalMutation({
           .order("desc")
           .take(MAX_TOP_CONSUMERS);
         return {
-          uniqueConsumers: docs.length,
+          uniqueConsumers: Math.max(
+            syncState.totalConsumersAllTime ?? 0,
+            docs.length,
+          ),
+          uniqueConsumersCapped: false,
           topConsumers: docs.map((d) => {
             const chain = chainById.get(d.chainId);
             return {
@@ -1700,6 +1811,7 @@ export const rebuildSummaryCache = internalMutation({
 
       return {
         uniqueConsumers: aggMap.size,
+        uniqueConsumersCapped: rows.length >= 500,
         topConsumers: sorted.map((d) => {
           const chain = chainById.get(d.chainId);
           return {
@@ -1741,14 +1853,15 @@ export const rebuildSummaryCache = internalMutation({
           byChain: parseByChainJson(d.byChainJson),
         }));
       } else if (window === "7d") {
-        const start = hourStart(now - 7 * DAY_MS);
+        // Read compact daily rollups (7-8 docs vs 168 hourly docs -> 21x fewer DB reads).
+        const start = dayStart(now - 7 * DAY_MS);
         const docs = await ctx.db
-          .query("pythEntropyHourlyRollups")
-          .withIndex("by_bucketStart", (q) => q.gte("bucketStart", start))
+          .query("pythEntropyDailyRollups")
+          .withIndex("by_dayStart", (q) => q.gte("dayStart", start))
           .order("asc")
-          .take(200);
+          .take(16);
         rawBuckets = docs.map((d) => ({
-          timestamp: d.bucketStart,
+          timestamp: d.dayStart,
           byChain: parseByChainJson(d.byChainJson),
         }));
       } else if (window === "30d") {
@@ -1763,16 +1876,29 @@ export const rebuildSummaryCache = internalMutation({
           byChain: parseByChainJson(d.byChainJson),
         }));
       } else {
-        // O(1)-ish across years using monthly rollups!
-        const docs = await ctx.db
+        // O(1) across years via monthly rollups; fall back to daily on fresh deployments (<3 months).
+        const monthlyDocs = await ctx.db
           .query("pythEntropyMonthlyRollups")
           .withIndex("by_monthStart")
           .order("asc")
           .take(120);
-        rawBuckets = docs.map((d) => ({
-          timestamp: d.monthStart,
-          byChain: parseByChainJson(d.byChainJson),
-        }));
+        if (monthlyDocs.length < 3) {
+          const dailyDocs = await ctx.db
+            .query("pythEntropyDailyRollups")
+            .withIndex("by_dayStart")
+            .order("desc")
+            .take(90);
+          dailyDocs.reverse();
+          rawBuckets = dailyDocs.map((d) => ({
+            timestamp: d.dayStart,
+            byChain: parseByChainJson(d.byChainJson),
+          }));
+        } else {
+          rawBuckets = monthlyDocs.map((d) => ({
+            timestamp: d.monthStart,
+            byChain: parseByChainJson(d.byChainJson),
+          }));
+        }
       }
 
       const totalsBucket = emptyRollupBucket();
@@ -1801,6 +1927,8 @@ export const rebuildSummaryCache = internalMutation({
           daoRevenueUsd: pointMetrics.daoRevenueUsd,
           providerFeesUsd: pointMetrics.providerFeesUsd,
           avgLatencySeconds: pointMetrics.avgLatencySeconds,
+          avgCallbackGasUsed: pointMetrics.avgCallbackGasUsed,
+          avgCallbackGasEfficiency: pointMetrics.avgCallbackGasEfficiency,
           byVersion: pointMetrics.byVersion,
           byChain: byChainMetrics,
         });
@@ -1813,7 +1941,7 @@ export const rebuildSummaryCache = internalMutation({
       const totalMetrics = bucketToMetrics(totalsBucket);
       const resolvedCount =
         totalMetrics.fulfilled + totalMetrics.callbackFailed;
-      const { topConsumers, uniqueConsumers } =
+      const { topConsumers, uniqueConsumers, uniqueConsumersCapped } =
         await loadTopConsumersForWindow(window);
 
       const payload: EntropySummaryResponse = {
@@ -1821,6 +1949,12 @@ export const rebuildSummaryCache = internalMutation({
         computedAt: now,
         trackedSince,
         tapeMode,
+        syncMeta: {
+          syncEnabled: isEntropySyncEnabledEnv(),
+          lastGlobalSyncAt: syncState.lastGlobalSyncAt ?? null,
+          lastRegistryCheckAt: syncState.lastRegistryCheckAt ?? null,
+          nativePricesUsd: parseNativePricesJson(syncState.nativePricesUsdJson),
+        },
         totals: {
           ...totalMetrics,
           pending: pendingTotal,
@@ -1832,6 +1966,7 @@ export const rebuildSummaryCache = internalMutation({
             resolvedCount > 0 ? totalMetrics.fulfilled / resolvedCount : null,
           activeChains,
           uniqueConsumers,
+          uniqueConsumersCapped,
           allTimeOnChainRequests,
         },
         series,
@@ -1870,13 +2005,15 @@ export const rebuildSummaryCache = internalMutation({
       const payloadJson = JSON.stringify(payload);
       const cachedId = nextCacheIds[window];
       if (cachedId) {
-        const existingById = await ctx.db.get(cachedId);
-        if (existingById) {
-          await ctx.db.patch(existingById._id, {
+        try {
+          // Zero-read direct patch by cached ID.
+          await ctx.db.patch(cachedId, {
             computedAt: now,
             payloadJson,
           });
           continue;
+        } catch {
+          // Cached doc deleted or stale; fall back to indexed lookup below.
         }
       }
 

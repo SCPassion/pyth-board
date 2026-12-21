@@ -39,10 +39,49 @@ const SYNC_LOCK_TTL_MS = 120_000;
 const CHAIN_CONCURRENCY = 3;
 const MAX_CONTINUATION_DEPTH = 3;
 const ARCHIVE_FREE_LAG_THRESHOLD = 100;
-const MAX_EXACT_BLOCK_TIMESTAMPS = 20;
+const FEE_CONFIG_REFRESH_MS = 24 * 60 * 60_000;
+const IDLE_PROVIDER_CHECK_MS = 6 * 60 * 60_000;
+const PRICE_CACHE_FRESH_MS = 25 * 60_000;
 const CONSUMER_REFRESH_INTERVAL_MS = 115 * 60_000;
 const SEVEN_DAY_REFRESH_INTERVAL_MS = 355 * 60_000;
 const LONG_REFRESH_INTERVAL_MS = 23 * 60 * 60_000;
+
+export function planCaughtUpEthCalls(params: {
+  hasRequests: boolean;
+  hasWithdrawals: boolean;
+  hasPythFeeSet: boolean;
+  hasProviderFeeConfig: boolean;
+  hasLastPythFee: boolean;
+  hasLastAccruedPyth: boolean;
+  hasProviderFeeConfigCache: boolean;
+  lastFeeConfigSyncAt?: number;
+  lastProviderCheckAt?: number;
+  now: number;
+}): {
+  readPythFee: boolean;
+  readAccruedPyth: boolean;
+  readProviderInfo: boolean;
+  readFeeV2: boolean;
+} {
+  const feeConfigStale =
+    params.lastFeeConfigSyncAt === undefined ||
+    params.now - params.lastFeeConfigSyncAt >= FEE_CONFIG_REFRESH_MS;
+  const providerCheckStale =
+    params.lastProviderCheckAt === undefined ||
+    params.now - params.lastProviderCheckAt >= IDLE_PROVIDER_CHECK_MS;
+
+  return {
+    readPythFee: !params.hasLastPythFee || params.hasPythFeeSet || feeConfigStale,
+    readAccruedPyth:
+      params.hasRequests || params.hasWithdrawals || !params.hasLastAccruedPyth,
+    readProviderInfo:
+      params.hasRequests || params.hasWithdrawals || providerCheckStale,
+    readFeeV2:
+      params.hasProviderFeeConfig ||
+      !params.hasProviderFeeConfigCache ||
+      feeConfigStale,
+  };
+}
 
 export function isEntropySyncEnabled(force?: boolean): boolean {
   return isEntropySyncEnabledEnv() || Boolean(force);
@@ -148,44 +187,37 @@ async function readFeeV2(
   }
 }
 
-async function fetchBlockTimestamps(
-  endpoints: string[],
-  blockNumbers: number[],
+export function resolveEventTimestamps(
+  events: Array<{ blockNumber: number; blockTimestampSec?: number }>,
   fallbackStartBlock: number,
   fallbackStartSec: number,
   fallbackEndBlock: number,
   fallbackEndSec: number,
-): Promise<Map<number, number>> {
-  const unique = [...new Set(blockNumbers)].sort((a, b) => a - b);
+): Map<number, number> {
   const result = new Map<number, number>();
-  if (unique.length === 0) return result;
-
-  if (unique.length <= MAX_EXACT_BLOCK_TIMESTAMPS) {
-    const batchSize = 5;
-    for (let i = 0; i < unique.length; i += batchSize) {
-      const slice = unique.slice(i, i + batchSize);
-      const headers = await Promise.allSettled(
-        slice.map((num) => getBlockHeader(endpoints, num)),
-      );
-      for (let j = 0; j < slice.length; j++) {
-        const res = headers[j];
-        if (res.status === "fulfilled" && res.value && res.value.timestamp > 0) {
-          result.set(slice[j], res.value.timestamp * 1000);
-        }
-      }
-    }
-  }
+  if (events.length === 0) return result;
 
   const blockSpan = Math.max(1, fallbackEndBlock - fallbackStartBlock);
   const timeSpan = Math.max(0, fallbackEndSec - fallbackStartSec);
-  for (const num of unique) {
-    if (!result.has(num)) {
-      const ratio = Math.min(
-        1,
-        Math.max(0, (num - fallbackStartBlock) / blockSpan),
-      );
-      result.set(num, Math.round((fallbackStartSec + ratio * timeSpan) * 1000));
+
+  for (const ev of events) {
+    if (result.has(ev.blockNumber)) continue;
+    if (
+      ev.blockTimestampSec !== undefined &&
+      Number.isFinite(ev.blockTimestampSec) &&
+      ev.blockTimestampSec > 0
+    ) {
+      result.set(ev.blockNumber, ev.blockTimestampSec * 1000);
+      continue;
     }
+    const ratio = Math.min(
+      1,
+      Math.max(0, (ev.blockNumber - fallbackStartBlock) / blockSpan),
+    );
+    result.set(
+      ev.blockNumber,
+      Math.round((fallbackStartSec + ratio * timeSpan) * 1000),
+    );
   }
   return result;
 }
@@ -222,6 +254,8 @@ interface SyncChainDoc {
   onChainSequenceNumber: number;
   sequenceGapDetected?: boolean;
   pendingReconcileFeeWei?: string;
+  lastFeeConfigSyncAt?: number;
+  lastProviderCheckAt?: number;
 }
 
 function activePythFeeAt(
@@ -259,12 +293,22 @@ async function syncOneChain(
   prices: EntropyPriceMap,
   now: number,
   continuationDepth: number,
-): Promise<{ ok: boolean; newRequests: number; error?: string }> {
+): Promise<{
+  ok: boolean;
+  newRequests: number;
+  stateChanged: boolean;
+  error?: string;
+}> {
   const drpcApiKey = process.env.DRPC_API_KEY;
   const endpoints = buildChainRpcEndpoints(chain, drpcApiKey);
   const primaryContract = chain.contractAddresses[0];
   if (!primaryContract || endpoints.length === 0) {
-    return { ok: false, newRequests: 0, error: "No contract or RPC endpoints" };
+    return {
+      ok: false,
+      newRequests: 0,
+      stateChanged: false,
+      error: "No contract or RPC endpoints",
+    };
   }
 
   const nextSyncAt = now + tierIntervalMs(chain.tier);
@@ -342,13 +386,15 @@ async function syncOneChain(
             : undefined,
           providersJson: JSON.stringify(providers),
           pendingReconcileFeeWei: "0",
+          lastFeeConfigSyncAt: now,
+          lastProviderCheckAt: now,
           lastError: null,
           status: chain.deprecated ? "deprecated_upstream" : "active",
         },
         requests: [],
         orphanReveals: [],
       });
-      return { ok: true, newRequests: 0 };
+      return { ok: true, newRequests: 0, stateChanged: true };
     }
 
     if (safeHead <= chain.lastSyncedBlock) {
@@ -360,7 +406,7 @@ async function syncOneChain(
         requests: [],
         orphanReveals: [],
       });
-      return { ok: true, newRequests: 0 };
+      return { ok: true, newRequests: 0, stateChanged: false };
     }
 
     // Reorg continuity check on lastSyncedBlock hash.
@@ -393,6 +439,7 @@ async function syncOneChain(
           return {
             ok: false,
             newRequests: 0,
+            stateChanged: true,
             error: `Reorg detected at block ${chain.lastSyncedBlock}`,
           };
         }
@@ -427,13 +474,20 @@ async function syncOneChain(
     const withdrawalEvents: EntropyWithdrawalEvent[] = [];
     const pythFeeSetEvents: EntropyPythFeeSetEvent[] = [];
     const upgradedEvents: EntropyUpgradedEvent[] = [];
-    const blockNums: number[] = [];
+    const timestampedEvents: Array<{
+      blockNumber: number;
+      blockTimestampSec?: number;
+    }> = [];
+    let hasProviderFeeConfigEvents = false;
 
     for (const rawLog of scanResult.logs) {
       if (rawLog.removed) continue;
       const decoded = decodeEntropyLog(rawLog);
       if (!decoded) continue;
-      blockNums.push(decoded.blockNumber);
+      timestampedEvents.push({
+        blockNumber: decoded.blockNumber,
+        blockTimestampSec: decoded.blockTimestampSec,
+      });
       switch (decoded.kind) {
         case "requested":
           requestedEvents.push(decoded);
@@ -447,6 +501,9 @@ async function syncOneChain(
         case "pyth_fee_set":
           pythFeeSetEvents.push(decoded);
           break;
+        case "provider_fee_config":
+          hasProviderFeeConfigEvents = true;
+          break;
         case "upgraded":
           upgradedEvents.push(decoded);
           break;
@@ -459,9 +516,8 @@ async function syncOneChain(
       (a, b) => a.blockNumber - b.blockNumber || a.logIndex - b.logIndex,
     );
 
-    const timestampsByBlock = await fetchBlockTimestamps(
-      endpoints,
-      blockNums,
+    const timestampsByBlock = resolveEventTimestamps(
+      timestampedEvents,
       chain.lastSyncedBlock,
       chain.lastSyncedBlockTimestamp ?? endBlockTimestamp,
       scanResult.lastScannedBlock,
@@ -624,86 +680,139 @@ async function syncOneChain(
       providerFeesUsdDelta?: number;
     }> = [];
 
+    let nextFeeConfigSyncAt = chain.lastFeeConfigSyncAt;
+    let nextProviderCheckAt = chain.lastProviderCheckAt;
+
     if (isCaughtUp) {
+      const hasAnyFeeCache = [...seenProviders].every((pk) =>
+        Boolean(providers[pk]?.feeConfigWei),
+      );
+      const callPlan = planCaughtUpEthCalls({
+        hasRequests: requestedEvents.length > 0,
+        hasWithdrawals: withdrawalEvents.length > 0,
+        hasPythFeeSet: pythFeeSetEvents.length > 0,
+        hasProviderFeeConfig: hasProviderFeeConfigEvents,
+        hasLastPythFee: Boolean(chain.lastPythFeeWei),
+        hasLastAccruedPyth: Boolean(chain.lastAccruedPythFeesWei),
+        hasProviderFeeConfigCache: hasAnyFeeCache,
+        lastFeeConfigSyncAt: chain.lastFeeConfigSyncAt,
+        lastProviderCheckAt: chain.lastProviderCheckAt,
+        now,
+      });
+
       const [accruedRaw, pythFeeRaw] = await Promise.all([
-        ethCallWithLatestFallback(
-          endpoints,
-          primaryContract,
-          encodeGetAccruedPythFeesCall(),
-          scanResult.lastScannedBlock,
-        ).catch(() => null),
-        ethCallWithLatestFallback(
-          endpoints,
-          primaryContract,
-          encodeGetPythFeeCall(),
-          scanResult.lastScannedBlock,
-        ).catch(() => null),
+        callPlan.readAccruedPyth
+          ? ethCallWithLatestFallback(
+              endpoints,
+              primaryContract,
+              encodeGetAccruedPythFeesCall(),
+              scanResult.lastScannedBlock,
+            ).catch(() => null)
+          : Promise.resolve(null),
+        callPlan.readPythFee
+          ? ethCallWithLatestFallback(
+              endpoints,
+              primaryContract,
+              encodeGetPythFeeCall(),
+              scanResult.lastScannedBlock,
+            ).catch(() => null)
+          : Promise.resolve(null),
       ]);
       if (accruedRaw) {
         nextLastAccruedPythFeesWei = decodeUint128Result(accruedRaw);
       }
       if (pythFeeRaw) {
         nextLastPythFeeWei = decodeUint128Result(pythFeeRaw);
+        nextFeeConfigSyncAt = now;
       }
 
       let exactTotalProviderDeltaWei = 0n;
       let anyProviderReconciled = false;
 
-      for (const provKey of seenProviders) {
-        const info = await readProviderInfo(
-          endpoints,
-          primaryContract,
-          provKey,
-          scanResult.lastScannedBlock,
-        );
-        if (!info) continue;
-        const feeConfig = await readFeeV2(
-          endpoints,
-          primaryContract,
-          provKey,
-          info.defaultGasLimit || 100_000,
-          scanResult.lastScannedBlock,
-        );
+      if (callPlan.readProviderInfo || callPlan.readFeeV2) {
+        for (const provKey of seenProviders) {
+          const prevState: EntropyProviderState | undefined = providers[provKey];
+          const shouldCallProviderInfo =
+            callPlan.readProviderInfo || !prevState;
+          const info = shouldCallProviderInfo
+            ? await readProviderInfo(
+                endpoints,
+                primaryContract,
+                provKey,
+                scanResult.lastScannedBlock,
+              )
+            : null;
 
-        const prevState: EntropyProviderState | undefined = providers[provKey];
-        if (prevState) {
-          const prevAccrued = safeBigInt(prevState.lastAccruedFeesWei);
-          const currAccrued = safeBigInt(info.accruedFeesInWei);
-          const withdrawn = providerWithdrawals.get(provKey) ?? 0n;
-          const accruedDelta =
-            currAccrued >= prevAccrued ? currAccrued - prevAccrued : 0n;
-          exactTotalProviderDeltaWei += accruedDelta + withdrawn;
-          anyProviderReconciled = true;
+          if (info) {
+            nextProviderCheckAt = now;
+          }
 
-          // Sequence-Number Gap Canary (skip when recovering from a deep catch-up tick)
-          if (
-            shouldCheckSequenceGap({
-              isCaughtUp,
-              prevPendingReconcileWei,
-              continuationDepth,
-            })
-          ) {
-            const prevSeq = safeBigInt(prevState.lastSequenceNumber);
-            const currSeq = safeBigInt(info.sequenceNumber);
-            const decodedCount = BigInt(
-              decodedCountByProvider.get(provKey) ?? 0,
-            );
-            if (currSeq > prevSeq && currSeq - prevSeq > decodedCount) {
-              sequenceGapDetected = true;
+          const shouldCallFeeV2 =
+            callPlan.readFeeV2 || !prevState?.feeConfigWei;
+          const feeConfig = shouldCallFeeV2
+            ? await readFeeV2(
+                endpoints,
+                primaryContract,
+                provKey,
+                info?.defaultGasLimit || 100_000,
+                scanResult.lastScannedBlock,
+              )
+            : null;
+          if (feeConfig !== null) {
+            nextFeeConfigSyncAt = now;
+          }
+
+          if (!info) {
+            if (feeConfig !== null && prevState) {
+              providers[provKey] = {
+                ...prevState,
+                feeConfigWei: feeConfig.toString(),
+              };
+            }
+            continue;
+          }
+
+          if (prevState) {
+            const prevAccrued = safeBigInt(prevState.lastAccruedFeesWei);
+            const currAccrued = safeBigInt(info.accruedFeesInWei);
+            const withdrawn = providerWithdrawals.get(provKey) ?? 0n;
+            const accruedDelta =
+              currAccrued >= prevAccrued ? currAccrued - prevAccrued : 0n;
+            exactTotalProviderDeltaWei += accruedDelta + withdrawn;
+            anyProviderReconciled = true;
+
+            // Sequence-Number Gap Canary (skip when recovering from a deep catch-up tick)
+            if (
+              shouldCheckSequenceGap({
+                isCaughtUp,
+                prevPendingReconcileWei,
+                continuationDepth,
+              })
+            ) {
+              const prevSeq = safeBigInt(prevState.lastSequenceNumber);
+              const currSeq = safeBigInt(info.sequenceNumber);
+              const decodedCount = BigInt(
+                decodedCountByProvider.get(provKey) ?? 0,
+              );
+              if (currSeq > prevSeq && currSeq - prevSeq > decodedCount) {
+                sequenceGapDetected = true;
+              }
             }
           }
-        }
 
-        if (provKey === defaultProvKey) {
-          nextOnChainSeq = Number(info.sequenceNumber);
-        }
+          if (provKey === defaultProvKey) {
+            nextOnChainSeq = Number(info.sequenceNumber);
+          }
 
-        providers[provKey] = {
-          lastAccruedFeesWei: info.accruedFeesInWei,
-          lastSequenceNumber: info.sequenceNumber,
-          feeConfigWei:
-            feeConfig !== null ? feeConfig.toString() : info.feeInWei,
-        };
+          providers[provKey] = {
+            lastAccruedFeesWei: info.accruedFeesInWei,
+            lastSequenceNumber: info.sequenceNumber,
+            feeConfigWei:
+              feeConfig !== null
+                ? feeConfig.toString()
+                : (prevState?.feeConfigWei ?? info.feeInWei),
+          };
+        }
       }
 
       if (anyProviderReconciled) {
@@ -756,6 +865,12 @@ async function syncOneChain(
           providersJson: JSON.stringify(providers),
           pendingReconcileFeeWei: nextPendingReconcileWei.toString(),
           sequenceGapDetected,
+          ...(nextFeeConfigSyncAt !== undefined
+            ? { lastFeeConfigSyncAt: nextFeeConfigSyncAt }
+            : {}),
+          ...(nextProviderCheckAt !== undefined
+            ? { lastProviderCheckAt: nextProviderCheckAt }
+            : {}),
           ...(latestUpgrade
             ? {
                 upgradeDetectedAt: now,
@@ -783,7 +898,15 @@ async function syncOneChain(
       );
     }
 
-    return { ok: true, newRequests: batchRes.newRequests };
+    const stateChanged =
+      batchRes.newRequests > 0 ||
+      batchRes.resolvedPending > 0 ||
+      rollupAdjustments.length > 0 ||
+      Boolean(latestUpgrade) ||
+      sequenceGapDetected !== Boolean(chain.sequenceGapDetected) ||
+      nextOnChainSeq !== chain.onChainSequenceNumber;
+
+    return { ok: true, newRequests: batchRes.newRequests, stateChanged };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     await ctx.runMutation(internal.pythEntropy.recordChainSyncError, {
@@ -792,7 +915,7 @@ async function syncOneChain(
       syncedAt: now,
       nextSyncAt,
     });
-    return { ok: false, newRequests: 0, error: message };
+    return { ok: false, newRequests: 0, stateChanged: true, error: message };
   }
 }
 
@@ -826,19 +949,28 @@ export const syncSingleChain = internalAction({
       syncState: { nativePricesUsdJson?: string } | null;
       chains: SyncChainDoc[];
     } = await ctx.runQuery(internal.pythEntropy.getSyncContext, {});
+    const now = Date.now();
     const cached = parseNativePricesJson(
       syncCtx.syncState?.nativePricesUsdJson,
     ) as EntropyPriceMap;
-    const priceRes = await fetchEntropyPrices({
-      feeds: getUniqueEntropyPriceFeeds(),
-      cachedPrices: cached,
-      now: Date.now(),
-    });
+    const cachedValues = Object.values(cached);
+    const cacheIsFresh =
+      cachedValues.length > 0 &&
+      cachedValues.every((p) => now - p.updatedAt < PRICE_CACHE_FRESH_MS);
+    const prices = cacheIsFresh
+      ? cached
+      : (
+          await fetchEntropyPrices({
+            feeds: getUniqueEntropyPriceFeeds(),
+            cachedPrices: cached,
+            now,
+          })
+        ).prices;
     return await syncOneChain(
       ctx,
       chain,
-      priceRes.prices,
-      Date.now(),
+      prices,
+      now,
       args.continuationDepth ?? 0,
     );
   },
@@ -924,6 +1056,7 @@ export const syncEntropyChains = internalAction({
 
       let chainsSucceeded = 0;
       let newRequests = 0;
+      let anyStateChanged = false;
 
       for (let i = 0; i < dueChains.length; i += CHAIN_CONCURRENCY) {
         const batch = dueChains.slice(i, i + CHAIN_CONCURRENCY);
@@ -933,15 +1066,25 @@ export const syncEntropyChains = internalAction({
           ),
         );
         for (const r of results) {
-          if (r.status === "fulfilled" && r.value.ok) {
-            chainsSucceeded += 1;
-            newRequests += r.value.newRequests;
+          if (r.status === "fulfilled") {
+            if (r.value.stateChanged) anyStateChanged = true;
+            if (r.value.ok) {
+              chainsSucceeded += 1;
+              newRequests += r.value.newRequests;
+            }
           }
         }
       }
 
-      // Determine which summary cache windows to rebuild this tick.
-      const windowsToRebuild: EntropyWindow[] = ["24h"];
+      // Skip unnecessary 24h summary cache rebuilds on completely quiet ticks.
+      const windowsToRebuild: EntropyWindow[] = [];
+      if (
+        anyStateChanged ||
+        !lock.lastShortCacheRefreshAt ||
+        args.force
+      ) {
+        windowsToRebuild.push("24h");
+      }
       if (
         !lock.last7dCacheRefreshAt ||
         now - lock.last7dCacheRefreshAt >= SEVEN_DAY_REFRESH_INTERVAL_MS ||
@@ -956,16 +1099,19 @@ export const syncEntropyChains = internalAction({
       ) {
         windowsToRebuild.push("30d", "all");
       }
-      const refreshConsumers =
-        !lock.lastConsumerRefreshAt ||
-        now - lock.lastConsumerRefreshAt >= CONSUMER_REFRESH_INTERVAL_MS ||
-        Boolean(args.force);
 
-      await ctx.runMutation(internal.pythEntropy.rebuildSummaryCache, {
-        now,
-        windows: windowsToRebuild,
-        refreshConsumers,
-      });
+      if (windowsToRebuild.length > 0) {
+        const refreshConsumers =
+          !lock.lastConsumerRefreshAt ||
+          now - lock.lastConsumerRefreshAt >= CONSUMER_REFRESH_INTERVAL_MS ||
+          Boolean(args.force);
+
+        await ctx.runMutation(internal.pythEntropy.rebuildSummaryCache, {
+          now,
+          windows: windowsToRebuild,
+          refreshConsumers,
+        });
+      }
 
       await ctx.runMutation(internal.pythEntropy.releaseSyncLock, {
         runId,

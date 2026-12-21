@@ -1,9 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { Component, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "convex/react";
 import { anyApi, type FunctionReference } from "convex/server";
-import { AlertTriangle, Clock, Sprout, X } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, Clock, Gauge, Sparkles, Sprout, X } from "lucide-react";
 import { ChainBadge } from "@/components/entropy/chain-badge";
 import {
   GrowthSegmentedControl,
@@ -11,7 +12,10 @@ import {
   growthSelectClassName,
 } from "@/components/growth-controls";
 import { SectionRule } from "@/components/section-rule";
-import { EntropyTimeSeriesChart } from "./entropy-charts";
+import {
+  ChainShareAndVersionStrip,
+  EntropyTimeSeriesChart,
+} from "./entropy-charts";
 import {
   ChainBreakdownTable,
   LiveRequestTape,
@@ -268,9 +272,15 @@ function EntropyDashboardInner() {
     entropyApi.getSummary,
     isTabVisible ? { window: windowSel } : "skip",
   );
-  const liveStatus = useQuery(entropyApi.getChainsStatus, isTabVisible ? {} : "skip");
+  // Single-subscription optimization: only subscribe to getChainsStatus while
+  // summary cache is absent; once populated, sync metadata rides on summary.syncMeta.
   const summary = useRetained(liveSummary, isTabVisible);
-  const chainsStatus = useRetained(liveStatus, isTabVisible);
+  const needsChainsStatus = isTabVisible && summary === null;
+  const liveStatus = useQuery(
+    entropyApi.getChainsStatus,
+    needsChainsStatus ? {} : "skip",
+  );
+  const chainsStatus = useRetained(liveStatus, needsChainsStatus);
 
   const rows = useMemo(() => buildChainRows(summary, chainsStatus), [summary, chainsStatus]);
   const activeChainId =
@@ -290,7 +300,8 @@ function EntropyDashboardInner() {
   const tape = useRetained(liveTape, isTabVisible);
 
   const tapeMode = chainsStatus?.tapeMode ?? summary?.tapeMode ?? "lean";
-  const syncEnabled = chainsStatus?.syncEnabled ?? true;
+  const syncEnabled: boolean | null =
+    summary?.syncMeta?.syncEnabled ?? chainsStatus?.syncEnabled ?? null;
 
   const consumers = useMemo(() => {
     const all = summary?.topConsumers ?? [];
@@ -307,7 +318,7 @@ function EntropyDashboardInner() {
       ? "initializing"
       : rows.length === 0
         ? "no-chains"
-        : !syncEnabled
+        : syncEnabled === false
           ? "paused"
           : null;
 
@@ -315,7 +326,11 @@ function EntropyDashboardInner() {
     return (
       <div className="space-y-8">
         <InitializingCard variant={rows.length === 0 ? "no-chains" : "initializing"} rows={rows} />
-        <Methodology status={chainsStatus} rows={rows} nowMs={nowMs} />
+        <Methodology
+          nativePricesUsd={chainsStatus?.nativePricesUsd}
+          rows={rows}
+          nowMs={nowMs}
+        />
       </div>
     );
   }
@@ -342,6 +357,7 @@ function EntropyDashboardInner() {
       r.status === "deprecated_upstream",
   );
   const lastSyncAt =
+    summary.syncMeta?.lastGlobalSyncAt ??
     chainsStatus?.lastGlobalSyncAt ??
     rows.reduce<number | null>(
       (max, r) => (r.lastSyncedAt !== null && (max === null || r.lastSyncedAt > max) ? r.lastSyncedAt : max),
@@ -353,6 +369,48 @@ function EntropyDashboardInner() {
   const trackedSince =
     summary.trackedSince ?? (selectedRow ? selectedRow.trackedSince : null);
   const sortedByName = [...rows].sort((a, b) => a.name.localeCompare(b.name));
+  const nativePricesUsd =
+    summary.syncMeta?.nativePricesUsd ?? chainsStatus?.nativePricesUsd;
+
+  // Derived Sightline intelligence metrics (differentiating from DefiLlama/Dune)
+  const windowDays = (() => {
+    if (windowSel === "24h") return 1;
+    if (windowSel === "7d") return 7;
+    if (windowSel === "30d") return 30;
+    if (trackedSince !== null) {
+      return Math.max(1, (nowMs - trackedSince) / 86_400_000);
+    }
+    return Math.max(1, summary.series.length);
+  })();
+  const daoAnnualizedUsd =
+    view.daoRevenueUsd > 0 ? (view.daoRevenueUsd / windowDays) * 365 : 0;
+  const feePer1kReqs =
+    view.requests > 0 ? (view.totalFeesUsd / view.requests) * 1000 : null;
+  const leaderRow =
+    rows.length > 0
+      ? [...rows].sort((a, b) => b.metrics.requests - a.metrics.requests)[0]
+      : null;
+  const leaderShare =
+    leaderRow && summary.totals.requests > 0
+      ? leaderRow.metrics.requests / summary.totals.requests
+      : null;
+  const consumersLabel = selectedRow
+    ? fmtInt(consumers.length)
+    : `${fmtInt(summary.totals.uniqueConsumers)}${summary.totals.uniqueConsumersCapped ? "+" : ""}`;
+  const vMix = (() => {
+    let v1 = 0;
+    let v2 = 0;
+    let v3 = 0;
+    for (const [k, count] of Object.entries(view.byVersion)) {
+      const n = Number.parseInt(k.replace(/[^0-9]/g, ""), 10);
+      if (!Number.isFinite(n)) continue;
+      if (n <= 1) v1 += count;
+      else if (n === 2) v2 += count;
+      else v3 += count;
+    }
+    const total = v1 + v2 + v3;
+    return { v1, v2, v3, total, v2PlusShare: total > 0 ? (v2 + v3) / total : null };
+  })();
 
   return (
     <div className="space-y-8">
@@ -413,6 +471,89 @@ function EntropyDashboardInner() {
 
       {initVariant ? <InitializingCard variant={initVariant} rows={rows} /> : null}
 
+      {/* Sightline Entropy Brief — executive synthesis beyond raw Dune/DefiLlama charts */}
+      {view.requests > 0 ? (
+        <section
+          aria-label="Entropy intelligence brief"
+          className="rounded-2xl border border-[#E6B85C]/20 bg-gradient-to-r from-[#151921] via-[#171C26] to-[#151921] px-4 py-3.5 sm:px-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 text-xs leading-relaxed text-[#A6ADBC]">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <span className="font-data inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.18em] text-[#F5D58E]">
+                <Sparkles className="h-3.5 w-3.5 text-[#E6B85C]" aria-hidden />
+                Entropy Brief
+              </span>
+              {!selectedRow && leaderRow && leaderShare !== null ? (
+                <span>
+                  <strong className="font-medium text-[#F3F1EC]">{leaderRow.name}</strong> drives{" "}
+                  <span className="font-data tabular-nums text-[#8CE6DD]">{fmtPct(leaderShare)}</span> of{" "}
+                  {windowSel} requests
+                </span>
+              ) : selectedRow ? (
+                <span>
+                  Filtering <strong className="font-medium text-[#F3F1EC]">{selectedRow.name}</strong>
+                </span>
+              ) : null}
+              <span aria-hidden className="hidden text-[#6E7687] sm:inline">·</span>
+              <span>
+                <span className="font-data tabular-nums text-[#8CE6DD]">
+                  {fmtPct(rates.callbackSuccessRate)}
+                </span>{" "}
+                callback ok
+                {view.avgCallbackGasEfficiency !== null &&
+                view.avgCallbackGasEfficiency !== undefined ? (
+                  <>
+                    {" "}·{" "}
+                    <span className="font-data tabular-nums text-[#F3F1EC]">
+                      {fmtPct(view.avgCallbackGasEfficiency)}
+                    </span>{" "}
+                    gas used
+                  </>
+                ) : null}
+              </span>
+              <span aria-hidden className="hidden text-[#6E7687] sm:inline">·</span>
+              <span>
+                <span className="font-data tabular-nums text-[#F5D58E]">
+                  {fmtUsd(daoAnnualizedUsd)}/yr
+                </span>{" "}
+                DAO run-rate
+                {feePer1kReqs !== null ? (
+                  <>
+                    {" "}·{" "}
+                    <span className="font-data tabular-nums text-[#F3F1EC]">
+                      {fmtUsd(feePer1kReqs)}
+                    </span>
+                    /1k reqs
+                  </>
+                ) : null}
+              </span>
+              {vMix.v2PlusShare !== null ? (
+                <>
+                  <span aria-hidden className="hidden text-[#6E7687] md:inline">·</span>
+                  <span className="font-data tabular-nums">
+                    V2+ <span className="text-[#8CE6DD]">{fmtPct(vMix.v2PlusShare)}</span>
+                  </span>
+                </>
+              ) : null}
+            </div>
+            <div className="flex shrink-0 items-center gap-3 text-[11px]">
+              <Link
+                href="/revenue"
+                className="inline-flex items-center gap-0.5 text-[#F5D58E] transition-colors hover:text-[#FFE099]"
+              >
+                Protocol Revenue <ArrowUpRight className="h-3 w-3" aria-hidden />
+              </Link>
+              <Link
+                href="/reserve"
+                className="inline-flex items-center gap-0.5 text-[#8CE6DD] transition-colors hover:text-[#4FD1C5]"
+              >
+                DAO Reserve <ArrowUpRight className="h-3 w-3" aria-hidden />
+              </Link>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
       {/* KPI strip */}
       <section className="space-y-4" aria-label="Key metrics">
         <SectionRule
@@ -452,23 +593,40 @@ function EntropyDashboardInner() {
             label="Total fees paid"
             tone="brass"
             value={fmtUsd(view.totalFeesUsd)}
-            sub={`Provider ${fmtUsd(view.providerFeesUsd)}`}
+            sub={`Provider ${fmtUsd(view.providerFeesUsd)}${feePer1kReqs !== null ? ` · ${fmtUsd(feePer1kReqs)}/1k` : ""}`}
           />
           <KpiCard
             label="Pyth DAO revenue"
             tone="brass"
             value={fmtUsd(view.daoRevenueUsd)}
-            sub={daoShare !== null ? `${fmtPct(daoShare)} of fees (protocol split)` : "Protocol share of fees"}
+            sub={
+              daoShare !== null
+                ? `${fmtPct(daoShare)} take-rate · ${fmtUsd(daoAnnualizedUsd)}/yr`
+                : "Protocol share of fees"
+            }
           />
           <KpiCard
-            label={selectedRow ? "Unique dApps · latency" : "Chains · unique dApps"}
+            label={selectedRow ? "Unique dApps · gas" : "Chains · unique dApps"}
             tone="teal"
             value={
               selectedRow
-                ? fmtInt(consumers.length)
-                : `${fmtInt(summary.totals.activeChains)} · ${fmtInt(summary.totals.uniqueConsumers)}`
+                ? consumersLabel
+                : `${fmtInt(summary.totals.activeChains)} · ${consumersLabel}`
             }
-            sub={`Avg reveal ${fmtLatency(view.avgLatencySeconds)}${selectedRow ? " · top consumers" : ""}`}
+            sub={
+              <>
+                <span className="inline-flex items-center gap-1">
+                  Avg reveal {fmtLatency(view.avgLatencySeconds)}
+                  {view.avgCallbackGasEfficiency !== null &&
+                  view.avgCallbackGasEfficiency !== undefined ? (
+                    <>
+                      {" "}· <Gauge className="inline h-3 w-3 text-[#4FD1C5]" aria-hidden />{" "}
+                      {fmtPct(view.avgCallbackGasEfficiency)} gas
+                    </>
+                  ) : null}
+                </span>
+              </>
+            }
           />
         </div>
       </section>
@@ -480,7 +638,13 @@ function EntropyDashboardInner() {
           title="Activity over time"
           description="Requests, fees, and reveal latency per time bucket (UTC)."
         />
-        <div className={`${panelClass} p-4 sm:p-6`}>
+        <div className={`${panelClass} space-y-5 p-4 sm:p-6`}>
+          <ChainShareAndVersionStrip
+            rows={rows}
+            byVersion={view.byVersion}
+            selectedChainId={activeChainId}
+            onSelectChain={setChainId}
+          />
           <EntropyTimeSeriesChart series={summary.series} chainId={activeChainId} />
         </div>
       </section>
@@ -527,7 +691,7 @@ function EntropyDashboardInner() {
         />
       </section>
 
-      <Methodology status={chainsStatus} rows={rows} nowMs={nowMs} />
+      <Methodology nativePricesUsd={nativePricesUsd} rows={rows} nowMs={nowMs} />
     </div>
   );
 }
@@ -537,11 +701,13 @@ function EntropyDashboardInner() {
 // ---------------------------------------------------------------------------
 
 function Methodology({
-  status,
+  nativePricesUsd,
   rows,
   nowMs,
 }: {
-  status: EntropyChainsStatusResponse | undefined;
+  nativePricesUsd:
+    | Record<string, { usd: number; source: string; updatedAt: number }>
+    | undefined;
   rows: EntropyChainRow[];
   nowMs: number;
 }) {
@@ -553,7 +719,7 @@ function Methodology({
       r.status === "deprecated_upstream" ||
       r.lastError !== null,
   );
-  const prices = Object.entries(status?.nativePricesUsd ?? {});
+  const prices = Object.entries(nativePricesUsd ?? {});
 
   return (
     <details
@@ -599,7 +765,17 @@ function Methodology({
               <strong className="font-medium text-[#F3F1EC]">Fulfillment rate</strong> is revealed requests over
               all tracked requests (pending ones count until revealed); <strong className="font-medium text-[#F3F1EC]">callback ok</strong> is
               successful callbacks over revealed requests. Failed callbacks still reveal the random number — the
-              consumer contract reverted.
+              consumer contract reverted. Fee totals can be cross-verified independently against{" "}
+              <a
+                href="https://defillama.com/protocol/fees/pyth-entropy"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[#8CE6DD] underline decoration-[#4FD1C5]/40 underline-offset-2 hover:text-[#4FD1C5]"
+              >
+                DefiLlama Pyth Entropy Fees
+              </a>
+              ; Sightline focuses on operational reliability, callback gas efficiency, dApp health, and live protocol
+              version migration.
             </p>
           </section>
           <section className="space-y-2" aria-labelledby="entropy-retention">

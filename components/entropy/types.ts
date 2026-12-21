@@ -28,6 +28,8 @@ export interface EntropyChainMetrics {
   daoRevenueUsd: number;
   providerFeesUsd: number;
   avgLatencySeconds: number | null;
+  avgCallbackGasUsed?: number | null;
+  avgCallbackGasEfficiency?: number | null;
   byVersion: Record<string, number>;
 }
 
@@ -36,12 +38,22 @@ export interface EntropySummaryResponse {
   computedAt: number;
   trackedSince: number | null;
   tapeMode: "lean" | "full";
+  syncMeta?: {
+    syncEnabled: boolean;
+    lastGlobalSyncAt: number | null;
+    lastRegistryCheckAt: number | null;
+    nativePricesUsd: Record<
+      string,
+      { usd: number; source: string; updatedAt: number }
+    >;
+  };
   totals: EntropyChainMetrics & {
     pending: number;
     fulfillmentRate: number | null;
     callbackSuccessRate: number | null;
     activeChains: number;
     uniqueConsumers: number;
+    uniqueConsumersCapped?: boolean;
     allTimeOnChainRequests: number;
   };
   series: Array<{
@@ -54,6 +66,8 @@ export interface EntropySummaryResponse {
     daoRevenueUsd: number;
     providerFeesUsd: number;
     avgLatencySeconds: number | null;
+    avgCallbackGasUsed?: number | null;
+    avgCallbackGasEfficiency?: number | null;
     byVersion: Record<string, number>;
     byChain: Record<string, EntropyChainMetrics>;
   }>;
@@ -186,6 +200,8 @@ export const EMPTY_METRICS: EntropyChainMetrics & { pending: number } = {
   daoRevenueUsd: 0,
   providerFeesUsd: 0,
   avgLatencySeconds: null,
+  avgCallbackGasUsed: null,
+  avgCallbackGasEfficiency: null,
   byVersion: {},
 };
 

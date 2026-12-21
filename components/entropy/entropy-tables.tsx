@@ -245,12 +245,26 @@ export function ChainBreakdownTable({
                   </span>
                 </td>
                 <td className={cn(tdClass, "font-data text-right tabular-nums text-[#F3F1EC]")}>
-                  {fmtUsd(m.totalFeesUsd)}
-                  <span className="text-[#6E7687]"> / </span>
-                  <span className="text-[#F5D58E]">{fmtUsd(m.daoRevenueUsd)}</span>
+                  <div>
+                    {fmtUsd(m.totalFeesUsd)}
+                    <span className="text-[#6E7687]"> / </span>
+                    <span className="text-[#F5D58E]">{fmtUsd(m.daoRevenueUsd)}</span>
+                  </div>
+                  {m.requests > 0 ? (
+                    <div className="mt-0.5 text-[10px] text-[#6E7687]">
+                      {fmtUsd((m.totalFeesUsd / m.requests) * 1000)}/1k
+                      {m.totalFeesUsd > 0 ? ` · DAO ${fmtPct(m.daoRevenueUsd / m.totalFeesUsd)}` : ""}
+                    </div>
+                  ) : null}
                 </td>
                 <td className={cn(tdClass, "font-data text-right tabular-nums text-[#A6ADBC]")}>
-                  {fmtLatency(m.avgLatencySeconds)}
+                  <div>{fmtLatency(m.avgLatencySeconds)}</div>
+                  {m.avgCallbackGasEfficiency !== null &&
+                  m.avgCallbackGasEfficiency !== undefined ? (
+                    <div className="mt-0.5 text-[10px] text-[#6E7687]">
+                      {fmtPct(m.avgCallbackGasEfficiency)} gas
+                    </div>
+                  ) : null}
                 </td>
                 <td className={cn(tdClass, "font-data whitespace-nowrap text-[11px] text-[#A6ADBC]")} title={row.lastError ?? undefined}>
                   {row.lastError ? <span className="text-[#FDA4AF]">error · </span> : null}
@@ -296,16 +310,29 @@ export function TopConsumersTable({
           <th className={thClass}>Chain</th>
           <th className={thClass}>Consumer contract</th>
           <th className={cn(thClass, "text-right")}>Requests</th>
+          <th className={cn(thClass, "text-right")}>Health</th>
           <th className={cn(thClass, "text-right")}>Callback failed</th>
-          <th className={cn(thClass, "text-right")}>Fees</th>
+          <th className={cn(thClass, "text-right")}>Fees / avg req</th>
           <th className={thClass}>Last seen</th>
         </tr>
       </thead>
       <tbody className="divide-y divide-[rgba(232,236,244,0.06)]">
         {consumers.length === 0 ? (
-          <EmptyRow colSpan={7}>No consumer activity tracked for this selection yet.</EmptyRow>
+          <EmptyRow colSpan={8}>No consumer activity tracked for this selection yet.</EmptyRow>
         ) : (
-          consumers.map((c, index) => (
+          consumers.map((c, index) => {
+            const revealed = c.fulfilled + c.callbackFailed;
+            const okRate = revealed > 0 ? c.fulfilled / revealed : null;
+            const tone: "teal" | "brass" | "rose" | "slate" =
+              okRate === null
+                ? "slate"
+                : okRate >= 0.99
+                  ? "teal"
+                  : okRate >= 0.95
+                    ? "brass"
+                    : "rose";
+            const avgFee = c.requests > 0 ? c.feesUsd / c.requests : null;
+            return (
             <tr key={`${c.chainId}:${c.consumer}`} className="transition-colors hover:bg-[#1B202A]/50">
               <td className={cn(tdClass, "font-data text-[11px] tabular-nums text-[#6E7687]")}>{index + 1}</td>
               <td className={tdClass}>
@@ -327,15 +354,26 @@ export function TopConsumersTable({
                 </div>
               </td>
               <td className={cn(tdClass, "font-data text-right tabular-nums text-[#F3F1EC]")}>{fmtInt(c.requests)}</td>
+              <td className={cn(tdClass, "text-right")}>
+                <Pill tone={tone} title={`${fmtInt(c.fulfilled)} succeeded / ${fmtInt(revealed)} revealed`}>
+                  {okRate !== null ? fmtPct(okRate) : "—"}
+                </Pill>
+              </td>
               <td className={cn(tdClass, "font-data text-right tabular-nums", c.callbackFailed > 0 ? "text-[#FDA4AF]" : "text-[#6E7687]")}>
                 {fmtInt(c.callbackFailed)}
               </td>
-              <td className={cn(tdClass, "font-data text-right tabular-nums text-[#F3F1EC]")}>{fmtUsd(c.feesUsd)}</td>
+              <td className={cn(tdClass, "font-data text-right tabular-nums text-[#F3F1EC]")}>
+                <div>{fmtUsd(c.feesUsd)}</div>
+                {avgFee !== null ? (
+                  <div className="mt-0.5 text-[10px] text-[#6E7687]">{fmtUsd(avgFee)}/req</div>
+                ) : null}
+              </td>
               <td className={cn(tdClass, "font-data whitespace-nowrap text-[11px] text-[#A6ADBC]")} title={`${fmtUtcDateTime(c.lastSeenAt)} UTC`}>
                 {fmtRelative(c.lastSeenAt, nowMs)}
               </td>
             </tr>
-          ))
+            );
+          })
         )}
       </tbody>
     </TableShell>
