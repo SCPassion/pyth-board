@@ -36,12 +36,14 @@ export function AppLayout({ children }: AppLayoutProps) {
               ? "growth"
               : pathname.startsWith("/activity")
                 ? "activity"
-                : pathname.startsWith("/about") ||
-                    pathname.startsWith("/terms") ||
-                    pathname.startsWith("/privacy") ||
-                    pathname.startsWith("/licenses")
-                  ? "about"
-                  : "dashboard";
+                : pathname.startsWith("/entropy")
+                  ? "entropy"
+                  : pathname.startsWith("/about") ||
+                      pathname.startsWith("/terms") ||
+                      pathname.startsWith("/privacy") ||
+                      pathname.startsWith("/licenses")
+                    ? "about"
+                    : "dashboard";
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isLoading] = useState(false);
   const [isRefreshingWallets, setIsRefreshingWallets] = useState(false);

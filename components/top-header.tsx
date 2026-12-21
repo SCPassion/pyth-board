@@ -67,15 +67,17 @@ export function TopHeader({
               ? "Growth"
               : pathname.startsWith("/activity")
                 ? "Trading Activity"
-                : pathname.startsWith("/about")
-                  ? "About"
-                  : pathname.startsWith("/terms")
-                    ? "Terms of Use"
-                    : pathname.startsWith("/privacy")
-                      ? "Privacy Policy"
-                      : pathname.startsWith("/licenses")
-                        ? "Third-Party Licenses"
-                        : "Sightline";
+                : pathname.startsWith("/entropy")
+                  ? "Entropy"
+                  : pathname.startsWith("/about")
+                    ? "About"
+                    : pathname.startsWith("/terms")
+                      ? "Terms of Use"
+                      : pathname.startsWith("/privacy")
+                        ? "Privacy Policy"
+                        : pathname.startsWith("/licenses")
+                          ? "Third-Party Licenses"
+                          : "Sightline";
 
   const walletRefreshStatus =
     walletRefreshError

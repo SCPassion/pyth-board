@@ -3,6 +3,7 @@ import {
   Activity,
   BriefcaseBusiness,
   Building2,
+  Dices,
   Info,
   LayoutDashboard,
   Wallet,
@@ -23,5 +24,6 @@ export const navItems: NavItem[] = [
   { href: "/revenue", label: "Protocol Revenue", icon: BriefcaseBusiness },
   { href: "/growth", label: "Growth", icon: TrendingUp },
   { href: "/activity", label: "Trading Activity", icon: Activity },
+  { href: "/entropy", label: "Entropy", icon: Dices },
   { href: "/about", label: "About", icon: Info },
 ];

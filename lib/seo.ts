@@ -131,6 +131,24 @@ export const SEO_PAGES = {
       "PYTH buy sell flow",
     ],
   },
+  "/entropy": {
+    title: "Pyth Entropy On-Chain Randomness & Usage | Sightline",
+    description:
+      "Track Pyth Entropy on-chain randomness requests, fulfillment rates, callback failures, fees, and active consumers across 13 EVM mainnets on Sightline.",
+    index: true,
+    breadcrumbLabel: "Entropy",
+    changeFrequency: "daily" as const,
+    priority: 0.9,
+    keywords: [
+      "Sightline",
+      "Pyth Entropy",
+      "on-chain randomness",
+      "Pyth Entropy dashboard",
+      "Entropy EVM chains",
+      "verifiable randomness",
+      "Pyth Entropy fees",
+    ],
+  },
   "/terms": {
     title: "Terms of Use | Sightline by SCPTech",
     description:

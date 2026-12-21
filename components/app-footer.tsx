@@ -8,6 +8,8 @@ const attributionLinks = [
   { label: "GeckoTerminal", href: "https://www.geckoterminal.com/" },
   { label: "DexScreener", href: "https://dexscreener.com/" },
   { label: "DeFiLlama", href: "https://defillama.com/" },
+  { label: "Pyth Entropy", href: "https://entropy-explorer.pyth.network/" },
+  { label: "dRPC", href: "https://drpc.org/" },
 ] as const;
 
 export function AppFooter({ className }: { className?: string }) {
