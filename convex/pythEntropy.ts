@@ -1,0 +1,1930 @@
+import { v } from "convex/values";
+import {
+  internalMutation,
+  internalQuery,
+  query,
+  type MutationCtx,
+} from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
+import { getEntropyExplorerUrl } from "../lib/entropy";
+
+export const HOUR_MS = 3_600_000;
+export const DAY_MS = 24 * HOUR_MS;
+export const SLA_UNFULFILLED_MS = 10 * 60_000;
+export const LEAN_FULFILLED_CAP_PER_TICK = 25;
+export const MAX_RECENT_REQUESTS_LIMIT = 100;
+export const DEFAULT_RECENT_REQUESTS_LIMIT = 50;
+export const MAX_TOP_CONSUMERS = 50;
+export const MAX_PENDING_SCAN = 500;
+export const MAX_CHAINS_SCAN = 100;
+
+export const ENTROPY_WINDOWS = ["24h", "7d", "30d", "all"] as const;
+export type EntropyWindow = (typeof ENTROPY_WINDOWS)[number];
+
+export type EntropyChainStatusKind =
+  | "active"
+  | "paused"
+  | "discovered"
+  | "deprecated_upstream"
+  | "error";
+
+export type EntropyRequestStatus =
+  | "fulfilled"
+  | "callback_failed"
+  | "pending"
+  | "unfulfilled";
+
+export type EntropyTapeMode = "lean" | "full";
+
+export interface EntropyChainMetrics {
+  requests: number;
+  fulfilled: number;
+  callbackFailed: number;
+  unfulfilled: number;
+  totalFeesUsd: number;
+  daoRevenueUsd: number;
+  providerFeesUsd: number;
+  avgLatencySeconds: number | null;
+  byVersion: Record<string, number>;
+}
+
+export interface EntropyRollupBucket {
+  requests: number;
+  fulfilled: number;
+  callbackFailed: number;
+  unfulfilled: number;
+  totalFeesNative: number;
+  totalFeesUsd: number;
+  daoRevenueNative: number;
+  daoRevenueUsd: number;
+  providerFeesUsd: number;
+  latencySum: number;
+  latencyCount: number;
+  byVersion: Record<string, number>;
+}
+
+export interface EntropyProviderState {
+  lastAccruedFeesWei: string;
+  lastSequenceNumber: string;
+  feeConfigWei?: string;
+}
+
+export interface EntropySummaryResponse {
+  window: EntropyWindow;
+  computedAt: number;
+  trackedSince: number | null;
+  tapeMode: EntropyTapeMode;
+  totals: EntropyChainMetrics & {
+    pending: number;
+    fulfillmentRate: number | null;
+    callbackSuccessRate: number | null;
+    activeChains: number;
+    uniqueConsumers: number;
+    allTimeOnChainRequests: number;
+  };
+  series: Array<{
+    timestamp: number;
+    requests: number;
+    fulfilled: number;
+    callbackFailed: number;
+    unfulfilled: number;
+    totalFeesUsd: number;
+    daoRevenueUsd: number;
+    providerFeesUsd: number;
+    avgLatencySeconds: number | null;
+    byVersion: Record<string, number>;
+    byChain: Record<string, EntropyChainMetrics>;
+  }>;
+  chains: Array<
+    EntropyChainMetrics & {
+      chainId: number;
+      slug: string;
+      name: string;
+      nativeSymbol: string;
+      tier: 1 | 2 | 3;
+      active: boolean;
+      status: EntropyChainStatusKind;
+      deprecated: boolean;
+      pending: number;
+      totalFeesNative: number;
+      daoRevenueNative: number;
+      onChainSequenceNumber: number;
+      trackedSince: number | null;
+      lastSyncedAt: number | null;
+      lastSyncedBlock: number | null;
+      lastError: string | null;
+      upgradeDetectedAt: number | null;
+      latestImplementation: string | null;
+      sequenceGapDetected: boolean;
+      explorerBaseUrl: string;
+      entropyExplorerChainName: string;
+    }
+  >;
+  topConsumers: Array<{
+    chainId: number;
+    chainName: string;
+    nativeSymbol: string;
+    consumer: string;
+    requests: number;
+    fulfilled: number;
+    callbackFailed: number;
+    feesUsd: number;
+    lastSeenAt: number;
+    explorerBaseUrl: string;
+  }>;
+}
+
+export interface EntropyRecentRequestItem {
+  dedupKey: string;
+  chainId: number;
+  chainName: string;
+  nativeSymbol: string;
+  provider: string;
+  consumer: string;
+  sequenceNumber: string;
+  protocolVersion: string;
+  status: EntropyRequestStatus;
+  requestTxHash: string;
+  requestBlock: number;
+  requestTime: number;
+  revealTxHash: string | null;
+  revealBlock: number | null;
+  revealTime: number | null;
+  latencySeconds: number | null;
+  gasLimit: number | null;
+  callbackGasUsed: number | null;
+  feeUsd: number | null;
+  explorerBaseUrl: string;
+  entropyExplorerUrl: string;
+}
+
+export interface EntropyChainsStatusResponse {
+  syncEnabled: boolean;
+  tapeMode: EntropyTapeMode;
+  lastGlobalSyncAt: number | null;
+  lastRegistryCheckAt: number | null;
+  nativePricesUsd: Record<
+    string,
+    { usd: number; source: string; updatedAt: number }
+  >;
+  chains: Array<{
+    chainId: number;
+    slug: string;
+    name: string;
+    nativeSymbol: string;
+    tier: 1 | 2 | 3;
+    active: boolean;
+    status: EntropyChainStatusKind;
+    deprecated: boolean;
+    contractAddresses: string[];
+    drpcSlug: string;
+    lastSyncedAt: number | null;
+    lastSyncedBlock: number | null;
+    onChainSequenceNumber: number;
+    trackedSince: number | null;
+    lastError: string | null;
+    upgradeDetectedAt: number | null;
+    latestImplementation: string | null;
+    sequenceGapDetected: boolean;
+    explorerBaseUrl: string;
+    entropyExplorerChainName: string;
+  }>;
+}
+
+export const entropyWindowValidator = v.union(
+  v.literal("24h"),
+  v.literal("7d"),
+  v.literal("30d"),
+  v.literal("all"),
+);
+
+export const entropyChainStatusValidator = v.union(
+  v.literal("active"),
+  v.literal("paused"),
+  v.literal("discovered"),
+  v.literal("deprecated_upstream"),
+  v.literal("error"),
+);
+
+export const entropyRequestStatusValidator = v.union(
+  v.literal("fulfilled"),
+  v.literal("callback_failed"),
+  v.literal("pending"),
+  v.literal("unfulfilled"),
+);
+
+export const entropyTierValidator = v.union(
+  v.literal(1),
+  v.literal(2),
+  v.literal(3),
+);
+
+export function getEntropyTapeMode(): EntropyTapeMode {
+  return process.env.PYTH_ENTROPY_TAPE_MODE === "full" ? "full" : "lean";
+}
+
+export function isEntropySyncEnabledEnv(): boolean {
+  return process.env.PYTH_ENTROPY_SYNC_ENABLED === "true";
+}
+
+export function makeEntropyDedupKey(
+  chainId: number,
+  provider: string,
+  sequenceNumber: string,
+): string {
+  return `${chainId}:${provider.toLowerCase()}:${sequenceNumber}`;
+}
+
+export function hourStart(timestampMs: number): number {
+  return Math.floor(timestampMs / HOUR_MS) * HOUR_MS;
+}
+
+export function dayStart(timestampMs: number): number {
+  return Math.floor(timestampMs / DAY_MS) * DAY_MS;
+}
+
+export function monthStart(timestampMs: number): number {
+  const d = new Date(timestampMs);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+}
+
+export function emptyRollupBucket(): EntropyRollupBucket {
+  return {
+    requests: 0,
+    fulfilled: 0,
+    callbackFailed: 0,
+    unfulfilled: 0,
+    totalFeesNative: 0,
+    totalFeesUsd: 0,
+    daoRevenueNative: 0,
+    daoRevenueUsd: 0,
+    providerFeesUsd: 0,
+    latencySum: 0,
+    latencyCount: 0,
+    byVersion: {},
+  };
+}
+
+export function parseByChainJson(
+  raw: string | undefined,
+): Record<string, EntropyRollupBucket> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const out: Record<string, EntropyRollupBucket> = {};
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!val || typeof val !== "object") continue;
+      const b = val as Partial<EntropyRollupBucket>;
+      out[key] = {
+        requests: Number(b.requests ?? 0),
+        fulfilled: Number(b.fulfilled ?? 0),
+        callbackFailed: Number(b.callbackFailed ?? 0),
+        unfulfilled: Number(b.unfulfilled ?? 0),
+        totalFeesNative: Number(b.totalFeesNative ?? 0),
+        totalFeesUsd: Number(b.totalFeesUsd ?? 0),
+        daoRevenueNative: Number(b.daoRevenueNative ?? 0),
+        daoRevenueUsd: Number(b.daoRevenueUsd ?? 0),
+        providerFeesUsd: Number(b.providerFeesUsd ?? 0),
+        latencySum: Number(b.latencySum ?? 0),
+        latencyCount: Number(b.latencyCount ?? 0),
+        byVersion:
+          b.byVersion && typeof b.byVersion === "object"
+            ? { ...b.byVersion }
+            : {},
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function parseProvidersJson(
+  raw: string | undefined,
+): Record<string, EntropyProviderState> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    return parsed as Record<string, EntropyProviderState>;
+  } catch {
+    return {};
+  }
+}
+
+export function parseSummaryCacheIdsJson(
+  raw: string | undefined,
+): Partial<Record<EntropyWindow, Id<"pythEntropySummaryCache">>> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    return parsed as Partial<
+      Record<EntropyWindow, Id<"pythEntropySummaryCache">>
+    >;
+  } catch {
+    return {};
+  }
+}
+
+export function parseNativePricesJson(
+  raw: string | undefined,
+): Record<string, { usd: number; source: string; updatedAt: number }> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    return parsed as Record<
+      string,
+      { usd: number; source: string; updatedAt: number }
+    >;
+  } catch {
+    return {};
+  }
+}
+
+function mergeRollupBucket(
+  target: EntropyRollupBucket,
+  delta: Partial<EntropyRollupBucket>,
+): void {
+  target.requests = Math.max(0, target.requests + (delta.requests ?? 0));
+  target.fulfilled = Math.max(0, target.fulfilled + (delta.fulfilled ?? 0));
+  target.callbackFailed = Math.max(
+    0,
+    target.callbackFailed + (delta.callbackFailed ?? 0),
+  );
+  target.unfulfilled = Math.max(
+    0,
+    target.unfulfilled + (delta.unfulfilled ?? 0),
+  );
+  target.totalFeesNative = Math.max(
+    0,
+    target.totalFeesNative + (delta.totalFeesNative ?? 0),
+  );
+  target.totalFeesUsd = Math.max(
+    0,
+    target.totalFeesUsd + (delta.totalFeesUsd ?? 0),
+  );
+  // Never clamp DAO revenue to 0 on withdrawal events; only guard against negative totals.
+  target.daoRevenueNative = target.daoRevenueNative + (delta.daoRevenueNative ?? 0);
+  target.daoRevenueUsd = target.daoRevenueUsd + (delta.daoRevenueUsd ?? 0);
+  target.providerFeesUsd = Math.max(
+    0,
+    target.providerFeesUsd + (delta.providerFeesUsd ?? 0),
+  );
+  target.latencySum = Math.max(0, target.latencySum + (delta.latencySum ?? 0));
+  target.latencyCount = Math.max(
+    0,
+    target.latencyCount + (delta.latencyCount ?? 0),
+  );
+  if (delta.byVersion) {
+    for (const [ver, count] of Object.entries(delta.byVersion)) {
+      target.byVersion[ver] = (target.byVersion[ver] ?? 0) + count;
+    }
+  }
+}
+
+function bucketToMetrics(bucket: EntropyRollupBucket): EntropyChainMetrics {
+  return {
+    requests: bucket.requests,
+    fulfilled: bucket.fulfilled,
+    callbackFailed: bucket.callbackFailed,
+    unfulfilled: bucket.unfulfilled,
+    totalFeesUsd: bucket.totalFeesUsd,
+    daoRevenueUsd: bucket.daoRevenueUsd,
+    providerFeesUsd: bucket.providerFeesUsd,
+    avgLatencySeconds:
+      bucket.latencyCount > 0 ? bucket.latencySum / bucket.latencyCount : null,
+    byVersion: { ...bucket.byVersion },
+  };
+}
+
+export async function getOrInitEntropySyncState(ctx: MutationCtx) {
+  const existing = await ctx.db
+    .query("pythEntropySyncState")
+    .withIndex("by_key", (q) => q.eq("key", "main"))
+    .unique();
+  if (existing) return existing;
+  const id = await ctx.db.insert("pythEntropySyncState", { key: "main" });
+  return (await ctx.db.get(id))!;
+}
+
+interface ConsumerDelta {
+  chainId: number;
+  consumer: string;
+  dayStart: number;
+  requestCount: number;
+  fulfilledCount: number;
+  callbackFailedCount: number;
+  feesUsd: number;
+  lastSeenAt: number;
+}
+
+function accumulateRawDelta(
+  target: EntropyRollupBucket,
+  delta: Partial<EntropyRollupBucket>,
+): void {
+  target.requests += delta.requests ?? 0;
+  target.fulfilled += delta.fulfilled ?? 0;
+  target.callbackFailed += delta.callbackFailed ?? 0;
+  target.unfulfilled += delta.unfulfilled ?? 0;
+  target.totalFeesNative += delta.totalFeesNative ?? 0;
+  target.totalFeesUsd += delta.totalFeesUsd ?? 0;
+  target.daoRevenueNative += delta.daoRevenueNative ?? 0;
+  target.daoRevenueUsd += delta.daoRevenueUsd ?? 0;
+  target.providerFeesUsd += delta.providerFeesUsd ?? 0;
+  target.latencySum += delta.latencySum ?? 0;
+  target.latencyCount += delta.latencyCount ?? 0;
+  if (delta.byVersion) {
+    for (const [ver, count] of Object.entries(delta.byVersion)) {
+      target.byVersion[ver] = (target.byVersion[ver] ?? 0) + count;
+    }
+  }
+}
+
+function addRollupDelta(
+  map: Map<number, Record<string, EntropyRollupBucket>>,
+  bucketKey: number,
+  chainKey: string,
+  delta: Partial<EntropyRollupBucket>,
+): void {
+  let byChain = map.get(bucketKey);
+  if (!byChain) {
+    byChain = {};
+    map.set(bucketKey, byChain);
+  }
+  const bucket = byChain[chainKey] ?? emptyRollupBucket();
+  accumulateRawDelta(bucket, delta);
+  byChain[chainKey] = bucket;
+}
+
+async function applyHourlyRollupDeltas(
+  ctx: MutationCtx,
+  deltas: Map<number, Record<string, EntropyRollupBucket>>,
+): Promise<void> {
+  for (const [bucketStart, byChainDelta] of deltas.entries()) {
+    const existing = await ctx.db
+      .query("pythEntropyHourlyRollups")
+      .withIndex("by_bucketStart", (q) => q.eq("bucketStart", bucketStart))
+      .unique();
+    const merged = parseByChainJson(existing?.byChainJson);
+    for (const [chainKey, delta] of Object.entries(byChainDelta)) {
+      const target = merged[chainKey] ?? emptyRollupBucket();
+      mergeRollupBucket(target, delta);
+      merged[chainKey] = target;
+    }
+    const serialized = JSON.stringify(merged);
+    if (existing) {
+      await ctx.db.patch(existing._id, { byChainJson: serialized });
+    } else {
+      await ctx.db.insert("pythEntropyHourlyRollups", {
+        bucketStart,
+        byChainJson: serialized,
+      });
+    }
+  }
+}
+
+async function applyDailyRollupDeltas(
+  ctx: MutationCtx,
+  deltas: Map<number, Record<string, EntropyRollupBucket>>,
+): Promise<void> {
+  for (const [dStart, byChainDelta] of deltas.entries()) {
+    const existing = await ctx.db
+      .query("pythEntropyDailyRollups")
+      .withIndex("by_dayStart", (q) => q.eq("dayStart", dStart))
+      .unique();
+    const merged = parseByChainJson(existing?.byChainJson);
+    for (const [chainKey, delta] of Object.entries(byChainDelta)) {
+      const target = merged[chainKey] ?? emptyRollupBucket();
+      mergeRollupBucket(target, delta);
+      merged[chainKey] = target;
+    }
+    const serialized = JSON.stringify(merged);
+    if (existing) {
+      await ctx.db.patch(existing._id, { byChainJson: serialized });
+    } else {
+      await ctx.db.insert("pythEntropyDailyRollups", {
+        dayStart: dStart,
+        byChainJson: serialized,
+      });
+    }
+  }
+}
+
+async function applyMonthlyRollupDeltas(
+  ctx: MutationCtx,
+  deltas: Map<number, Record<string, EntropyRollupBucket>>,
+): Promise<void> {
+  for (const [mStart, byChainDelta] of deltas.entries()) {
+    const existing = await ctx.db
+      .query("pythEntropyMonthlyRollups")
+      .withIndex("by_monthStart", (q) => q.eq("monthStart", mStart))
+      .unique();
+    const merged = parseByChainJson(existing?.byChainJson);
+    for (const [chainKey, delta] of Object.entries(byChainDelta)) {
+      const target = merged[chainKey] ?? emptyRollupBucket();
+      mergeRollupBucket(target, delta);
+      merged[chainKey] = target;
+    }
+    const serialized = JSON.stringify(merged);
+    if (existing) {
+      await ctx.db.patch(existing._id, { byChainJson: serialized });
+    } else {
+      await ctx.db.insert("pythEntropyMonthlyRollups", {
+        monthStart: mStart,
+        byChainJson: serialized,
+      });
+    }
+  }
+}
+
+async function applyConsumerDeltas(
+  ctx: MutationCtx,
+  dailyDeltas: Map<string, ConsumerDelta>,
+): Promise<void> {
+  const allTimeDeltas = new Map<string, ConsumerDelta>();
+  for (const d of dailyDeltas.values()) {
+    const existingDaily = await ctx.db
+      .query("pythEntropyConsumerDailyBuckets")
+      .withIndex("by_chainId_and_consumer_and_dayStart", (q) =>
+        q
+          .eq("chainId", d.chainId)
+          .eq("consumer", d.consumer)
+          .eq("dayStart", d.dayStart),
+      )
+      .unique();
+    if (existingDaily) {
+      await ctx.db.patch(existingDaily._id, {
+        requestCount: Math.max(0, existingDaily.requestCount + d.requestCount),
+        fulfilledCount: Math.max(
+          0,
+          existingDaily.fulfilledCount + d.fulfilledCount,
+        ),
+        callbackFailedCount: Math.max(
+          0,
+          existingDaily.callbackFailedCount + d.callbackFailedCount,
+        ),
+        feesUsd: Math.max(0, existingDaily.feesUsd + d.feesUsd),
+        lastSeenAt: Math.max(existingDaily.lastSeenAt, d.lastSeenAt),
+      });
+    } else if (
+      d.requestCount > 0 ||
+      d.fulfilledCount > 0 ||
+      d.callbackFailedCount > 0
+    ) {
+      await ctx.db.insert("pythEntropyConsumerDailyBuckets", {
+        dayStart: d.dayStart,
+        chainId: d.chainId,
+        consumer: d.consumer,
+        requestCount: Math.max(0, d.requestCount),
+        fulfilledCount: Math.max(0, d.fulfilledCount),
+        callbackFailedCount: Math.max(0, d.callbackFailedCount),
+        feesUsd: Math.max(0, d.feesUsd),
+        lastSeenAt: d.lastSeenAt,
+      });
+    }
+
+    const allKey = `${d.chainId}:${d.consumer}`;
+    const agg = allTimeDeltas.get(allKey) ?? {
+      chainId: d.chainId,
+      consumer: d.consumer,
+      dayStart: 0,
+      requestCount: 0,
+      fulfilledCount: 0,
+      callbackFailedCount: 0,
+      feesUsd: 0,
+      lastSeenAt: d.lastSeenAt,
+    };
+    agg.requestCount += d.requestCount;
+    agg.fulfilledCount += d.fulfilledCount;
+    agg.callbackFailedCount += d.callbackFailedCount;
+    agg.feesUsd += d.feesUsd;
+    agg.lastSeenAt = Math.max(agg.lastSeenAt, d.lastSeenAt);
+    allTimeDeltas.set(allKey, agg);
+  }
+
+  for (const d of allTimeDeltas.values()) {
+    const existingAll = await ctx.db
+      .query("pythEntropyConsumerAllTime")
+      .withIndex("by_chainId_and_consumer", (q) =>
+        q.eq("chainId", d.chainId).eq("consumer", d.consumer),
+      )
+      .unique();
+    if (existingAll) {
+      await ctx.db.patch(existingAll._id, {
+        requestCount: Math.max(0, existingAll.requestCount + d.requestCount),
+        fulfilledCount: Math.max(
+          0,
+          existingAll.fulfilledCount + d.fulfilledCount,
+        ),
+        callbackFailedCount: Math.max(
+          0,
+          existingAll.callbackFailedCount + d.callbackFailedCount,
+        ),
+        feesUsd: Math.max(0, existingAll.feesUsd + d.feesUsd),
+        lastSeenAt: Math.max(existingAll.lastSeenAt, d.lastSeenAt),
+      });
+    } else if (
+      d.requestCount > 0 ||
+      d.fulfilledCount > 0 ||
+      d.callbackFailedCount > 0
+    ) {
+      await ctx.db.insert("pythEntropyConsumerAllTime", {
+        chainId: d.chainId,
+        consumer: d.consumer,
+        requestCount: Math.max(0, d.requestCount),
+        fulfilledCount: Math.max(0, d.fulfilledCount),
+        callbackFailedCount: Math.max(0, d.callbackFailedCount),
+        feesUsd: Math.max(0, d.feesUsd),
+        lastSeenAt: d.lastSeenAt,
+      });
+    }
+  }
+}
+
+function addConsumerDelta(
+  map: Map<string, ConsumerDelta>,
+  chainId: number,
+  consumer: string,
+  timestampMs: number,
+  delta: {
+    requestCount?: number;
+    fulfilledCount?: number;
+    callbackFailedCount?: number;
+    feesUsd?: number;
+    lastSeenAt?: number;
+  },
+): void {
+  const normalized = consumer.toLowerCase();
+  const dStart = dayStart(timestampMs);
+  const key = `${chainId}:${normalized}:${dStart}`;
+  const entry = map.get(key) ?? {
+    chainId,
+    consumer: normalized,
+    dayStart: dStart,
+    requestCount: 0,
+    fulfilledCount: 0,
+    callbackFailedCount: 0,
+    feesUsd: 0,
+    lastSeenAt: timestampMs,
+  };
+  entry.requestCount += delta.requestCount ?? 0;
+  entry.fulfilledCount += delta.fulfilledCount ?? 0;
+  entry.callbackFailedCount += delta.callbackFailedCount ?? 0;
+  entry.feesUsd += delta.feesUsd ?? 0;
+  entry.lastSeenAt = Math.max(entry.lastSeenAt, delta.lastSeenAt ?? timestampMs);
+  map.set(key, entry);
+}
+
+// ---------------------------------------------------------------------------
+// Public Queries (matching Wave 2 Shared Contract #18 identically)
+// ---------------------------------------------------------------------------
+
+export const getSummary = query({
+  args: { window: entropyWindowValidator },
+  handler: async (ctx, args): Promise<EntropySummaryResponse | null> => {
+    const doc = await ctx.db
+      .query("pythEntropySummaryCache")
+      .withIndex("by_key", (q) => q.eq("key", args.window))
+      .unique();
+    if (!doc) return null;
+    try {
+      return JSON.parse(doc.payloadJson) as EntropySummaryResponse;
+    } catch {
+      return null;
+    }
+  },
+});
+
+export const getRecentRequests = query({
+  args: {
+    chainId: v.optional(v.number()),
+    status: v.optional(
+      v.union(
+        v.literal("all"),
+        v.literal("fulfilled"),
+        v.literal("callback_failed"),
+        v.literal("pending"),
+        v.literal("unfulfilled"),
+      ),
+    ),
+    limit: v.optional(v.number()),
+  },
+  handler: async (ctx, args): Promise<EntropyRecentRequestItem[]> => {
+    const limit = Math.min(
+      MAX_RECENT_REQUESTS_LIMIT,
+      Math.max(1, Math.floor(args.limit ?? DEFAULT_RECENT_REQUESTS_LIMIT)),
+    );
+    const statusFilter = args.status ?? "all";
+    const chainIdFilter = args.chainId;
+
+    let rows;
+    if (chainIdFilter !== undefined) {
+      const scanCap =
+        statusFilter !== "all" ? Math.min(300, limit * 4) : limit;
+      const fetched = await ctx.db
+        .query("pythEntropyRecentRequests")
+        .withIndex("by_chainId_and_requestTime", (q) =>
+          q.eq("chainId", chainIdFilter),
+        )
+        .order("desc")
+        .take(scanCap);
+      rows =
+        statusFilter === "all"
+          ? fetched
+          : fetched.filter((r) => r.status === statusFilter).slice(0, limit);
+    } else if (statusFilter !== "all") {
+      rows = await ctx.db
+        .query("pythEntropyRecentRequests")
+        .withIndex("by_status_and_requestTime", (q) =>
+          q.eq("status", statusFilter),
+        )
+        .order("desc")
+        .take(limit);
+    } else {
+      rows = await ctx.db
+        .query("pythEntropyRecentRequests")
+        .withIndex("by_requestTime")
+        .order("desc")
+        .take(limit);
+    }
+
+    const chains = await ctx.db
+      .query("pythEntropyChains")
+      .take(MAX_CHAINS_SCAN);
+    const chainById = new Map(chains.map((c) => [c.chainId, c]));
+
+    return rows.map((row) => {
+      const chain = chainById.get(row.chainId);
+      const chainName = chain?.name ?? `Chain ${row.chainId}`;
+      const nativeSymbol = chain?.nativeSymbol ?? "NATIVE";
+      const explorerBaseUrl = chain?.explorerBaseUrl ?? "";
+      const entropyExplorerChainName =
+        chain?.entropyExplorerChainName ?? String(row.chainId);
+      return {
+        dedupKey: row.dedupKey,
+        chainId: row.chainId,
+        chainName,
+        nativeSymbol,
+        provider: row.provider,
+        consumer: row.consumer,
+        sequenceNumber: row.sequenceNumber,
+        protocolVersion: row.protocolVersion,
+        status: row.status,
+        requestTxHash: row.requestTxHash,
+        requestBlock: row.requestBlock,
+        requestTime: row.requestTime,
+        revealTxHash: row.revealTxHash,
+        revealBlock: row.revealBlock,
+        revealTime: row.revealTime,
+        latencySeconds: row.latencySeconds,
+        gasLimit: row.gasLimit,
+        callbackGasUsed: row.callbackGasUsed,
+        feeUsd: row.feeUsd,
+        explorerBaseUrl,
+        entropyExplorerUrl: getEntropyExplorerUrl(
+          entropyExplorerChainName,
+          row.requestTxHash,
+        ),
+      };
+    });
+  },
+});
+
+export const getChainsStatus = query({
+  args: {},
+  handler: async (ctx): Promise<EntropyChainsStatusResponse> => {
+    const [syncState, chains] = await Promise.all([
+      ctx.db
+        .query("pythEntropySyncState")
+        .withIndex("by_key", (q) => q.eq("key", "main"))
+        .unique(),
+      ctx.db.query("pythEntropyChains").take(MAX_CHAINS_SCAN),
+    ]);
+
+    chains.sort(
+      (a, b) => a.tier - b.tier || a.name.localeCompare(b.name),
+    );
+
+    return {
+      syncEnabled: isEntropySyncEnabledEnv(),
+      tapeMode: getEntropyTapeMode(),
+      lastGlobalSyncAt: syncState?.lastGlobalSyncAt ?? null,
+      lastRegistryCheckAt: syncState?.lastRegistryCheckAt ?? null,
+      nativePricesUsd: parseNativePricesJson(syncState?.nativePricesUsdJson),
+      chains: chains.map((c) => ({
+        chainId: c.chainId,
+        slug: c.slug,
+        name: c.name,
+        nativeSymbol: c.nativeSymbol,
+        tier: c.tier,
+        active: c.active,
+        status: c.status,
+        deprecated: c.deprecated,
+        contractAddresses: c.contractAddresses,
+        drpcSlug: c.drpcSlug,
+        lastSyncedAt: c.lastSyncedAt ?? null,
+        lastSyncedBlock: c.lastSyncedBlock ?? null,
+        onChainSequenceNumber: c.onChainSequenceNumber,
+        trackedSince: c.trackedSince ?? null,
+        lastError: c.lastError ?? null,
+        upgradeDetectedAt: c.upgradeDetectedAt ?? null,
+        latestImplementation: c.latestImplementation ?? null,
+        sequenceGapDetected: Boolean(c.sequenceGapDetected),
+        explorerBaseUrl: c.explorerBaseUrl,
+        entropyExplorerChainName: c.entropyExplorerChainName,
+      })),
+    };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Internal Sync Support Queries & Lease Lock Mutations
+// ---------------------------------------------------------------------------
+
+export const getSyncContext = internalQuery({
+  args: {},
+  handler: async (ctx) => {
+    const [syncState, chains] = await Promise.all([
+      ctx.db
+        .query("pythEntropySyncState")
+        .withIndex("by_key", (q) => q.eq("key", "main"))
+        .unique(),
+      ctx.db.query("pythEntropyChains").take(MAX_CHAINS_SCAN),
+    ]);
+    return {
+      syncState,
+      chains,
+    };
+  },
+});
+
+export const getChainByChainId = internalQuery({
+  args: { chainId: v.number() },
+  handler: async (ctx, args) => {
+    return await ctx.db
+      .query("pythEntropyChains")
+      .withIndex("by_chainId", (q) => q.eq("chainId", args.chainId))
+      .unique();
+  },
+});
+
+export const acquireSyncLock = internalMutation({
+  args: {
+    runId: v.string(),
+    now: v.number(),
+    ttlMs: v.number(),
+  },
+  returns: v.object({
+    acquired: v.boolean(),
+    nativePricesUsdJson: v.optional(v.string()),
+    lastShortCacheRefreshAt: v.optional(v.number()),
+    lastConsumerRefreshAt: v.optional(v.number()),
+    last7dCacheRefreshAt: v.optional(v.number()),
+    lastLongCacheRefreshAt: v.optional(v.number()),
+  }),
+  handler: async (ctx, args) => {
+    const state = await getOrInitEntropySyncState(ctx);
+    if (
+      state.syncLockUntil &&
+      state.syncLockUntil > args.now &&
+      state.syncRunId !== args.runId
+    ) {
+      return { acquired: false };
+    }
+    await ctx.db.patch(state._id, {
+      syncLockUntil: args.now + args.ttlMs,
+      syncRunId: args.runId,
+    });
+    return {
+      acquired: true,
+      nativePricesUsdJson: state.nativePricesUsdJson,
+      lastShortCacheRefreshAt: state.lastShortCacheRefreshAt,
+      lastConsumerRefreshAt: state.lastConsumerRefreshAt,
+      last7dCacheRefreshAt: state.last7dCacheRefreshAt,
+      lastLongCacheRefreshAt: state.lastLongCacheRefreshAt,
+    };
+  },
+});
+
+export const releaseSyncLock = internalMutation({
+  args: {
+    runId: v.string(),
+    lastGlobalSyncAt: v.optional(v.number()),
+    nativePricesUsdJson: v.optional(v.string()),
+    lastError: v.optional(v.union(v.string(), v.null())),
+  },
+  handler: async (ctx, args) => {
+    const state = await getOrInitEntropySyncState(ctx);
+    const patch: Record<string, unknown> = {};
+    if (state.syncRunId === args.runId) {
+      patch.syncLockUntil = undefined;
+      patch.syncRunId = undefined;
+    }
+    if (args.lastGlobalSyncAt !== undefined) {
+      patch.lastGlobalSyncAt = args.lastGlobalSyncAt;
+    }
+    if (args.nativePricesUsdJson !== undefined) {
+      patch.nativePricesUsdJson = args.nativePricesUsdJson;
+    }
+    if (args.lastError !== undefined) {
+      patch.lastError = args.lastError === null ? undefined : args.lastError;
+    }
+    if (Object.keys(patch).length > 0) {
+      await ctx.db.patch(state._id, patch);
+    }
+  },
+});
+
+export const recordChainSyncError = internalMutation({
+  args: {
+    chainId: v.number(),
+    error: v.string(),
+    syncedAt: v.number(),
+    nextSyncAt: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const chain = await ctx.db
+      .query("pythEntropyChains")
+      .withIndex("by_chainId", (q) => q.eq("chainId", args.chainId))
+      .unique();
+    if (!chain) return;
+    await ctx.db.patch(chain._id, {
+      status: "error",
+      lastError: args.error.slice(0, 500),
+      lastSyncedAt: args.syncedAt,
+      nextSyncAt: args.nextSyncAt,
+    });
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Batched Idempotent Ingest Mutation (single DB transaction per chain tick)
+// ---------------------------------------------------------------------------
+
+const revealInputValidator = v.object({
+  revealTxHash: v.string(),
+  revealBlock: v.number(),
+  revealTime: v.number(),
+  latencySeconds: v.number(),
+  callbackFailed: v.boolean(),
+  callbackGasUsed: v.union(v.number(), v.null()),
+});
+
+const requestInputValidator = v.object({
+  dedupKey: v.string(),
+  provider: v.string(),
+  consumer: v.string(),
+  sequenceNumber: v.string(),
+  protocolVersion: v.string(),
+  requestTxHash: v.string(),
+  requestBlock: v.number(),
+  requestTime: v.number(),
+  gasLimit: v.union(v.number(), v.null()),
+  feeNative: v.number(),
+  feeUsd: v.number(),
+  daoFeeNative: v.number(),
+  daoFeeUsd: v.number(),
+  providerFeeUsd: v.number(),
+  reveal: v.optional(revealInputValidator),
+});
+
+const orphanRevealInputValidator = v.object({
+  dedupKey: v.string(),
+  provider: v.string(),
+  consumer: v.string(),
+  sequenceNumber: v.string(),
+  protocolVersion: v.string(),
+  revealTxHash: v.string(),
+  revealBlock: v.number(),
+  revealTime: v.number(),
+  callbackFailed: v.boolean(),
+  callbackGasUsed: v.union(v.number(), v.null()),
+});
+
+const rollupAdjustmentValidator = v.object({
+  bucketTime: v.number(),
+  totalFeesNativeDelta: v.optional(v.number()),
+  totalFeesUsdDelta: v.optional(v.number()),
+  daoRevenueNativeDelta: v.optional(v.number()),
+  daoRevenueUsdDelta: v.optional(v.number()),
+  providerFeesUsdDelta: v.optional(v.number()),
+});
+
+export const applyChainSyncBatch = internalMutation({
+  args: {
+    chainId: v.number(),
+    syncedAt: v.number(),
+    nextSyncAt: v.number(),
+    tapeMode: v.optional(v.union(v.literal("lean"), v.literal("full"))),
+    slaUnfulfilledMs: v.optional(v.number()),
+    cursor: v.optional(
+      v.object({
+        lastSyncedBlock: v.number(),
+        lastSyncedBlockHash: v.string(),
+        lastSyncedBlockTimestamp: v.number(),
+        trackedSince: v.optional(v.number()),
+      }),
+    ),
+    onChainState: v.optional(
+      v.object({
+        onChainSequenceNumber: v.optional(v.number()),
+        lastPythFeeWei: v.optional(v.string()),
+        lastAccruedPythFeesWei: v.optional(v.string()),
+        providersJson: v.optional(v.string()),
+        pendingReconcileFeeWei: v.optional(v.string()),
+        sequenceGapDetected: v.optional(v.boolean()),
+        upgradeDetectedAt: v.optional(v.number()),
+        latestImplementation: v.optional(v.string()),
+        lastError: v.optional(v.union(v.string(), v.null())),
+        status: v.optional(entropyChainStatusValidator),
+      }),
+    ),
+    requests: v.array(requestInputValidator),
+    orphanReveals: v.array(orphanRevealInputValidator),
+    rollupAdjustments: v.optional(v.array(rollupAdjustmentValidator)),
+  },
+  returns: v.object({
+    newRequests: v.number(),
+    resolvedPending: v.number(),
+    skippedDuplicates: v.number(),
+    tapeInserted: v.number(),
+    tapeUpdated: v.number(),
+  }),
+  handler: async (ctx, args) => {
+    const chain = await ctx.db
+      .query("pythEntropyChains")
+      .withIndex("by_chainId", (q) => q.eq("chainId", args.chainId))
+      .unique();
+    if (!chain) {
+      throw new Error(`Entropy chain ${args.chainId} not found`);
+    }
+
+    const tapeMode: EntropyTapeMode = args.tapeMode ?? getEntropyTapeMode();
+    const slaMs = args.slaUnfulfilledMs ?? SLA_UNFULFILLED_MS;
+    const chainKey = String(args.chainId);
+
+    // Deduplicate requests inside the same batch, preferring entries that include a reveal.
+    const dedupedRequestsMap = new Map<string, (typeof args.requests)[number]>();
+    for (const req of args.requests) {
+      const prev = dedupedRequestsMap.get(req.dedupKey);
+      if (!prev || (!prev.reveal && req.reveal)) {
+        dedupedRequestsMap.set(req.dedupKey, req);
+      }
+    }
+    const uniqueRequests = [...dedupedRequestsMap.values()];
+
+    // Pre-select latest 25 fulfilled requests for Lean Mode tape retention.
+    const keepFulfilledKeys = new Set<string>();
+    if (tapeMode === "lean") {
+      const fulfilledCandidates = uniqueRequests
+        .filter((r) => r.reveal && !r.reveal.callbackFailed)
+        .sort((a, b) => b.requestTime - a.requestTime || b.requestBlock - a.requestBlock);
+      for (const candidate of fulfilledCandidates.slice(
+        0,
+        LEAN_FULFILLED_CAP_PER_TICK,
+      )) {
+        keepFulfilledKeys.add(candidate.dedupKey);
+      }
+    }
+
+    const hourlyDeltas = new Map<number, Record<string, EntropyRollupBucket>>();
+    const dailyDeltas = new Map<number, Record<string, EntropyRollupBucket>>();
+    const monthlyDeltas = new Map<number, Record<string, EntropyRollupBucket>>();
+    const consumerDeltas = new Map<string, ConsumerDelta>();
+
+    const recordRollup = (
+      timestampMs: number,
+      delta: Partial<EntropyRollupBucket>,
+    ) => {
+      addRollupDelta(hourlyDeltas, hourStart(timestampMs), chainKey, delta);
+      addRollupDelta(dailyDeltas, dayStart(timestampMs), chainKey, delta);
+      addRollupDelta(monthlyDeltas, monthStart(timestampMs), chainKey, delta);
+    };
+
+    let newRequests = 0;
+    let resolvedPending = 0;
+    let skippedDuplicates = 0;
+    let tapeInserted = 0;
+    let tapeUpdated = 0;
+    let fulfilledTapeWritten = 0;
+
+    for (const req of uniqueRequests) {
+      const [existingRecent, existingPending] = await Promise.all([
+        ctx.db
+          .query("pythEntropyRecentRequests")
+          .withIndex("by_dedupKey", (q) => q.eq("dedupKey", req.dedupKey))
+          .unique(),
+        ctx.db
+          .query("pythEntropyPendingRequests")
+          .withIndex("by_dedupKey", (q) => q.eq("dedupKey", req.dedupKey))
+          .unique(),
+      ]);
+
+      // Already finalized -> idempotent skip.
+      if (
+        existingRecent &&
+        (existingRecent.status === "fulfilled" ||
+          existingRecent.status === "callback_failed")
+      ) {
+        skippedDuplicates += 1;
+        continue;
+      }
+
+      // Already pending from an earlier tick.
+      if (existingPending) {
+        if (!req.reveal) {
+          skippedDuplicates += 1;
+          continue;
+        }
+        const newStatus: EntropyRequestStatus = req.reveal.callbackFailed
+          ? "callback_failed"
+          : "fulfilled";
+        await ctx.db.delete(existingPending._id);
+        resolvedPending += 1;
+
+        recordRollup(existingPending.requestTime, {
+          fulfilled: newStatus === "fulfilled" ? 1 : 0,
+          callbackFailed: newStatus === "callback_failed" ? 1 : 0,
+          unfulfilled: existingPending.markedUnfulfilled ? -1 : 0,
+          latencySum: Math.max(0, req.reveal.latencySeconds),
+          latencyCount: 1,
+        });
+
+        addConsumerDelta(
+          consumerDeltas,
+          args.chainId,
+          existingPending.consumer,
+          existingPending.requestTime,
+          {
+            fulfilledCount: newStatus === "fulfilled" ? 1 : 0,
+            callbackFailedCount: newStatus === "callback_failed" ? 1 : 0,
+            lastSeenAt: req.reveal.revealTime,
+          },
+        );
+
+        if (existingRecent) {
+          await ctx.db.patch(existingRecent._id, {
+            status: newStatus,
+            revealTxHash: req.reveal.revealTxHash,
+            revealBlock: req.reveal.revealBlock,
+            revealTime: req.reveal.revealTime,
+            latencySeconds: Math.max(0, req.reveal.latencySeconds),
+            callbackGasUsed: req.reveal.callbackGasUsed,
+          });
+          tapeUpdated += 1;
+        } else if (
+          newStatus === "callback_failed" ||
+          tapeMode === "full" ||
+          (keepFulfilledKeys.has(req.dedupKey) &&
+            fulfilledTapeWritten < LEAN_FULFILLED_CAP_PER_TICK)
+        ) {
+          await ctx.db.insert("pythEntropyRecentRequests", {
+            dedupKey: req.dedupKey,
+            chainId: args.chainId,
+            provider: req.provider.toLowerCase(),
+            consumer: req.consumer.toLowerCase(),
+            sequenceNumber: req.sequenceNumber,
+            protocolVersion: req.protocolVersion,
+            status: newStatus,
+            requestTxHash: existingPending.requestTxHash,
+            requestBlock: existingPending.requestBlock,
+            requestTime: existingPending.requestTime,
+            revealTxHash: req.reveal.revealTxHash,
+            revealBlock: req.reveal.revealBlock,
+            revealTime: req.reveal.revealTime,
+            latencySeconds: Math.max(0, req.reveal.latencySeconds),
+            gasLimit: existingPending.gasLimit,
+            callbackGasUsed: req.reveal.callbackGasUsed,
+            feeUsd: existingPending.feeUsd,
+          });
+          tapeInserted += 1;
+          if (newStatus === "fulfilled") fulfilledTapeWritten += 1;
+        }
+        continue;
+      }
+
+      // Brand-new request.
+      newRequests += 1;
+      const isRevealed = Boolean(req.reveal);
+      const isCallbackFailed = Boolean(req.reveal?.callbackFailed);
+      const isOverSla = !isRevealed && args.syncedAt - req.requestTime >= slaMs;
+      const status: EntropyRequestStatus = isRevealed
+        ? isCallbackFailed
+          ? "callback_failed"
+          : "fulfilled"
+        : isOverSla
+          ? "unfulfilled"
+          : "pending";
+
+      recordRollup(req.requestTime, {
+        requests: 1,
+        fulfilled: status === "fulfilled" ? 1 : 0,
+        callbackFailed: status === "callback_failed" ? 1 : 0,
+        unfulfilled: status === "unfulfilled" ? 1 : 0,
+        totalFeesNative: req.feeNative,
+        totalFeesUsd: req.feeUsd,
+        daoRevenueNative: req.daoFeeNative,
+        daoRevenueUsd: req.daoFeeUsd,
+        providerFeesUsd: req.providerFeeUsd,
+        latencySum: req.reveal ? Math.max(0, req.reveal.latencySeconds) : 0,
+        latencyCount: req.reveal ? 1 : 0,
+        byVersion: { [req.protocolVersion]: 1 },
+      });
+
+      addConsumerDelta(
+        consumerDeltas,
+        args.chainId,
+        req.consumer,
+        req.requestTime,
+        {
+          requestCount: 1,
+          fulfilledCount: status === "fulfilled" ? 1 : 0,
+          callbackFailedCount: status === "callback_failed" ? 1 : 0,
+          feesUsd: req.feeUsd,
+          lastSeenAt: req.reveal?.revealTime ?? req.requestTime,
+        },
+      );
+
+      if (!isRevealed) {
+        await ctx.db.insert("pythEntropyPendingRequests", {
+          dedupKey: req.dedupKey,
+          chainId: args.chainId,
+          provider: req.provider.toLowerCase(),
+          consumer: req.consumer.toLowerCase(),
+          sequenceNumber: req.sequenceNumber,
+          protocolVersion: req.protocolVersion,
+          requestTxHash: req.requestTxHash,
+          requestBlock: req.requestBlock,
+          requestTime: req.requestTime,
+          gasLimit: req.gasLimit,
+          feeUsd: req.feeUsd,
+          feeNative: req.feeNative,
+          markedUnfulfilled: isOverSla,
+        });
+      }
+
+      const shouldWriteTape =
+        status !== "fulfilled" ||
+        tapeMode === "full" ||
+        (keepFulfilledKeys.has(req.dedupKey) &&
+          fulfilledTapeWritten < LEAN_FULFILLED_CAP_PER_TICK);
+
+      if (shouldWriteTape) {
+        if (existingRecent) {
+          await ctx.db.patch(existingRecent._id, {
+            status,
+            revealTxHash: req.reveal?.revealTxHash ?? null,
+            revealBlock: req.reveal?.revealBlock ?? null,
+            revealTime: req.reveal?.revealTime ?? null,
+            latencySeconds: req.reveal
+              ? Math.max(0, req.reveal.latencySeconds)
+              : null,
+            callbackGasUsed: req.reveal?.callbackGasUsed ?? null,
+          });
+          tapeUpdated += 1;
+        } else {
+          await ctx.db.insert("pythEntropyRecentRequests", {
+            dedupKey: req.dedupKey,
+            chainId: args.chainId,
+            provider: req.provider.toLowerCase(),
+            consumer: req.consumer.toLowerCase(),
+            sequenceNumber: req.sequenceNumber,
+            protocolVersion: req.protocolVersion,
+            status,
+            requestTxHash: req.requestTxHash,
+            requestBlock: req.requestBlock,
+            requestTime: req.requestTime,
+            revealTxHash: req.reveal?.revealTxHash ?? null,
+            revealBlock: req.reveal?.revealBlock ?? null,
+            revealTime: req.reveal?.revealTime ?? null,
+            latencySeconds: req.reveal
+              ? Math.max(0, req.reveal.latencySeconds)
+              : null,
+            gasLimit: req.gasLimit,
+            callbackGasUsed: req.reveal?.callbackGasUsed ?? null,
+            feeUsd: req.feeUsd,
+          });
+          tapeInserted += 1;
+          if (status === "fulfilled") fulfilledTapeWritten += 1;
+        }
+      }
+    }
+
+    // Cross-tick reveals matching previously stored pending requests.
+    const seenOrphanKeys = new Set<string>();
+    for (const orphan of args.orphanReveals) {
+      if (seenOrphanKeys.has(orphan.dedupKey)) continue;
+      seenOrphanKeys.add(orphan.dedupKey);
+      if (dedupedRequestsMap.has(orphan.dedupKey)) continue;
+
+      const [existingPending, existingRecent] = await Promise.all([
+        ctx.db
+          .query("pythEntropyPendingRequests")
+          .withIndex("by_dedupKey", (q) => q.eq("dedupKey", orphan.dedupKey))
+          .unique(),
+        ctx.db
+          .query("pythEntropyRecentRequests")
+          .withIndex("by_dedupKey", (q) => q.eq("dedupKey", orphan.dedupKey))
+          .unique(),
+      ]);
+
+      if (!existingPending) {
+        if (
+          existingRecent &&
+          (existingRecent.status === "fulfilled" ||
+            existingRecent.status === "callback_failed")
+        ) {
+          skippedDuplicates += 1;
+        }
+        continue;
+      }
+
+      const newStatus: EntropyRequestStatus = orphan.callbackFailed
+        ? "callback_failed"
+        : "fulfilled";
+      const latencySeconds = Math.max(
+        0,
+        (orphan.revealTime - existingPending.requestTime) / 1000,
+      );
+
+      await ctx.db.delete(existingPending._id);
+      resolvedPending += 1;
+
+      recordRollup(existingPending.requestTime, {
+        fulfilled: newStatus === "fulfilled" ? 1 : 0,
+        callbackFailed: newStatus === "callback_failed" ? 1 : 0,
+        unfulfilled: existingPending.markedUnfulfilled ? -1 : 0,
+        latencySum: latencySeconds,
+        latencyCount: 1,
+      });
+
+      addConsumerDelta(
+        consumerDeltas,
+        args.chainId,
+        existingPending.consumer,
+        existingPending.requestTime,
+        {
+          fulfilledCount: newStatus === "fulfilled" ? 1 : 0,
+          callbackFailedCount: newStatus === "callback_failed" ? 1 : 0,
+          lastSeenAt: orphan.revealTime,
+        },
+      );
+
+      if (existingRecent) {
+        await ctx.db.patch(existingRecent._id, {
+          status: newStatus,
+          revealTxHash: orphan.revealTxHash,
+          revealBlock: orphan.revealBlock,
+          revealTime: orphan.revealTime,
+          latencySeconds,
+          callbackGasUsed: orphan.callbackGasUsed,
+        });
+        tapeUpdated += 1;
+      } else if (
+        newStatus === "callback_failed" ||
+        tapeMode === "full" ||
+        fulfilledTapeWritten < LEAN_FULFILLED_CAP_PER_TICK
+      ) {
+        await ctx.db.insert("pythEntropyRecentRequests", {
+          dedupKey: orphan.dedupKey,
+          chainId: args.chainId,
+          provider: existingPending.provider,
+          consumer: existingPending.consumer,
+          sequenceNumber: existingPending.sequenceNumber,
+          protocolVersion: existingPending.protocolVersion,
+          status: newStatus,
+          requestTxHash: existingPending.requestTxHash,
+          requestBlock: existingPending.requestBlock,
+          requestTime: existingPending.requestTime,
+          revealTxHash: orphan.revealTxHash,
+          revealBlock: orphan.revealBlock,
+          revealTime: orphan.revealTime,
+          latencySeconds,
+          gasLimit: existingPending.gasLimit,
+          callbackGasUsed: orphan.callbackGasUsed,
+          feeUsd: existingPending.feeUsd,
+        });
+        tapeInserted += 1;
+        if (newStatus === "fulfilled") fulfilledTapeWritten += 1;
+      }
+    }
+
+    // Apply fee reconciliation / adjustment deltas (never clamping DAO revenue to 0 on withdrawals).
+    for (const adj of args.rollupAdjustments ?? []) {
+      recordRollup(adj.bucketTime, {
+        totalFeesNative: adj.totalFeesNativeDelta ?? 0,
+        totalFeesUsd: adj.totalFeesUsdDelta ?? 0,
+        daoRevenueNative: adj.daoRevenueNativeDelta ?? 0,
+        daoRevenueUsd: adj.daoRevenueUsdDelta ?? 0,
+        providerFeesUsd: adj.providerFeesUsdDelta ?? 0,
+      });
+    }
+
+    await Promise.all([
+      applyHourlyRollupDeltas(ctx, hourlyDeltas),
+      applyDailyRollupDeltas(ctx, dailyDeltas),
+      applyMonthlyRollupDeltas(ctx, monthlyDeltas),
+      applyConsumerDeltas(ctx, consumerDeltas),
+    ]);
+
+    const chainPatch: Record<string, unknown> = {
+      lastSyncedAt: args.syncedAt,
+      nextSyncAt: args.nextSyncAt,
+    };
+    if (args.cursor) {
+      chainPatch.lastSyncedBlock = args.cursor.lastSyncedBlock;
+      chainPatch.lastSyncedBlockHash = args.cursor.lastSyncedBlockHash;
+      chainPatch.lastSyncedBlockTimestamp = args.cursor.lastSyncedBlockTimestamp;
+      if (args.cursor.trackedSince !== undefined) {
+        chainPatch.trackedSince = args.cursor.trackedSince;
+      } else if (chain.trackedSince === undefined) {
+        chainPatch.trackedSince = args.syncedAt;
+      }
+    }
+    if (args.onChainState) {
+      if (args.onChainState.onChainSequenceNumber !== undefined) {
+        chainPatch.onChainSequenceNumber =
+          args.onChainState.onChainSequenceNumber;
+      }
+      if (args.onChainState.lastPythFeeWei !== undefined) {
+        chainPatch.lastPythFeeWei = args.onChainState.lastPythFeeWei;
+      }
+      if (args.onChainState.lastAccruedPythFeesWei !== undefined) {
+        chainPatch.lastAccruedPythFeesWei =
+          args.onChainState.lastAccruedPythFeesWei;
+      }
+      if (args.onChainState.providersJson !== undefined) {
+        chainPatch.providersJson = args.onChainState.providersJson;
+      }
+      if (args.onChainState.pendingReconcileFeeWei !== undefined) {
+        chainPatch.pendingReconcileFeeWei =
+          args.onChainState.pendingReconcileFeeWei;
+      }
+      if (args.onChainState.sequenceGapDetected !== undefined) {
+        chainPatch.sequenceGapDetected = args.onChainState.sequenceGapDetected;
+      }
+      if (args.onChainState.upgradeDetectedAt !== undefined) {
+        chainPatch.upgradeDetectedAt = args.onChainState.upgradeDetectedAt;
+      }
+      if (args.onChainState.latestImplementation !== undefined) {
+        chainPatch.latestImplementation =
+          args.onChainState.latestImplementation;
+      }
+      if (args.onChainState.lastError !== undefined) {
+        chainPatch.lastError =
+          args.onChainState.lastError === null
+            ? undefined
+            : args.onChainState.lastError;
+      }
+      if (args.onChainState.status !== undefined) {
+        chainPatch.status = args.onChainState.status;
+      } else if (chain.active && chain.status === "error") {
+        chainPatch.status = chain.deprecated ? "deprecated_upstream" : "active";
+      }
+    } else if (chain.active && chain.status === "error") {
+      chainPatch.status = chain.deprecated ? "deprecated_upstream" : "active";
+      chainPatch.lastError = undefined;
+    }
+
+    await ctx.db.patch(chain._id, chainPatch);
+
+    return {
+      newRequests,
+      resolvedPending,
+      skippedDuplicates,
+      tapeInserted,
+      tapeUpdated,
+    };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Summary Cache Builder (patches by cached IDs for 0 KB re-reads)
+// ---------------------------------------------------------------------------
+
+export const rebuildSummaryCache = internalMutation({
+  args: {
+    now: v.optional(v.number()),
+    windows: v.optional(v.array(entropyWindowValidator)),
+    refreshConsumers: v.optional(v.boolean()),
+  },
+  returns: v.object({
+    rebuilt: v.array(entropyWindowValidator),
+    computedAt: v.number(),
+  }),
+  handler: async (ctx, args) => {
+    const now = args.now ?? Date.now();
+    const syncState = await getOrInitEntropySyncState(ctx);
+    const cacheIds = parseSummaryCacheIdsJson(syncState.summaryCacheIdsJson);
+    const requestedWindows: EntropyWindow[] =
+      args.windows && args.windows.length > 0
+        ? args.windows
+        : [...ENTROPY_WINDOWS];
+    const tapeMode = getEntropyTapeMode();
+
+    const chains = await ctx.db
+      .query("pythEntropyChains")
+      .take(MAX_CHAINS_SCAN);
+    chains.sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name));
+    const chainById = new Map(chains.map((c) => [c.chainId, c]));
+
+    // Sweep bounded pending requests to count pending per chain and flag >10m SLA unfulfilled.
+    const pendingRows = await ctx.db
+      .query("pythEntropyPendingRequests")
+      .withIndex("by_requestTime")
+      .order("desc")
+      .take(MAX_PENDING_SCAN);
+    const pendingByChain = new Map<string, number>();
+    const slaHourlyDeltas = new Map<number, Record<string, EntropyRollupBucket>>();
+    const slaDailyDeltas = new Map<number, Record<string, EntropyRollupBucket>>();
+    const slaMonthlyDeltas = new Map<number, Record<string, EntropyRollupBucket>>();
+
+    for (const row of pendingRows) {
+      const ck = String(row.chainId);
+      pendingByChain.set(ck, (pendingByChain.get(ck) ?? 0) + 1);
+      if (!row.markedUnfulfilled && now - row.requestTime >= SLA_UNFULFILLED_MS) {
+        await ctx.db.patch(row._id, { markedUnfulfilled: true });
+        addRollupDelta(slaHourlyDeltas, hourStart(row.requestTime), ck, {
+          unfulfilled: 1,
+        });
+        addRollupDelta(slaDailyDeltas, dayStart(row.requestTime), ck, {
+          unfulfilled: 1,
+        });
+        addRollupDelta(slaMonthlyDeltas, monthStart(row.requestTime), ck, {
+          unfulfilled: 1,
+        });
+        const recent = await ctx.db
+          .query("pythEntropyRecentRequests")
+          .withIndex("by_dedupKey", (q) => q.eq("dedupKey", row.dedupKey))
+          .unique();
+        if (recent && recent.status === "pending") {
+          await ctx.db.patch(recent._id, { status: "unfulfilled" });
+        }
+      }
+    }
+
+    if (slaHourlyDeltas.size > 0) {
+      await Promise.all([
+        applyHourlyRollupDeltas(ctx, slaHourlyDeltas),
+        applyDailyRollupDeltas(ctx, slaDailyDeltas),
+        applyMonthlyRollupDeltas(ctx, slaMonthlyDeltas),
+      ]);
+    }
+
+    let trackedSince: number | null = null;
+    let activeChains = 0;
+    let allTimeOnChainRequests = 0;
+    for (const c of chains) {
+      if (c.active) {
+        activeChains += 1;
+        allTimeOnChainRequests += c.onChainSequenceNumber;
+      }
+      if (
+        c.trackedSince !== undefined &&
+        (trackedSince === null || c.trackedSince < trackedSince)
+      ) {
+        trackedSince = c.trackedSince;
+      }
+    }
+
+    const shouldRefreshConsumers = args.refreshConsumers !== false;
+
+    const loadTopConsumersForWindow = async (
+      window: EntropyWindow,
+    ): Promise<{
+      topConsumers: EntropySummaryResponse["topConsumers"];
+      uniqueConsumers: number;
+    }> => {
+      if (!shouldRefreshConsumers) {
+        const existingId = cacheIds[window];
+        const existingDoc = existingId
+          ? await ctx.db.get(existingId)
+          : await ctx.db
+              .query("pythEntropySummaryCache")
+              .withIndex("by_key", (q) => q.eq("key", window))
+              .unique();
+        if (existingDoc) {
+          try {
+            const parsed = JSON.parse(
+              existingDoc.payloadJson,
+            ) as EntropySummaryResponse;
+            return {
+              topConsumers: parsed.topConsumers ?? [],
+              uniqueConsumers: parsed.totals?.uniqueConsumers ?? 0,
+            };
+          } catch {
+            // fall through to rebuild
+          }
+        }
+      }
+
+      if (window === "all") {
+        const docs = await ctx.db
+          .query("pythEntropyConsumerAllTime")
+          .withIndex("by_requestCount")
+          .order("desc")
+          .take(MAX_TOP_CONSUMERS);
+        return {
+          uniqueConsumers: docs.length,
+          topConsumers: docs.map((d) => {
+            const chain = chainById.get(d.chainId);
+            return {
+              chainId: d.chainId,
+              chainName: chain?.name ?? `Chain ${d.chainId}`,
+              nativeSymbol: chain?.nativeSymbol ?? "NATIVE",
+              consumer: d.consumer,
+              requests: d.requestCount,
+              fulfilled: d.fulfilledCount,
+              callbackFailed: d.callbackFailedCount,
+              feesUsd: d.feesUsd,
+              lastSeenAt: d.lastSeenAt,
+              explorerBaseUrl: chain?.explorerBaseUrl ?? "",
+            };
+          }),
+        };
+      }
+
+      const daysBack = window === "24h" ? 2 : window === "7d" ? 8 : 31;
+      const startDay = dayStart(now - daysBack * DAY_MS);
+      const rows = await ctx.db
+        .query("pythEntropyConsumerDailyBuckets")
+        .withIndex("by_dayStart", (q) => q.gte("dayStart", startDay))
+        .order("desc")
+        .take(500);
+
+      const aggMap = new Map<
+        string,
+        {
+          chainId: number;
+          consumer: string;
+          requests: number;
+          fulfilled: number;
+          callbackFailed: number;
+          feesUsd: number;
+          lastSeenAt: number;
+        }
+      >();
+      for (const r of rows) {
+        const key = `${r.chainId}:${r.consumer}`;
+        const prev = aggMap.get(key) ?? {
+          chainId: r.chainId,
+          consumer: r.consumer,
+          requests: 0,
+          fulfilled: 0,
+          callbackFailed: 0,
+          feesUsd: 0,
+          lastSeenAt: r.lastSeenAt,
+        };
+        prev.requests += r.requestCount;
+        prev.fulfilled += r.fulfilledCount;
+        prev.callbackFailed += r.callbackFailedCount;
+        prev.feesUsd += r.feesUsd;
+        prev.lastSeenAt = Math.max(prev.lastSeenAt, r.lastSeenAt);
+        aggMap.set(key, prev);
+      }
+
+      const sorted = [...aggMap.values()]
+        .sort((a, b) => b.requests - a.requests || b.feesUsd - a.feesUsd)
+        .slice(0, MAX_TOP_CONSUMERS);
+
+      return {
+        uniqueConsumers: aggMap.size,
+        topConsumers: sorted.map((d) => {
+          const chain = chainById.get(d.chainId);
+          return {
+            chainId: d.chainId,
+            chainName: chain?.name ?? `Chain ${d.chainId}`,
+            nativeSymbol: chain?.nativeSymbol ?? "NATIVE",
+            consumer: d.consumer,
+            requests: d.requests,
+            fulfilled: d.fulfilled,
+            callbackFailed: d.callbackFailed,
+            feesUsd: d.feesUsd,
+            lastSeenAt: d.lastSeenAt,
+            explorerBaseUrl: chain?.explorerBaseUrl ?? "",
+          };
+        }),
+      };
+    };
+
+    const nextCacheIds: Partial<
+      Record<EntropyWindow, Id<"pythEntropySummaryCache">>
+    > = { ...cacheIds };
+    let cacheIdsChanged = false;
+
+    for (const window of requestedWindows) {
+      let rawBuckets: Array<{
+        timestamp: number;
+        byChain: Record<string, EntropyRollupBucket>;
+      }> = [];
+
+      if (window === "24h") {
+        const start = hourStart(now - 24 * HOUR_MS);
+        const docs = await ctx.db
+          .query("pythEntropyHourlyRollups")
+          .withIndex("by_bucketStart", (q) => q.gte("bucketStart", start))
+          .order("asc")
+          .take(48);
+        rawBuckets = docs.map((d) => ({
+          timestamp: d.bucketStart,
+          byChain: parseByChainJson(d.byChainJson),
+        }));
+      } else if (window === "7d") {
+        const start = hourStart(now - 7 * DAY_MS);
+        const docs = await ctx.db
+          .query("pythEntropyHourlyRollups")
+          .withIndex("by_bucketStart", (q) => q.gte("bucketStart", start))
+          .order("asc")
+          .take(200);
+        rawBuckets = docs.map((d) => ({
+          timestamp: d.bucketStart,
+          byChain: parseByChainJson(d.byChainJson),
+        }));
+      } else if (window === "30d") {
+        const start = dayStart(now - 30 * DAY_MS);
+        const docs = await ctx.db
+          .query("pythEntropyDailyRollups")
+          .withIndex("by_dayStart", (q) => q.gte("dayStart", start))
+          .order("asc")
+          .take(64);
+        rawBuckets = docs.map((d) => ({
+          timestamp: d.dayStart,
+          byChain: parseByChainJson(d.byChainJson),
+        }));
+      } else {
+        // O(1)-ish across years using monthly rollups!
+        const docs = await ctx.db
+          .query("pythEntropyMonthlyRollups")
+          .withIndex("by_monthStart")
+          .order("asc")
+          .take(120);
+        rawBuckets = docs.map((d) => ({
+          timestamp: d.monthStart,
+          byChain: parseByChainJson(d.byChainJson),
+        }));
+      }
+
+      const totalsBucket = emptyRollupBucket();
+      const chainTotalsMap = new Map<string, EntropyRollupBucket>();
+      const series: EntropySummaryResponse["series"] = [];
+
+      for (const item of rawBuckets) {
+        const pointBucket = emptyRollupBucket();
+        const byChainMetrics: Record<string, EntropyChainMetrics> = {};
+        for (const [ck, cBucket] of Object.entries(item.byChain)) {
+          mergeRollupBucket(pointBucket, cBucket);
+          mergeRollupBucket(totalsBucket, cBucket);
+          const agg = chainTotalsMap.get(ck) ?? emptyRollupBucket();
+          mergeRollupBucket(agg, cBucket);
+          chainTotalsMap.set(ck, agg);
+          byChainMetrics[ck] = bucketToMetrics(cBucket);
+        }
+        const pointMetrics = bucketToMetrics(pointBucket);
+        series.push({
+          timestamp: item.timestamp,
+          requests: pointMetrics.requests,
+          fulfilled: pointMetrics.fulfilled,
+          callbackFailed: pointMetrics.callbackFailed,
+          unfulfilled: pointMetrics.unfulfilled,
+          totalFeesUsd: pointMetrics.totalFeesUsd,
+          daoRevenueUsd: pointMetrics.daoRevenueUsd,
+          providerFeesUsd: pointMetrics.providerFeesUsd,
+          avgLatencySeconds: pointMetrics.avgLatencySeconds,
+          byVersion: pointMetrics.byVersion,
+          byChain: byChainMetrics,
+        });
+      }
+
+      const pendingTotal = [...pendingByChain.values()].reduce(
+        (sum, n) => sum + n,
+        0,
+      );
+      const totalMetrics = bucketToMetrics(totalsBucket);
+      const resolvedCount =
+        totalMetrics.fulfilled + totalMetrics.callbackFailed;
+      const { topConsumers, uniqueConsumers } =
+        await loadTopConsumersForWindow(window);
+
+      const payload: EntropySummaryResponse = {
+        window,
+        computedAt: now,
+        trackedSince,
+        tapeMode,
+        totals: {
+          ...totalMetrics,
+          pending: pendingTotal,
+          fulfillmentRate:
+            totalMetrics.requests > 0
+              ? resolvedCount / totalMetrics.requests
+              : null,
+          callbackSuccessRate:
+            resolvedCount > 0 ? totalMetrics.fulfilled / resolvedCount : null,
+          activeChains,
+          uniqueConsumers,
+          allTimeOnChainRequests,
+        },
+        series,
+        chains: chains.map((c) => {
+          const ck = String(c.chainId);
+          const agg = chainTotalsMap.get(ck) ?? emptyRollupBucket();
+          const metrics = bucketToMetrics(agg);
+          return {
+            ...metrics,
+            chainId: c.chainId,
+            slug: c.slug,
+            name: c.name,
+            nativeSymbol: c.nativeSymbol,
+            tier: c.tier,
+            active: c.active,
+            status: c.status,
+            deprecated: c.deprecated,
+            pending: pendingByChain.get(ck) ?? 0,
+            totalFeesNative: agg.totalFeesNative,
+            daoRevenueNative: agg.daoRevenueNative,
+            onChainSequenceNumber: c.onChainSequenceNumber,
+            trackedSince: c.trackedSince ?? null,
+            lastSyncedAt: c.lastSyncedAt ?? null,
+            lastSyncedBlock: c.lastSyncedBlock ?? null,
+            lastError: c.lastError ?? null,
+            upgradeDetectedAt: c.upgradeDetectedAt ?? null,
+            latestImplementation: c.latestImplementation ?? null,
+            sequenceGapDetected: Boolean(c.sequenceGapDetected),
+            explorerBaseUrl: c.explorerBaseUrl,
+            entropyExplorerChainName: c.entropyExplorerChainName,
+          };
+        }),
+        topConsumers,
+      };
+
+      const payloadJson = JSON.stringify(payload);
+      const cachedId = nextCacheIds[window];
+      if (cachedId) {
+        const existingById = await ctx.db.get(cachedId);
+        if (existingById) {
+          await ctx.db.patch(existingById._id, {
+            computedAt: now,
+            payloadJson,
+          });
+          continue;
+        }
+      }
+
+      const existingByKey = await ctx.db
+        .query("pythEntropySummaryCache")
+        .withIndex("by_key", (q) => q.eq("key", window))
+        .unique();
+      if (existingByKey) {
+        await ctx.db.patch(existingByKey._id, {
+          computedAt: now,
+          payloadJson,
+        });
+        nextCacheIds[window] = existingByKey._id;
+        cacheIdsChanged = true;
+      } else {
+        const id = await ctx.db.insert("pythEntropySummaryCache", {
+          key: window,
+          computedAt: now,
+          payloadJson,
+        });
+        nextCacheIds[window] = id;
+        cacheIdsChanged = true;
+      }
+    }
+
+    const statePatch: Record<string, unknown> = {};
+    if (cacheIdsChanged) {
+      statePatch.summaryCacheIdsJson = JSON.stringify(nextCacheIds);
+    }
+    if (requestedWindows.includes("24h")) {
+      statePatch.lastShortCacheRefreshAt = now;
+    }
+    if (shouldRefreshConsumers) {
+      statePatch.lastConsumerRefreshAt = now;
+    }
+    if (requestedWindows.includes("7d")) {
+      statePatch.last7dCacheRefreshAt = now;
+    }
+    if (requestedWindows.includes("30d") || requestedWindows.includes("all")) {
+      statePatch.lastLongCacheRefreshAt = now;
+    }
+    if (Object.keys(statePatch).length > 0) {
+      await ctx.db.patch(syncState._id, statePatch);
+    }
+
+    return {
+      rebuilt: requestedWindows,
+      computedAt: now,
+    };
+  },
+});

@@ -1,0 +1,657 @@
+/// <reference types="vite/client" />
+import { convexTest } from "convex-test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import schema from "../convex/schema";
+import { api, internal } from "../convex/_generated/api";
+import { DAY_MS, HOUR_MS, makeEntropyDedupKey } from "../convex/pythEntropy";
+import { DEFAULT_ENTROPY_CHAINS, DEFAULT_ENTROPY_PROVIDER } from "../lib/entropy";
+
+const modules = import.meta.glob("../convex/**/*.ts");
+
+const BASE_NOW = Date.UTC(2026, 11, 21, 12, 0, 0); // 2026-12-21T12:00:00Z
+const BASE_CHAIN_ID = 8453; // Base
+const APE_CHAIN_ID = 33139; // ApeChain
+const CONSUMER_A = "0x1111111111111111111111111111111111111111";
+const CONSUMER_B = "0x2222222222222222222222222222222222222222";
+const PROVIDER_LOWER = DEFAULT_ENTROPY_PROVIDER.toLowerCase();
+
+function makeRequest(opts: {
+  chainId?: number;
+  seq: string;
+  provider?: string;
+  consumer?: string;
+  protocolVersion?: string;
+  requestTime?: number;
+  requestBlock?: number;
+  feeNative?: number;
+  feeUsd?: number;
+  daoFeeNative?: number;
+  daoFeeUsd?: number;
+  providerFeeUsd?: number;
+  reveal?: {
+    revealTime?: number;
+    revealBlock?: number;
+    latencySeconds?: number;
+    callbackFailed?: boolean;
+    callbackGasUsed?: number | null;
+  };
+}) {
+  const chainId = opts.chainId ?? BASE_CHAIN_ID;
+  const provider = (opts.provider ?? PROVIDER_LOWER).toLowerCase();
+  const requestTime = opts.requestTime ?? BASE_NOW - 5 * 60_000;
+  const requestBlock = opts.requestBlock ?? 1000;
+  return {
+    dedupKey: makeEntropyDedupKey(chainId, provider, opts.seq),
+    provider,
+    consumer: (opts.consumer ?? CONSUMER_A).toLowerCase(),
+    sequenceNumber: opts.seq,
+    protocolVersion: opts.protocolVersion ?? "v2",
+    requestTxHash: `0xreq${opts.seq.padStart(61, "0")}`,
+    requestBlock,
+    requestTime,
+    gasLimit: 100_000,
+    feeNative: opts.feeNative ?? 0.0001,
+    feeUsd: opts.feeUsd ?? 0.35,
+    daoFeeNative: opts.daoFeeNative ?? 0.00001,
+    daoFeeUsd: opts.daoFeeUsd ?? 0.035,
+    providerFeeUsd: opts.providerFeeUsd ?? 0.315,
+    ...(opts.reveal
+      ? {
+          reveal: {
+            revealTxHash: `0xrev${opts.seq.padStart(61, "0")}`,
+            revealBlock: opts.reveal.revealBlock ?? requestBlock + 1,
+            revealTime: opts.reveal.revealTime ?? requestTime + 2_000,
+            latencySeconds: opts.reveal.latencySeconds ?? 2,
+            callbackFailed: opts.reveal.callbackFailed ?? false,
+            callbackGasUsed: opts.reveal.callbackGasUsed ?? 42_000,
+          },
+        }
+      : {}),
+  };
+}
+
+describe("pythEntropy backend", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(BASE_NOW);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("seeds all 13 default chains idempotently with Abstract deprecated and inactive", async () => {
+    const t = convexTest(schema, modules);
+
+    const first = await t.mutation(
+      internal.pythEntropyAdmin.seedDefaultChains,
+      { now: BASE_NOW },
+    );
+    expect(first.total).toBe(13);
+    expect(first.inserted).toBe(13);
+    expect(first.updated).toBe(0);
+
+    // Set cursor on Base and verify second seed preserves it.
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: BASE_CHAIN_ID,
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + 30 * 60_000,
+      cursor: {
+        lastSyncedBlock: 99_999,
+        lastSyncedBlockHash: "0xabc",
+        lastSyncedBlockTimestamp: Math.floor(BASE_NOW / 1000),
+        trackedSince: BASE_NOW,
+      },
+      onChainState: {
+        onChainSequenceNumber: 1234,
+      },
+      requests: [],
+      orphanReveals: [],
+    });
+
+    const second = await t.mutation(
+      internal.pythEntropyAdmin.seedDefaultChains,
+      { now: BASE_NOW + 1000 },
+    );
+    expect(second.inserted).toBe(0);
+    expect(second.updated).toBe(13);
+
+    const status = await t.query(api.pythEntropy.getChainsStatus, {});
+    expect(status.chains).toHaveLength(13);
+
+    const base = status.chains.find((c) => c.chainId === BASE_CHAIN_ID)!;
+    expect(base.lastSyncedBlock).toBe(99_999);
+    expect(base.onChainSequenceNumber).toBe(1234);
+    expect(base.active).toBe(true);
+    expect(base.status).toBe("active");
+
+    const abstractChain = status.chains.find((c) => c.chainId === 2741)!;
+    expect(abstractChain.deprecated).toBe(true);
+    expect(abstractChain.active).toBe(false);
+    expect(abstractChain.status).toBe("deprecated_upstream");
+  });
+
+  it("supports upsertChain (no backfill start), setChainActive, and removeChain (soft & purge)", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    // Add a hypothetical future chain.
+    const added = await t.mutation(internal.pythEntropyAdmin.upsertChain, {
+      chainId: 999999,
+      slug: "future-l2",
+      name: "Future L2",
+      nativeSymbol: "ETH",
+      hermesPriceId: DEFAULT_ENTROPY_CHAINS[0].hermesPriceId,
+      llamaCoinId: "coingecko:ethereum",
+      tier: 2,
+      contractAddresses: ["0x9999999999999999999999999999999999999999"],
+      drpcSlug: "future-l2",
+      publicRpcUrls: ["https://rpc.future.example"],
+      explorerBaseUrl: "https://scan.future.example",
+      entropyExplorerChainName: "future-l2",
+    });
+    expect(added.created).toBe(true);
+
+    let chainDoc = await t.query(internal.pythEntropy.getChainByChainId, {
+      chainId: 999999,
+    });
+    expect(chainDoc?.lastSyncedBlock).toBeUndefined();
+    expect(chainDoc?.active).toBe(true);
+    expect(chainDoc?.tier).toBe(2);
+
+    // Pause / resume immediately.
+    const paused = await t.mutation(internal.pythEntropyAdmin.setChainActive, {
+      chainId: 999999,
+      active: false,
+    });
+    expect(paused.active).toBe(false);
+    expect(paused.status).toBe("paused");
+
+    const resumed = await t.mutation(internal.pythEntropyAdmin.setChainActive, {
+      chainId: 999999,
+      active: true,
+    });
+    expect(resumed.active).toBe(true);
+    expect(resumed.status).toBe("active");
+
+    // Ingest a fulfilled + pending request on Future L2.
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: 999999,
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + 60 * 60_000,
+      requests: [
+        makeRequest({
+          chainId: 999999,
+          seq: "1",
+          reveal: { latencySeconds: 1.5 },
+        }),
+        makeRequest({ chainId: 999999, seq: "2" }),
+      ],
+      orphanReveals: [],
+    });
+
+    // Remove with purgeData: true.
+    const removed = await t.mutation(internal.pythEntropyAdmin.removeChain, {
+      chainId: 999999,
+      purgeData: true,
+    });
+    expect(removed.removed).toBe(true);
+    expect(removed.purgedRecent).toBe(2);
+    expect(removed.purgedPending).toBe(1);
+    expect(removed.purgedConsumerAllTime).toBe(1);
+    expect(removed.purgedConsumerDaily).toBe(1);
+
+    chainDoc = await t.query(internal.pythEntropy.getChainByChainId, {
+      chainId: 999999,
+    });
+    expect(chainDoc).toBeNull();
+
+    // Soft remove leaves data intact.
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: APE_CHAIN_ID,
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + 30 * 60_000,
+      requests: [makeRequest({ chainId: APE_CHAIN_ID, seq: "10" })],
+      orphanReveals: [],
+    });
+    const softRemoved = await t.mutation(
+      internal.pythEntropyAdmin.removeChain,
+      { chainId: APE_CHAIN_ID, purgeData: false },
+    );
+    expect(softRemoved.removed).toBe(true);
+    expect(softRemoved.purgedPending).toBe(0);
+    expect(softRemoved.purgedRecent).toBe(0);
+
+    await t.finishAllScheduledFunctions(() => vi.runAllTimers());
+  });
+
+  it("enforces idempotency, dynamic byVersion accumulation, and cross-tick pending transitions", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    const v1Req = makeRequest({
+      seq: "1",
+      protocolVersion: "v1",
+      reveal: { latencySeconds: 4 },
+    });
+    const v2Pending = makeRequest({
+      seq: "2",
+      protocolVersion: "v2",
+      consumer: CONSUMER_B,
+      requestTime: BASE_NOW - 12 * 60_000, // >10m SLA -> unfulfilled
+    });
+    const v3Pending = makeRequest({
+      seq: "3",
+      protocolVersion: "v3",
+      requestTime: BASE_NOW - 2 * 60_000, // <10m SLA -> pending
+    });
+
+    const res1 = await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: BASE_CHAIN_ID,
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + 30 * 60_000,
+      requests: [v1Req, v2Pending, v3Pending],
+      orphanReveals: [],
+    });
+    expect(res1.newRequests).toBe(3);
+
+    // Replay exact same batch -> zero double counting!
+    const replay = await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: BASE_CHAIN_ID,
+      syncedAt: BASE_NOW + 1000,
+      nextSyncAt: BASE_NOW + 30 * 60_000,
+      requests: [v1Req, v2Pending, v3Pending],
+      orphanReveals: [],
+    });
+    expect(replay.newRequests).toBe(0);
+    expect(replay.skippedDuplicates).toBe(3);
+
+    // Cross-tick reveals: seq 2 -> fulfilled, seq 3 -> callback_failed.
+    const res2 = await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: BASE_CHAIN_ID,
+      syncedAt: BASE_NOW + 60_000,
+      nextSyncAt: BASE_NOW + 31 * 60_000,
+      requests: [],
+      orphanReveals: [
+        {
+          dedupKey: v2Pending.dedupKey,
+          provider: PROVIDER_LOWER,
+          consumer: CONSUMER_B.toLowerCase(),
+          sequenceNumber: "2",
+          protocolVersion: "v2",
+          revealTxHash: "0xrev2",
+          revealBlock: 1050,
+          revealTime: v2Pending.requestTime + 15 * 60_000,
+          callbackFailed: false,
+          callbackGasUsed: 50_000,
+        },
+        {
+          dedupKey: v3Pending.dedupKey,
+          provider: PROVIDER_LOWER,
+          consumer: CONSUMER_A.toLowerCase(),
+          sequenceNumber: "3",
+          protocolVersion: "v3",
+          revealTxHash: "0xrev3",
+          revealBlock: 1051,
+          revealTime: v3Pending.requestTime + 30_000,
+          callbackFailed: true,
+          callbackGasUsed: 99_000,
+        },
+      ],
+    });
+    expect(res2.resolvedPending).toBe(2);
+    expect(res2.tapeUpdated).toBe(2);
+
+    await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+      now: BASE_NOW + 60_000,
+      refreshConsumers: true,
+    });
+
+    const summary24h = await t.query(api.pythEntropy.getSummary, {
+      window: "24h",
+    });
+    expect(summary24h).not.toBeNull();
+    expect(summary24h!.totals.requests).toBe(3);
+    expect(summary24h!.totals.fulfilled).toBe(2);
+    expect(summary24h!.totals.callbackFailed).toBe(1);
+    expect(summary24h!.totals.unfulfilled).toBe(0);
+    expect(summary24h!.totals.pending).toBe(0);
+    expect(summary24h!.totals.byVersion).toEqual({ v1: 1, v2: 1, v3: 1 });
+    expect(summary24h!.totals.fulfillmentRate).toBe(1);
+    expect(summary24h!.totals.callbackSuccessRate).toBeCloseTo(2 / 3);
+    expect(summary24h!.topConsumers[0].consumer).toBe(CONSUMER_A.toLowerCase());
+    expect(summary24h!.topConsumers[0].requests).toBe(2);
+    expect(summary24h!.topConsumers[0].callbackFailed).toBe(1);
+
+    const recentFailed = await t.query(api.pythEntropy.getRecentRequests, {
+      chainId: BASE_CHAIN_ID,
+      status: "callback_failed",
+    });
+    expect(recentFailed).toHaveLength(1);
+    expect(recentFailed[0].sequenceNumber).toBe("3");
+    expect(recentFailed[0].protocolVersion).toBe("v3");
+    expect(recentFailed[0].entropyExplorerUrl).toContain(
+      "entropy-explorer.pyth.network",
+    );
+
+    // Check "all" window pulls from monthly rollups.
+    const summaryAll = await t.query(api.pythEntropy.getSummary, {
+      window: "all",
+    });
+    expect(summaryAll?.totals.requests).toBe(3);
+    expect(summaryAll?.totals.byVersion).toEqual({ v1: 1, v2: 1, v3: 1 });
+  });
+
+  it("caps fulfilled requests at 25/tick in lean mode while keeping 100% of failed/pending/full mode", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    const leanRequests = [
+      ...Array.from({ length: 40 }, (_, i) =>
+        makeRequest({
+          seq: String(i + 1),
+          requestTime: BASE_NOW - (60 - i) * 1000,
+          reveal: { callbackFailed: false },
+        }),
+      ),
+      makeRequest({
+        seq: "101",
+        requestTime: BASE_NOW - 100_000,
+        reveal: { callbackFailed: true },
+      }),
+      makeRequest({
+        seq: "102",
+        requestTime: BASE_NOW - 10_000,
+      }),
+    ];
+
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: BASE_CHAIN_ID,
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + 30 * 60_000,
+      tapeMode: "lean",
+      requests: leanRequests,
+      orphanReveals: [],
+    });
+
+    await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+      now: BASE_NOW,
+      windows: ["24h"],
+    });
+    const summary = await t.query(api.pythEntropy.getSummary, {
+      window: "24h",
+    });
+    // Rollups count ALL 42 requests!
+    expect(summary!.totals.requests).toBe(42);
+    expect(summary!.totals.fulfilled).toBe(40);
+    expect(summary!.totals.callbackFailed).toBe(1);
+    expect(summary!.totals.pending).toBe(1);
+
+    // Tape holds latest 25 fulfilled + 1 failed + 1 pending = 27.
+    const tapeAll = await t.query(api.pythEntropy.getRecentRequests, {
+      chainId: BASE_CHAIN_ID,
+      limit: 100,
+    });
+    expect(tapeAll).toHaveLength(27);
+    const tapeFulfilled = tapeAll.filter((r) => r.status === "fulfilled");
+    expect(tapeFulfilled).toHaveLength(25);
+    // Latest seq 40 kept, oldest seq 1 dropped.
+    expect(tapeFulfilled.some((r) => r.sequenceNumber === "40")).toBe(true);
+    expect(tapeFulfilled.some((r) => r.sequenceNumber === "1")).toBe(false);
+    expect(tapeAll.some((r) => r.sequenceNumber === "101")).toBe(true);
+    expect(tapeAll.some((r) => r.sequenceNumber === "102")).toBe(true);
+
+    // Full mode keeps all 40 fulfilled on ApeChain.
+    const fullRequests = Array.from({ length: 32 }, (_, i) =>
+      makeRequest({
+        chainId: APE_CHAIN_ID,
+        seq: String(i + 1),
+        reveal: { callbackFailed: false },
+      }),
+    );
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: APE_CHAIN_ID,
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + 30 * 60_000,
+      tapeMode: "full",
+      requests: fullRequests,
+      orphanReveals: [],
+    });
+    const apeTape = await t.query(api.pythEntropy.getRecentRequests, {
+      chainId: APE_CHAIN_ID,
+      limit: 100,
+    });
+    expect(apeTape).toHaveLength(32);
+  });
+
+  it("preserves DAO revenue across governance withdrawals and tracks upgrade + sequence gap flags", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: BASE_CHAIN_ID,
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + 30 * 60_000,
+      onChainState: {
+        onChainSequenceNumber: 500,
+        lastAccruedPythFeesWei: "0", // Simulated governance withdrawal drained accrued balance to 0!
+        upgradeDetectedAt: BASE_NOW,
+        latestImplementation: "0xdeadbeef00000000000000000000000000000001",
+        sequenceGapDetected: true,
+      },
+      requests: [
+        makeRequest({
+          seq: "1",
+          daoFeeNative: 0.001,
+          daoFeeUsd: 3.5,
+          providerFeeUsd: 1.5,
+          feeUsd: 5.0,
+          reveal: { callbackFailed: false },
+        }),
+      ],
+      orphanReveals: [],
+      rollupAdjustments: [
+        {
+          bucketTime: BASE_NOW - 5 * 60_000,
+          totalFeesUsdDelta: 0.25,
+          providerFeesUsdDelta: 0.25,
+        },
+      ],
+    });
+
+    await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+      now: BASE_NOW,
+    });
+    const summary = await t.query(api.pythEntropy.getSummary, {
+      window: "24h",
+    });
+    // DAO revenue is preserved (never clamped to 0 by withdrawal!).
+    expect(summary!.totals.daoRevenueUsd).toBeCloseTo(3.5);
+    expect(summary!.totals.providerFeesUsd).toBeCloseTo(1.75);
+    expect(summary!.totals.totalFeesUsd).toBeCloseTo(5.25);
+
+    const base = summary!.chains.find((c) => c.chainId === BASE_CHAIN_ID)!;
+    expect(base.upgradeDetectedAt).toBe(BASE_NOW);
+    expect(base.latestImplementation).toBe(
+      "0xdeadbeef00000000000000000000000000000001",
+    );
+    expect(base.sequenceGapDetected).toBe(true);
+  });
+
+  it("prunes expired rollups, consumer daily buckets, recent tape, and stale pending rows", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    const old36d = BASE_NOW - 36 * DAY_MS;
+    const keep34d = BASE_NOW - 34 * DAY_MS;
+    const old4d = BASE_NOW - 4 * DAY_MS;
+    const keep2d = BASE_NOW - 2 * DAY_MS;
+    const old73h = BASE_NOW - 73 * HOUR_MS;
+    const keep71h = BASE_NOW - 71 * HOUR_MS;
+
+    await t.run(async (ctx) => {
+      await ctx.db.insert("pythEntropyHourlyRollups", {
+        bucketStart: old36d,
+        byChainJson: "{}",
+      });
+      await ctx.db.insert("pythEntropyHourlyRollups", {
+        bucketStart: keep34d,
+        byChainJson: "{}",
+      });
+      await ctx.db.insert("pythEntropyConsumerDailyBuckets", {
+        dayStart: old36d,
+        chainId: BASE_CHAIN_ID,
+        consumer: CONSUMER_A,
+        requestCount: 1,
+        fulfilledCount: 1,
+        callbackFailedCount: 0,
+        feesUsd: 1,
+        lastSeenAt: old36d,
+      });
+      await ctx.db.insert("pythEntropyConsumerDailyBuckets", {
+        dayStart: keep34d,
+        chainId: BASE_CHAIN_ID,
+        consumer: CONSUMER_A,
+        requestCount: 1,
+        fulfilledCount: 1,
+        callbackFailedCount: 0,
+        feesUsd: 1,
+        lastSeenAt: keep34d,
+      });
+      await ctx.db.insert("pythEntropyRecentRequests", {
+        dedupKey: "old",
+        chainId: BASE_CHAIN_ID,
+        provider: PROVIDER_LOWER,
+        consumer: CONSUMER_A,
+        sequenceNumber: "1",
+        protocolVersion: "v2",
+        status: "fulfilled",
+        requestTxHash: "0x1",
+        requestBlock: 1,
+        requestTime: old4d,
+        revealTxHash: "0x2",
+        revealBlock: 2,
+        revealTime: old4d + 1000,
+        latencySeconds: 1,
+        gasLimit: 100_000,
+        callbackGasUsed: 50_000,
+        feeUsd: 0.1,
+      });
+      await ctx.db.insert("pythEntropyRecentRequests", {
+        dedupKey: "keep",
+        chainId: BASE_CHAIN_ID,
+        provider: PROVIDER_LOWER,
+        consumer: CONSUMER_A,
+        sequenceNumber: "2",
+        protocolVersion: "v2",
+        status: "fulfilled",
+        requestTxHash: "0x3",
+        requestBlock: 3,
+        requestTime: keep2d,
+        revealTxHash: "0x4",
+        revealBlock: 4,
+        revealTime: keep2d + 1000,
+        latencySeconds: 1,
+        gasLimit: 100_000,
+        callbackGasUsed: 50_000,
+        feeUsd: 0.1,
+      });
+      await ctx.db.insert("pythEntropyPendingRequests", {
+        dedupKey: "stale",
+        chainId: BASE_CHAIN_ID,
+        provider: PROVIDER_LOWER,
+        consumer: CONSUMER_A,
+        sequenceNumber: "3",
+        protocolVersion: "v2",
+        requestTxHash: "0x5",
+        requestBlock: 5,
+        requestTime: old73h,
+        gasLimit: 100_000,
+        feeUsd: 0.1,
+      });
+      await ctx.db.insert("pythEntropyPendingRequests", {
+        dedupKey: "active",
+        chainId: BASE_CHAIN_ID,
+        provider: PROVIDER_LOWER,
+        consumer: CONSUMER_A,
+        sequenceNumber: "4",
+        protocolVersion: "v2",
+        requestTxHash: "0x6",
+        requestBlock: 6,
+        requestTime: keep71h,
+        gasLimit: 100_000,
+        feeUsd: 0.1,
+      });
+    });
+
+    const pruned = await t.mutation(internal.pythEntropyPrune.pruneEntropyData, {
+      now: BASE_NOW,
+    });
+    expect(pruned.deletedHourly).toBe(1);
+    expect(pruned.deletedConsumerDaily).toBe(1);
+    expect(pruned.deletedRecent).toBe(1);
+    expect(pruned.deletedPending).toBe(1);
+    expect(pruned.rescheduled).toBe(false);
+
+    const remaining = await t.run(async (ctx) => ({
+      hourly: await ctx.db.query("pythEntropyHourlyRollups").collect(),
+      consumerDaily: await ctx.db
+        .query("pythEntropyConsumerDailyBuckets")
+        .collect(),
+      recent: await ctx.db.query("pythEntropyRecentRequests").collect(),
+      pending: await ctx.db.query("pythEntropyPendingRequests").collect(),
+    }));
+    expect(remaining.hourly).toHaveLength(1);
+    expect(remaining.consumerDaily).toHaveLength(1);
+    expect(remaining.recent).toHaveLength(1);
+    expect(remaining.recent[0].dedupKey).toBe("keep");
+    expect(remaining.pending).toHaveLength(1);
+    expect(remaining.pending[0].dedupKey).toBe("active");
+  });
+
+  it("handles upstream registry auto-discovery without deleting existing chain data", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    const applied = await t.mutation(
+      internal.pythEntropyPrune.applyRegistryCheckResult,
+      {
+        checkedAt: BASE_NOW,
+        etag: '"etag-123"',
+        notModified: false,
+        discovered: [
+          {
+            chainId: 7777777,
+            slug: "zora",
+            name: "Zora",
+            address: "0x7777777777777777777777777777777777777777",
+          },
+        ],
+        deprecatedChainIds: [BASE_CHAIN_ID],
+      },
+    );
+    expect(applied.insertedDiscovered).toBe(1);
+    expect(applied.markedDeprecated).toBe(1);
+
+    const status = await t.query(api.pythEntropy.getChainsStatus, {});
+    expect(status.lastRegistryCheckAt).toBe(BASE_NOW);
+    const zora = status.chains.find((c) => c.chainId === 7777777)!;
+    expect(zora.status).toBe("discovered");
+    expect(zora.active).toBe(false);
+    const base = status.chains.find((c) => c.chainId === BASE_CHAIN_ID)!;
+    expect(base.status).toBe("deprecated_upstream");
+    expect(base.deprecated).toBe(true);
+  });
+});

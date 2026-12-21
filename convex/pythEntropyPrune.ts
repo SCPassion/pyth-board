@@ -1,0 +1,292 @@
+import { v } from "convex/values";
+import { internalAction, internalMutation } from "./_generated/server";
+import { internal } from "./_generated/api";
+import { DEFAULT_ENTROPY_PROVIDER } from "../lib/entropy";
+import {
+  DAY_MS,
+  HOUR_MS,
+  getOrInitEntropySyncState,
+} from "./pythEntropy";
+
+const PRUNE_BATCH_SIZE = 200;
+const HOURLY_RETENTION_MS = 35 * DAY_MS;
+const CONSUMER_DAILY_RETENTION_MS = 35 * DAY_MS;
+const RECENT_REQUEST_RETENTION_MS = 3 * DAY_MS;
+const PENDING_REQUEST_RETENTION_MS = 72 * HOUR_MS;
+
+const REGISTRY_URL =
+  "https://raw.githubusercontent.com/pyth-network/pyth-crosschain/main/contract_manager/store/contracts/EvmEntropyContracts.json";
+
+export const pruneEntropyData = internalMutation({
+  args: {
+    now: v.optional(v.number()),
+  },
+  returns: v.object({
+    deletedHourly: v.number(),
+    deletedConsumerDaily: v.number(),
+    deletedRecent: v.number(),
+    deletedPending: v.number(),
+    rescheduled: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    const now = args.now ?? Date.now();
+    const hourlyCutoff = now - HOURLY_RETENTION_MS;
+    const consumerDailyCutoff = now - CONSUMER_DAILY_RETENTION_MS;
+    const recentCutoff = now - RECENT_REQUEST_RETENTION_MS;
+    const pendingCutoff = now - PENDING_REQUEST_RETENTION_MS;
+
+    const [hourlyRows, consumerDailyRows, recentRows, pendingRows] =
+      await Promise.all([
+        ctx.db
+          .query("pythEntropyHourlyRollups")
+          .withIndex("by_bucketStart", (q) => q.lt("bucketStart", hourlyCutoff))
+          .take(PRUNE_BATCH_SIZE),
+        ctx.db
+          .query("pythEntropyConsumerDailyBuckets")
+          .withIndex("by_dayStart", (q) => q.lt("dayStart", consumerDailyCutoff))
+          .take(PRUNE_BATCH_SIZE),
+        ctx.db
+          .query("pythEntropyRecentRequests")
+          .withIndex("by_requestTime", (q) => q.lt("requestTime", recentCutoff))
+          .take(PRUNE_BATCH_SIZE),
+        ctx.db
+          .query("pythEntropyPendingRequests")
+          .withIndex("by_requestTime", (q) =>
+            q.lt("requestTime", pendingCutoff),
+          )
+          .take(PRUNE_BATCH_SIZE),
+      ]);
+
+    await Promise.all([
+      ...hourlyRows.map((r) => ctx.db.delete(r._id)),
+      ...consumerDailyRows.map((r) => ctx.db.delete(r._id)),
+      ...recentRows.map((r) => ctx.db.delete(r._id)),
+      ...pendingRows.map((r) => ctx.db.delete(r._id)),
+    ]);
+
+    const rescheduled =
+      hourlyRows.length >= PRUNE_BATCH_SIZE ||
+      consumerDailyRows.length >= PRUNE_BATCH_SIZE ||
+      recentRows.length >= PRUNE_BATCH_SIZE ||
+      pendingRows.length >= PRUNE_BATCH_SIZE;
+
+    if (rescheduled) {
+      await ctx.scheduler.runAfter(
+        1000,
+        internal.pythEntropyPrune.pruneEntropyData,
+        { now },
+      );
+    }
+
+    return {
+      deletedHourly: hourlyRows.length,
+      deletedConsumerDaily: consumerDailyRows.length,
+      deletedRecent: recentRows.length,
+      deletedPending: pendingRows.length,
+      rescheduled,
+    };
+  },
+});
+
+const TESTNET_PATTERN =
+  /testnet|sepolia|goerli|amoy|fuji|devnet|holesky|mumbai|alfajores|bartio|bepolia|chiado/i;
+
+interface UpstreamContractEntry {
+  chainId?: number;
+  chain_id?: number;
+  chain?: string;
+  address?: string;
+  deprecated?: boolean;
+}
+
+export const applyRegistryCheckResult = internalMutation({
+  args: {
+    checkedAt: v.number(),
+    etag: v.optional(v.string()),
+    notModified: v.optional(v.boolean()),
+    discovered: v.array(
+      v.object({
+        chainId: v.number(),
+        slug: v.string(),
+        name: v.string(),
+        address: v.string(),
+      }),
+    ),
+    deprecatedChainIds: v.array(v.number()),
+  },
+  returns: v.object({
+    insertedDiscovered: v.number(),
+    markedDeprecated: v.number(),
+  }),
+  handler: async (ctx, args) => {
+    const syncState = await getOrInitEntropySyncState(ctx);
+    await ctx.db.patch(syncState._id, {
+      lastRegistryCheckAt: args.checkedAt,
+      ...(args.etag ? { registryEtag: args.etag } : {}),
+    });
+
+    if (args.notModified) {
+      return { insertedDiscovered: 0, markedDeprecated: 0 };
+    }
+
+    let insertedDiscovered = 0;
+    for (const item of args.discovered) {
+      const existing = await ctx.db
+        .query("pythEntropyChains")
+        .withIndex("by_chainId", (q) => q.eq("chainId", item.chainId))
+        .unique();
+      if (existing) continue;
+      await ctx.db.insert("pythEntropyChains", {
+        chainId: item.chainId,
+        slug: item.slug,
+        name: item.name,
+        nativeSymbol: "ETH",
+        nativeDecimals: 18,
+        hermesPriceId: "",
+        llamaCoinId: "",
+        tier: 3,
+        active: false,
+        status: "discovered",
+        deprecated: false,
+        contractAddresses: [item.address],
+        defaultProvider: DEFAULT_ENTROPY_PROVIDER,
+        drpcSlug: item.slug,
+        publicRpcUrls: [],
+        explorerBaseUrl: "",
+        entropyExplorerChainName: item.slug,
+        finalityLagBlocks: 20,
+        defaultChunkSize: 2000,
+        minChunkSize: 100,
+        maxChunksPerTick: 15,
+        revealDelayBlocks: 1,
+        providersJson: "{}",
+        onChainSequenceNumber: 0,
+      });
+      insertedDiscovered += 1;
+    }
+
+    let markedDeprecated = 0;
+    for (const chainId of args.deprecatedChainIds) {
+      const existing = await ctx.db
+        .query("pythEntropyChains")
+        .withIndex("by_chainId", (q) => q.eq("chainId", chainId))
+        .unique();
+      if (!existing) continue;
+      if (!existing.deprecated || existing.status !== "deprecated_upstream") {
+        await ctx.db.patch(existing._id, {
+          deprecated: true,
+          status: "deprecated_upstream",
+        });
+        markedDeprecated += 1;
+      }
+    }
+
+    return { insertedDiscovered, markedDeprecated };
+  },
+});
+
+export const checkEntropyChainRegistry = internalAction({
+  args: {},
+  returns: v.object({
+    status: v.number(),
+    insertedDiscovered: v.number(),
+    markedDeprecated: v.number(),
+  }),
+  handler: async (
+    ctx,
+  ): Promise<{
+    status: number;
+    insertedDiscovered: number;
+    markedDeprecated: number;
+  }> => {
+    const now = Date.now();
+    const syncCtx: {
+      syncState: { registryEtag?: string } | null;
+      chains: Array<{ chainId: number }>;
+    } = await ctx.runQuery(internal.pythEntropy.getSyncContext, {});
+    const cachedEtag = syncCtx.syncState?.registryEtag;
+
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+    };
+    if (cachedEtag) {
+      headers["If-None-Match"] = cachedEtag;
+    }
+
+    const res = await fetch(REGISTRY_URL, {
+      method: "GET",
+      headers,
+      signal: AbortSignal.timeout(15_000),
+    });
+
+    if (res.status === 304) {
+      await ctx.runMutation(internal.pythEntropyPrune.applyRegistryCheckResult, {
+        checkedAt: now,
+        etag: cachedEtag,
+        notModified: true,
+        discovered: [],
+        deprecatedChainIds: [],
+      });
+      return { status: 304, insertedDiscovered: 0, markedDeprecated: 0 };
+    }
+
+    if (!res.ok) {
+      throw new Error(`Entropy registry check failed: HTTP ${res.status}`);
+    }
+
+    const etag = res.headers.get("etag") ?? undefined;
+    const raw = (await res.json()) as unknown;
+    const entries: UpstreamContractEntry[] = Array.isArray(raw) ? raw : [];
+
+    const knownChainIds = new Set(syncCtx.chains.map((c) => c.chainId));
+    const discovered: Array<{
+      chainId: number;
+      slug: string;
+      name: string;
+      address: string;
+    }> = [];
+    const deprecatedChainIds: number[] = [];
+
+    for (const entry of entries) {
+      const chainId = Number(entry.chainId ?? entry.chain_id);
+      if (!Number.isFinite(chainId) || chainId <= 0) continue;
+      const slug = String(entry.chain ?? `chain-${chainId}`).toLowerCase();
+      if (TESTNET_PATTERN.test(slug)) continue;
+
+      if (entry.deprecated === true) {
+        if (knownChainIds.has(chainId)) {
+          deprecatedChainIds.push(chainId);
+        }
+        continue;
+      }
+
+      if (!knownChainIds.has(chainId) && typeof entry.address === "string") {
+        discovered.push({
+          chainId,
+          slug,
+          name: slug
+            .split(/[-_]/)
+            .map((p) => (p ? p[0].toUpperCase() + p.slice(1) : ""))
+            .join(" "),
+          address: entry.address,
+        });
+        knownChainIds.add(chainId);
+      }
+    }
+
+    const applied: { insertedDiscovered: number; markedDeprecated: number } =
+      await ctx.runMutation(internal.pythEntropyPrune.applyRegistryCheckResult, {
+        checkedAt: now,
+        etag,
+        notModified: false,
+        discovered,
+        deprecatedChainIds,
+      });
+
+    return {
+      status: res.status,
+      insertedDiscovered: applied.insertedDiscovered,
+      markedDeprecated: applied.markedDeprecated,
+    };
+  },
+});
