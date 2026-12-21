@@ -1,0 +1,314 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import {
+  Bar,
+  CartesianGrid,
+  ComposedChart,
+  Line,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { ChartLegend } from "@/components/chart-legend";
+import { GrowthSegmentedControl } from "@/components/growth-controls";
+import {
+  EMPTY_METRICS,
+  fmtCompact,
+  fmtInt,
+  fmtLatency,
+  fmtUsd,
+  fmtUsdAxis,
+  fmtUtcDateTime,
+  fmtUtcDay,
+  type EntropySummaryResponse,
+} from "./types";
+
+type ChartMetric = "requests" | "fees" | "latency";
+
+const METRIC_OPTIONS = [
+  { value: "requests", label: "Requests" },
+  { value: "fees", label: "Fees & DAO Revenue" },
+  { value: "latency", label: "Avg Latency" },
+] as const;
+
+const BRASS = "#E6B85C";
+const TEAL = "#4FD1C5";
+const ROSE = "#FB7185";
+const SLATE = "#94A3B8";
+const MUTED = "#6E7687";
+
+interface ChartPoint {
+  time: number;
+  requests: number;
+  fulfilled: number;
+  callbackFailed: number;
+  unfulfilled: number;
+  pending: number;
+  cumRequests: number;
+  providerFees: number;
+  daoRevenue: number;
+  totalFees: number;
+  cumFees: number;
+  latency: number | null;
+}
+
+function buildPoints(
+  series: EntropySummaryResponse["series"],
+  chainId: number | null,
+): ChartPoint[] {
+  let cumRequests = 0;
+  let cumFees = 0;
+  return series.map((bucket) => {
+    const m =
+      chainId === null
+        ? bucket
+        : (bucket.byChain[String(chainId)] ?? EMPTY_METRICS);
+    const pending = Math.max(
+      0,
+      m.requests - m.fulfilled - m.callbackFailed - m.unfulfilled,
+    );
+    cumRequests += m.requests;
+    cumFees += m.totalFeesUsd;
+    return {
+      time: bucket.timestamp,
+      requests: m.requests,
+      fulfilled: m.fulfilled,
+      callbackFailed: m.callbackFailed,
+      unfulfilled: m.unfulfilled,
+      pending,
+      cumRequests,
+      providerFees: m.providerFeesUsd,
+      daoRevenue: m.daoRevenueUsd,
+      totalFees: m.totalFeesUsd,
+      cumFees,
+      latency: m.avgLatencySeconds,
+    };
+  });
+}
+
+function isDailyBuckets(points: ChartPoint[]): boolean {
+  if (points.length < 2) return false;
+  let minGap = Infinity;
+  for (let i = 1; i < points.length; i += 1) {
+    minGap = Math.min(minGap, points[i].time - points[i - 1].time);
+  }
+  return minGap >= 20 * 3_600_000;
+}
+
+interface TooltipProps {
+  active?: boolean;
+  payload?: Array<{ payload?: ChartPoint }>;
+  metric: ChartMetric;
+  daily: boolean;
+}
+
+function TooltipRow({
+  color,
+  label,
+  value,
+  top = false,
+}: {
+  color: string;
+  label: string;
+  value: string;
+  top?: boolean;
+}) {
+  return (
+    <div
+      className={`flex items-center justify-between gap-4 ${top ? "border-t border-[rgba(232,236,244,0.08)] pt-1.5" : ""}`}
+    >
+      <span className="flex items-center gap-1.5 text-[#A6ADBC]">
+        <span
+          className="h-2 w-2 rounded-full"
+          style={{ backgroundColor: color }}
+        />
+        {label}
+      </span>
+      <span className="tabular-nums text-[#F3F1EC]">{value}</span>
+    </div>
+  );
+}
+
+function EntropyChartTooltip({ active, payload, metric, daily }: TooltipProps) {
+  const point = payload?.[0]?.payload;
+  if (!active || !point) return null;
+  return (
+    <div className="font-data min-w-[210px] rounded-xl border border-[rgba(232,236,244,0.16)] bg-[#1B202A]/95 px-3.5 py-2.5 text-xs shadow-xl backdrop-blur">
+      <p className="mb-2 border-b border-[rgba(232,236,244,0.08)] pb-1.5 text-[11px] text-[#A6ADBC]">
+        {daily ? fmtUtcDay(point.time) : fmtUtcDateTime(point.time)} UTC
+      </p>
+      <div className="space-y-1.5">
+        {metric === "requests" ? (
+          <>
+            <TooltipRow color={TEAL} label="Fulfilled" value={fmtInt(point.fulfilled)} />
+            <TooltipRow color={ROSE} label="Callback failed" value={fmtInt(point.callbackFailed)} />
+            <TooltipRow color={SLATE} label="Unfulfilled" value={fmtInt(point.unfulfilled)} />
+            <TooltipRow color={MUTED} label="Pending" value={fmtInt(point.pending)} />
+            <TooltipRow top color={BRASS} label="Cumulative tracked" value={fmtInt(point.cumRequests)} />
+          </>
+        ) : null}
+        {metric === "fees" ? (
+          <>
+            <TooltipRow color={TEAL} label="Provider fees" value={fmtUsd(point.providerFees)} />
+            <TooltipRow color={BRASS} label="Pyth DAO revenue" value={fmtUsd(point.daoRevenue)} />
+            <TooltipRow top color="#F3F1EC" label="Total fees" value={fmtUsd(point.totalFees)} />
+            <TooltipRow color={BRASS} label="Cumulative fees" value={fmtUsd(point.cumFees)} />
+          </>
+        ) : null}
+        {metric === "latency" ? (
+          <>
+            <TooltipRow color={BRASS} label="Avg reveal latency" value={fmtLatency(point.latency)} />
+            <TooltipRow color={TEAL} label="Requests" value={fmtInt(point.requests)} />
+          </>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function legendFor(metric: ChartMetric) {
+  const items =
+    metric === "requests"
+      ? [
+          { key: "fulfilled", label: "Fulfilled", color: TEAL },
+          { key: "callbackFailed", label: "Callback failed", color: ROSE },
+          { key: "unfulfilled", label: "Unfulfilled", color: SLATE },
+          { key: "pending", label: "Pending", color: MUTED },
+          { key: "cum", label: "Cumulative tracked", color: BRASS, note: "line" },
+        ]
+      : metric === "fees"
+        ? [
+            { key: "provider", label: "Provider fees", color: TEAL },
+            { key: "dao", label: "Pyth DAO revenue", color: BRASS },
+            { key: "cum", label: "Cumulative fees", color: "#F3F1EC", note: "line" },
+          ]
+        : [
+            { key: "requests", label: "Requests", color: TEAL },
+            { key: "latency", label: "Avg latency", color: BRASS, note: "line" },
+          ];
+  return items.map((item) => ({ ...item, active: true }));
+}
+
+export function EntropyTimeSeriesChart({
+  series,
+  chainId,
+}: {
+  series: EntropySummaryResponse["series"];
+  chainId: number | null;
+}) {
+  const [metric, setMetric] = useState<ChartMetric>("requests");
+  const points = useMemo(() => buildPoints(series, chainId), [series, chainId]);
+  const daily = useMemo(() => isDailyBuckets(points), [points]);
+  const hasData = points.some(
+    (p) => p.requests > 0 || p.totalFees > 0 || p.latency !== null,
+  );
+
+  const axisTick = { fill: "#A6ADBC", fontSize: 11 };
+  const tickFormatter = (value: number) =>
+    daily ? fmtUtcDay(value) : fmtUtcDateTime(value);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <GrowthSegmentedControl
+          label="Chart metric"
+          value={metric}
+          options={METRIC_OPTIONS}
+          onChange={setMetric}
+        />
+        <ChartLegend items={legendFor(metric)} />
+      </div>
+
+      {!hasData ? (
+        <div className="grid h-[300px] place-items-center rounded-xl border border-dashed border-[rgba(232,236,244,0.12)] bg-[#101318]/60 px-6 text-center">
+          <div className="space-y-1">
+            <p className="font-display text-lg text-[#F3F1EC]">
+              No tracked activity in this window yet
+            </p>
+            <p className="max-w-md text-sm text-[#A6ADBC]">
+              Entropy indexing is live-forward only. Buckets appear here as soon
+              as requests are observed
+              {chainId !== null ? " on the selected chain" : ""}.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div className="h-[300px] w-full sm:h-[340px]">
+          <ResponsiveContainer width="100%" height="100%">
+            <ComposedChart
+              data={points}
+              margin={{ top: 8, right: 4, bottom: 0, left: 0 }}
+            >
+              <CartesianGrid
+                stroke="rgba(232,236,244,0.06)"
+                vertical={false}
+              />
+              <XAxis
+                dataKey="time"
+                tick={axisTick}
+                tickFormatter={tickFormatter}
+                tickLine={false}
+                axisLine={{ stroke: "rgba(232,236,244,0.12)" }}
+                minTickGap={28}
+              />
+              <YAxis
+                yAxisId="left"
+                tick={axisTick}
+                tickLine={false}
+                axisLine={false}
+                width={52}
+                allowDecimals={metric !== "requests"}
+                tickFormatter={(v: number) =>
+                  metric === "fees"
+                    ? fmtUsdAxis(v)
+                    : metric === "latency"
+                      ? fmtLatency(v)
+                      : fmtCompact(v)
+                }
+              />
+              <YAxis
+                yAxisId="right"
+                orientation="right"
+                tick={axisTick}
+                tickLine={false}
+                axisLine={false}
+                width={52}
+                tickFormatter={(v: number) =>
+                  metric === "fees" ? fmtUsdAxis(v) : fmtCompact(v)
+                }
+              />
+              <Tooltip
+                cursor={{ fill: "rgba(232,236,244,0.04)" }}
+                content={<EntropyChartTooltip metric={metric} daily={daily} />}
+              />
+              {metric === "requests" ? (
+                <>
+                  <Bar yAxisId="left" dataKey="fulfilled" stackId="req" fill={TEAL} fillOpacity={0.85} />
+                  <Bar yAxisId="left" dataKey="callbackFailed" stackId="req" fill={ROSE} fillOpacity={0.9} />
+                  <Bar yAxisId="left" dataKey="unfulfilled" stackId="req" fill={SLATE} fillOpacity={0.8} />
+                  <Bar yAxisId="left" dataKey="pending" stackId="req" fill={MUTED} fillOpacity={0.8} />
+                  <Line yAxisId="right" type="monotone" dataKey="cumRequests" stroke={BRASS} strokeWidth={2} dot={false} />
+                </>
+              ) : null}
+              {metric === "fees" ? (
+                <>
+                  <Bar yAxisId="left" dataKey="providerFees" stackId="fees" fill={TEAL} fillOpacity={0.85} />
+                  <Bar yAxisId="left" dataKey="daoRevenue" stackId="fees" fill={BRASS} fillOpacity={0.9} />
+                  <Line yAxisId="right" type="monotone" dataKey="cumFees" stroke="#F3F1EC" strokeWidth={1.75} strokeDasharray="4 3" dot={false} />
+                </>
+              ) : null}
+              {metric === "latency" ? (
+                <>
+                  <Bar yAxisId="right" dataKey="requests" fill={TEAL} fillOpacity={0.3} />
+                  <Line yAxisId="left" type="monotone" dataKey="latency" stroke={BRASS} strokeWidth={2} dot={{ r: 2.5, fill: BRASS, strokeWidth: 0 }} connectNulls />
+                </>
+              ) : null}
+            </ComposedChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+    </div>
+  );
+}
