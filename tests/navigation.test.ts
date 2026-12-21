@@ -7,6 +7,17 @@ describe("sidebar navigation", () => {
     expect(navItems.find(item => item.label === "Growth")?.href).toBe("/growth");
     expect(navItems.find(item => item.label === "Trading Activity")?.href).toBe("/activity");
   });
+
+  it("includes Entropy between Trading Activity and About", () => {
+    const entropyIndex = navItems.findIndex((item) => item.href === "/entropy");
+    const activityIndex = navItems.findIndex((item) => item.href === "/activity");
+    const aboutIndex = navItems.findIndex((item) => item.href === "/about");
+
+    expect(entropyIndex).toBeGreaterThan(-1);
+    expect(navItems[entropyIndex]?.label).toBe("Entropy");
+    expect(entropyIndex).toBe(activityIndex + 1);
+    expect(entropyIndex).toBe(aboutIndex - 1);
+  });
   it("routes the Protocol Revenue item to the Revenue page", () => {
     expect(
       navItems.find((item) => item.label === "Protocol Revenue")?.href

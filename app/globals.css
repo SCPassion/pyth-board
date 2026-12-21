@@ -158,7 +158,8 @@
   /* Brass-led Polarity (#E6B85C -> #4FD1C5) */
   [data-page="reserve"],
   [data-page="revenue"],
-  [data-page="growth"] {
+  [data-page="growth"],
+  [data-page="entropy"] {
     --page-accent: #E6B85C;
     --page-accent-rgb: 230, 184, 92;
     --page-accent-2: #4FD1C5;

@@ -174,6 +174,18 @@ const DATA_ATTRIBUTIONS = [
     purpose: "Recurring (DCA) and trigger order readouts.",
   },
   {
+    name: "dRPC",
+    credit: "dRPC",
+    href: "https://drpc.org/",
+    purpose: "EVM JSON-RPC infrastructure for Pyth Entropy event indexing.",
+  },
+  {
+    name: "Pyth Entropy",
+    credit: "Pyth Entropy",
+    href: "https://entropy-explorer.pyth.network/",
+    purpose: "On-chain randomness contract events and Entropy Explorer links.",
+  },
+  {
     name: "Pyth Network",
     credit: "Pyth Network",
     href: "https://pyth.network/",

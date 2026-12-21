@@ -188,6 +188,11 @@ describe("robots.txt and sitemap.xml", () => {
       .map(([path]) => new URL(path, SITE_URL).href);
 
     expect(entries.map((entry) => entry.url)).toEqual(expectedUrls);
+    expect(Object.keys(SEO_PAGES)).toContain("/entropy");
+    expect(OG_SLUGS).toContain("entropy");
+    expect(entries.map((entry) => entry.url)).toContain(
+      `${SITE_URL}/entropy`
+    );
     expect(Object.keys(SEO_PAGES)).not.toContain("/pythenians");
     expect(OG_SLUGS).not.toContain("pythenians");
     expect(entries.map((entry) => entry.url)).not.toContain(
@@ -318,6 +323,8 @@ describe("SSR crawlable HTML rendering", () => {
     expect(termsHtml).toContain("DeFiLlama");
     expect(termsHtml).toContain("Helius");
     expect(termsHtml).toContain("Jupiter");
+    expect(termsHtml).toContain("dRPC");
+    expect(termsHtml).toContain("Pyth Entropy");
     expect(termsHtml).toContain("Pyth Network");
     expect(termsHtml).toContain('type="application/ld+json"');
 
@@ -338,6 +345,8 @@ describe("SSR crawlable HTML rendering", () => {
     expect(licensesHtml).toContain("Plex");
     expect(licensesHtml).toContain("caniuse-lite");
     expect(licensesHtml).toContain("CC-BY-4.0");
+    expect(licensesHtml).toContain("dRPC");
+    expect(licensesHtml).toContain("Pyth Entropy");
     expect(licensesHtml).toContain('type="application/ld+json"');
   });
 });

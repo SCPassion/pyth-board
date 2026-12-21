@@ -47,6 +47,16 @@ const DATA_PROVIDERS = [
     role: "Recurring (DCA) and trigger order readouts for treasury tracking",
   },
   {
+    name: "dRPC",
+    href: "https://drpc.org/",
+    role: "EVM JSON-RPC endpoints for indexing Pyth Entropy contract events",
+  },
+  {
+    name: "Pyth Entropy",
+    href: "https://entropy-explorer.pyth.network/",
+    role: "On-chain randomness events and Entropy Explorer links across EVM mainnets",
+  },
+  {
     name: "Pyth Network",
     href: "https://pyth.network/",
     role: "Hermes price feeds, Pyth Lazer symbol listings, and Governance Forum",
