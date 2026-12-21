@@ -50,6 +50,7 @@ export const DEFAULT_ENTROPY_CHAINS: EntropyChainConfig[] = [
     contractAddresses: ["0xD458261E832415CFd3BAE5E416FdF3230ce6F134"],
     defaultProvider: DEFAULT_ENTROPY_PROVIDER,
     finalityLagBlocks: 10,
+    // Note: Monad public RPCs cap eth_getLogs at 100 blocks; dRPC key handles full 1,000-block chunks.
     defaultChunkSize: 1000,
     minChunkSize: 100,
     maxChunksPerTick: DEFAULT_MAX_CHUNKS_PER_TICK,
@@ -132,8 +133,8 @@ export const DEFAULT_ENTROPY_CHAINS: EntropyChainConfig[] = [
     maxChunksPerTick: DEFAULT_MAX_CHUNKS_PER_TICK,
     drpcSlug: "arbitrum",
     publicRpcUrls: [
-      "https://arb1.arbitrum.io/rpc",
       "https://arbitrum-one-rpc.publicnode.com",
+      "https://arb1.arbitrum.io/rpc",
     ],
     explorerBaseUrl: "https://arbiscan.io",
     nativeSymbol: "ETH",
@@ -157,8 +158,8 @@ export const DEFAULT_ENTROPY_CHAINS: EntropyChainConfig[] = [
     maxChunksPerTick: DEFAULT_MAX_CHUNKS_PER_TICK,
     drpcSlug: "sonic",
     publicRpcUrls: [
-      "https://rpc.soniclabs.com",
       "https://sonic-rpc.publicnode.com",
+      "https://rpc.soniclabs.com",
     ],
     explorerBaseUrl: "https://sonicscan.org",
     nativeSymbol: "S",
@@ -205,8 +206,8 @@ export const DEFAULT_ENTROPY_CHAINS: EntropyChainConfig[] = [
     maxChunksPerTick: DEFAULT_MAX_CHUNKS_PER_TICK,
     drpcSlug: "berachain",
     publicRpcUrls: [
-      "https://rpc.berachain.com",
       "https://berachain-rpc.publicnode.com",
+      "https://rpc.berachain.com",
     ],
     explorerBaseUrl: "https://berascan.com",
     nativeSymbol: "BERA",
@@ -252,7 +253,7 @@ export const DEFAULT_ENTROPY_CHAINS: EntropyChainConfig[] = [
     contractAddresses: ["0x23f0e8FAeE7bbb405E7A7C3d60138FCfd43d7509"],
     defaultProvider: DEFAULT_ENTROPY_PROVIDER,
     finalityLagBlocks: 10,
-    defaultChunkSize: 2000,
+    defaultChunkSize: 500,
     minChunkSize: 100,
     maxChunksPerTick: DEFAULT_MAX_CHUNKS_PER_TICK,
     drpcSlug: "etherlink",
@@ -278,10 +279,7 @@ export const DEFAULT_ENTROPY_CHAINS: EntropyChainConfig[] = [
     minChunkSize: 100,
     maxChunksPerTick: DEFAULT_MAX_CHUNKS_PER_TICK,
     drpcSlug: "klaytn",
-    publicRpcUrls: [
-      "https://public-en.node.kaia.io",
-      "https://rpc.ankr.com/klaytn",
-    ],
+    publicRpcUrls: ["https://public-en.node.kaia.io"],
     explorerBaseUrl: "https://kaiascan.io",
     nativeSymbol: "KAIA",
     nativeDecimals: 18,
@@ -304,8 +302,8 @@ export const DEFAULT_ENTROPY_CHAINS: EntropyChainConfig[] = [
     maxChunksPerTick: DEFAULT_MAX_CHUNKS_PER_TICK,
     drpcSlug: "optimism",
     publicRpcUrls: [
-      "https://optimism-public.nodies.app",
       "https://mainnet.optimism.io",
+      "https://optimism-public.nodies.app",
     ],
     explorerBaseUrl: "https://optimistic.etherscan.io",
     nativeSymbol: "ETH",

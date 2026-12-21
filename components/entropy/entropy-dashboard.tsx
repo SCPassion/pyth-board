@@ -34,6 +34,7 @@ import {
   fmtUsd,
   fmtUtcDate,
   fmtUtcDateTime,
+  versionBreakdown,
   type EntropyChainMetrics,
   type EntropyChainRow,
   type EntropyChainsStatusResponse,
@@ -303,10 +304,13 @@ function EntropyDashboardInner() {
   const syncEnabled: boolean | null =
     summary?.syncMeta?.syncEnabled ?? chainsStatus?.syncEnabled ?? null;
 
-  const consumers = useMemo(() => {
+  const { consumers, filteredConsumerCount } = useMemo(() => {
     const all = summary?.topConsumers ?? [];
     const filtered = activeChainId === null ? all : all.filter((c) => c.chainId === activeChainId);
-    return [...filtered].sort((a, b) => b.requests - a.requests).slice(0, 15);
+    return {
+      consumers: [...filtered].sort((a, b) => b.requests - a.requests).slice(0, 15),
+      filteredConsumerCount: filtered.length,
+    };
   }, [summary, activeChainId]);
 
   if (summary === undefined) {
@@ -366,8 +370,9 @@ function EntropyDashboardInner() {
     summary.computedAt;
   const syncAge = nowMs - lastSyncAt;
   const syncTone = syncAge < FRESH_SYNC_MS ? "teal" : syncAge < STALE_SYNC_MS ? "brass" : "rose";
-  const trackedSince =
-    summary.trackedSince ?? (selectedRow ? selectedRow.trackedSince : null);
+  const trackedSince = selectedRow
+    ? (selectedRow.trackedSince ?? summary.trackedSince)
+    : summary.trackedSince;
   const sortedByName = [...rows].sort((a, b) => a.name.localeCompare(b.name));
   const nativePricesUsd =
     summary.syncMeta?.nativePricesUsd ?? chainsStatus?.nativePricesUsd;
@@ -395,21 +400,18 @@ function EntropyDashboardInner() {
       ? leaderRow.metrics.requests / summary.totals.requests
       : null;
   const consumersLabel = selectedRow
-    ? fmtInt(consumers.length)
+    ? fmtInt(filteredConsumerCount)
     : `${fmtInt(summary.totals.uniqueConsumers)}${summary.totals.uniqueConsumersCapped ? "+" : ""}`;
   const vMix = (() => {
-    let v1 = 0;
-    let v2 = 0;
-    let v3 = 0;
-    for (const [k, count] of Object.entries(view.byVersion)) {
-      const n = Number.parseInt(k.replace(/[^0-9]/g, ""), 10);
-      if (!Number.isFinite(n)) continue;
-      if (n <= 1) v1 += count;
-      else if (n === 2) v2 += count;
-      else v3 += count;
-    }
-    const total = v1 + v2 + v3;
-    return { v1, v2, v3, total, v2PlusShare: total > 0 ? (v2 + v3) / total : null };
+    const { v1, v2, v3plus } = versionBreakdown(view.byVersion);
+    const total = v1 + v2 + v3plus;
+    return {
+      v1,
+      v2,
+      v3: v3plus,
+      total,
+      v2PlusShare: total > 0 ? (v2 + v3plus) / total : null,
+    };
   })();
 
   return (
@@ -669,7 +671,11 @@ function EntropyDashboardInner() {
         <SectionRule
           index="04"
           title="Top consumer dApps"
-          description="Contracts requesting the most randomness in the selected window."
+          description={
+            activeChainId !== null && filteredConsumerCount > consumers.length
+              ? `Top ${consumers.length} of ${fmtInt(filteredConsumerCount)} dApps shown for the selected chain.`
+              : "Top dApps shown — contracts requesting the most randomness in the selected window."
+          }
         />
         <TopConsumersTable consumers={consumers} nowMs={nowMs} />
       </section>

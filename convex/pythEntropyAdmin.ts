@@ -251,6 +251,10 @@ export const setChainActive = internalMutation({
       status,
       ...(args.active ? { nextSyncAt: Date.now(), lastError: undefined } : {}),
     });
+    await ctx.scheduler.runAfter(0, internal.pythEntropy.rebuildSummaryCache, {
+      windows: ["24h", "7d", "30d", "all"],
+      refreshConsumers: false,
+    });
     return {
       found: true,
       chainId: args.chainId,
@@ -260,10 +264,35 @@ export const setChainActive = internalMutation({
   },
 });
 
+async function stripChainFromRollupByChainJson(
+  rawJson: string,
+  chainKey: string,
+): Promise<string | null> {
+  try {
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      !(chainKey in parsed)
+    ) {
+      return null;
+    }
+    delete parsed[chainKey];
+    return JSON.stringify(parsed);
+  } catch {
+    return null;
+  }
+}
+
 export const removeChain = internalMutation({
   args: {
     chainId: v.number(),
     purgeData: v.optional(v.boolean()),
+    pendingAfter: v.optional(v.number()),
+    dailyConsumerAfter: v.optional(v.number()),
+    hourlyAfter: v.optional(v.number()),
+    dailyAfter: v.optional(v.number()),
+    monthlyAfter: v.optional(v.number()),
   },
   returns: v.object({
     removed: v.boolean(),
@@ -271,6 +300,8 @@ export const removeChain = internalMutation({
     purgedRecent: v.number(),
     purgedConsumerAllTime: v.number(),
     purgedConsumerDaily: v.number(),
+    strippedRollups: v.number(),
+    rescheduled: v.boolean(),
   }),
   handler: async (ctx, args) => {
     const chain = await ctx.db
@@ -282,12 +313,29 @@ export const removeChain = internalMutation({
     let purgedRecent = 0;
     let purgedConsumerAllTime = 0;
     let purgedConsumerDaily = 0;
+    let strippedRollups = 0;
+    let rescheduled = false;
+
+    const nextArgs: {
+      chainId: number;
+      purgeData: boolean;
+      pendingAfter?: number;
+      dailyConsumerAfter?: number;
+      hourlyAfter?: number;
+      dailyAfter?: number;
+      monthlyAfter?: number;
+    } = {
+      chainId: args.chainId,
+      purgeData: true,
+    };
 
     if (chain) {
       await ctx.db.delete(chain._id);
     }
 
     if (args.purgeData) {
+      const chainKey = String(args.chainId);
+
       // Purge recent requests for this chain via by_chainId_and_requestTime.
       const recentRows = await ctx.db
         .query("pythEntropyRecentRequests")
@@ -299,17 +347,29 @@ export const removeChain = internalMutation({
         await ctx.db.delete(row._id);
         purgedRecent += 1;
       }
+      if (recentRows.length >= PURGE_BATCH_SIZE) {
+        rescheduled = true;
+      }
 
-      // Purge pending requests for this chain (bounded scan).
+      // Purge pending requests for this chain (bounded scan with cursor).
       const pendingRows = await ctx.db
         .query("pythEntropyPendingRequests")
-        .withIndex("by_requestTime")
+        .withIndex("by_requestTime", (q) =>
+          args.pendingAfter !== undefined
+            ? q.gt("requestTime", args.pendingAfter)
+            : q,
+        )
         .take(PURGE_BATCH_SIZE * 2);
       for (const row of pendingRows) {
         if (row.chainId === args.chainId) {
           await ctx.db.delete(row._id);
           purgedPending += 1;
         }
+      }
+      if (pendingRows.length >= PURGE_BATCH_SIZE * 2) {
+        rescheduled = true;
+        nextArgs.pendingAfter =
+          pendingRows[pendingRows.length - 1].requestTime;
       }
 
       // Purge consumer all-time rows for this chain via by_chainId_and_requestCount.
@@ -323,24 +383,127 @@ export const removeChain = internalMutation({
         await ctx.db.delete(row._id);
         purgedConsumerAllTime += 1;
       }
+      if (purgedConsumerAllTime > 0) {
+        const syncState = await getOrInitEntropySyncState(ctx);
+        await ctx.db.patch(syncState._id, {
+          totalConsumersAllTime: Math.max(
+            0,
+            (syncState.totalConsumersAllTime ?? 0) - purgedConsumerAllTime,
+          ),
+        });
+      }
+      if (allTimeRows.length >= PURGE_BATCH_SIZE) {
+        rescheduled = true;
+      }
 
-      // Purge consumer daily rows for this chain (bounded scan).
-      const dailyRows = await ctx.db
+      // Purge consumer daily rows for this chain (bounded scan with cursor).
+      const dailyConsumerRows = await ctx.db
         .query("pythEntropyConsumerDailyBuckets")
-        .withIndex("by_dayStart")
+        .withIndex("by_dayStart", (q) =>
+          args.dailyConsumerAfter !== undefined
+            ? q.gt("dayStart", args.dailyConsumerAfter)
+            : q,
+        )
         .take(PURGE_BATCH_SIZE * 2);
-      for (const row of dailyRows) {
+      for (const row of dailyConsumerRows) {
         if (row.chainId === args.chainId) {
           await ctx.db.delete(row._id);
           purgedConsumerDaily += 1;
         }
       }
+      if (dailyConsumerRows.length >= PURGE_BATCH_SIZE * 2) {
+        rescheduled = true;
+        nextArgs.dailyConsumerAfter =
+          dailyConsumerRows[dailyConsumerRows.length - 1].dayStart;
+      }
+
+      // Strip chainId from hourly, daily, and monthly rollup docs in bounded batches.
+      const hourlyRows = await ctx.db
+        .query("pythEntropyHourlyRollups")
+        .withIndex("by_bucketStart", (q) =>
+          args.hourlyAfter !== undefined
+            ? q.gt("bucketStart", args.hourlyAfter)
+            : q,
+        )
+        .take(PURGE_BATCH_SIZE);
+      for (const row of hourlyRows) {
+        const updated = await stripChainFromRollupByChainJson(
+          row.byChainJson,
+          chainKey,
+        );
+        if (updated !== null) {
+          await ctx.db.patch(row._id, { byChainJson: updated });
+          strippedRollups += 1;
+        }
+      }
+      if (hourlyRows.length >= PURGE_BATCH_SIZE) {
+        rescheduled = true;
+        nextArgs.hourlyAfter = hourlyRows[hourlyRows.length - 1].bucketStart;
+      }
+
+      const dailyRollupRows = await ctx.db
+        .query("pythEntropyDailyRollups")
+        .withIndex("by_dayStart", (q) =>
+          args.dailyAfter !== undefined ? q.gt("dayStart", args.dailyAfter) : q,
+        )
+        .take(PURGE_BATCH_SIZE);
+      for (const row of dailyRollupRows) {
+        const updated = await stripChainFromRollupByChainJson(
+          row.byChainJson,
+          chainKey,
+        );
+        if (updated !== null) {
+          await ctx.db.patch(row._id, { byChainJson: updated });
+          strippedRollups += 1;
+        }
+      }
+      if (dailyRollupRows.length >= PURGE_BATCH_SIZE) {
+        rescheduled = true;
+        nextArgs.dailyAfter =
+          dailyRollupRows[dailyRollupRows.length - 1].dayStart;
+      }
+
+      const monthlyRollupRows = await ctx.db
+        .query("pythEntropyMonthlyRollups")
+        .withIndex("by_monthStart", (q) =>
+          args.monthlyAfter !== undefined
+            ? q.gt("monthStart", args.monthlyAfter)
+            : q,
+        )
+        .take(PURGE_BATCH_SIZE);
+      for (const row of monthlyRollupRows) {
+        const updated = await stripChainFromRollupByChainJson(
+          row.byChainJson,
+          chainKey,
+        );
+        if (updated !== null) {
+          await ctx.db.patch(row._id, { byChainJson: updated });
+          strippedRollups += 1;
+        }
+      }
+      if (monthlyRollupRows.length >= PURGE_BATCH_SIZE) {
+        rescheduled = true;
+        nextArgs.monthlyAfter =
+          monthlyRollupRows[monthlyRollupRows.length - 1].monthStart;
+      }
     }
 
-    await ctx.scheduler.runAfter(0, internal.pythEntropy.rebuildSummaryCache, {
-      windows: ["24h"],
-      refreshConsumers: true,
-    });
+    if (rescheduled) {
+      await ctx.scheduler.runAfter(
+        0,
+        internal.pythEntropyAdmin.removeChain,
+        nextArgs,
+      );
+    } else {
+      await ctx.scheduler.runAfter(
+        0,
+        internal.pythEntropy.rebuildSummaryCache,
+        {
+          windows: ["24h", "7d", "30d", "all"],
+          refreshConsumers: true,
+        },
+      );
+    }
 
     return {
       removed: Boolean(chain),
@@ -348,6 +511,8 @@ export const removeChain = internalMutation({
       purgedRecent,
       purgedConsumerAllTime,
       purgedConsumerDaily,
+      strippedRollups,
+      rescheduled,
     };
   },
 });

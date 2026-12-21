@@ -254,6 +254,7 @@ export function resolveRegistryChanges(
     rpcUrl?: string;
   }> = [];
   const deprecatedSet = new Set<number>();
+  const activeKnownChainIds = new Set<number>();
 
   for (const entry of entries) {
     const rawChain = entry.chain ? String(entry.chain).toLowerCase() : "";
@@ -284,6 +285,10 @@ export function resolveRegistryChanges(
       continue;
     }
 
+    if (matchedKnownChainId !== undefined) {
+      activeKnownChainIds.add(matchedKnownChainId);
+    }
+
     if (
       hasChainId &&
       !knownChainIds.has(rawChainId) &&
@@ -306,7 +311,10 @@ export function resolveRegistryChanges(
 
   return {
     discovered,
-    deprecatedChainIds: [...deprecatedSet],
+    // Do not mark a chain deprecated if another non-deprecated entry exists (e.g. V2 -> V3 migration).
+    deprecatedChainIds: [...deprecatedSet].filter(
+      (id) => !activeKnownChainIds.has(id),
+    ),
   };
 }
 

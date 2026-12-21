@@ -48,10 +48,16 @@ function isRateLimitJsonRpcError(error: unknown): boolean {
   return isRateLimitMessage(String(err.message ?? ""));
 }
 
+const CHUNK_LIMIT_MESSAGE_RE =
+  /block range|range is too large|too many results|more than \d+ blocks|exceed maximum block|exceeds max|maximum allowed is \d+|query returned more than|max.*range|limit exceeded|upgrade your subscription|413|payload too large|timed out|timeout|aborted|invalid params|response size/i;
+
 function isRetryableJsonRpcError(error: unknown): boolean {
-  if (isRateLimitJsonRpcError(error)) return true;
   if (!error || typeof error !== "object") return false;
-  const code = (error as JsonRpcErrorLike).code;
+  const err = error as JsonRpcErrorLike;
+  // Never retry block-range/chunk limit errors — let fetchLogsAdaptive halve or fail over immediately.
+  if (CHUNK_LIMIT_MESSAGE_RE.test(String(err.message ?? ""))) return false;
+  if (isRateLimitJsonRpcError(error)) return true;
+  const code = err.code;
   return (
     typeof code === "number" &&
     ((code <= -32000 && code >= -32099) || code === -32603)
@@ -64,9 +70,7 @@ function isChunkLimitError(error: unknown): boolean {
     if (error.code === -32602 || error.code === -32005) return true;
   }
   const message = error instanceof Error ? error.message : String(error);
-  return /block range|range is too large|too many results|exceed maximum block|exceeds max|query returned more than|max.*range|limit exceeded|413|payload too large|timed out|timeout|aborted|invalid params|response size/i.test(
-    message,
-  );
+  return CHUNK_LIMIT_MESSAGE_RE.test(message);
 }
 
 function computeBackoffMs(

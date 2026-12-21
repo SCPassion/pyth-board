@@ -13,6 +13,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "benchmark:entropy": "node scripts/benchmark-entropy.mjs",
     "rebuild": "npm rebuild"
   },
   "dependencies": {

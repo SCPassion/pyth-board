@@ -24,6 +24,7 @@ import {
   type EntropyRevealedEvent,
   type EntropyUpgradedEvent,
   type EntropyWithdrawalEvent,
+  type PriceFeedSpec,
 } from "../lib/entropy";
 import {
   getEntropyTapeMode,
@@ -130,6 +131,64 @@ function safeBigInt(raw: string | undefined): bigint {
   } catch {
     return 0n;
   }
+}
+
+/**
+ * `getFeeV2(provider, gasLimit)` returns total fee (`pythFeeWei + providerFeeWei`).
+ * Strip `pythFeeWei` before storing `feeConfigWei` so DAO fee is never double-counted.
+ */
+export function extractProviderFeeWei(
+  totalFeeV2Wei: bigint,
+  pythFeeWei: bigint,
+  fallbackFeeInWei: string,
+): string {
+  return (
+    totalFeeV2Wei >= pythFeeWei
+      ? totalFeeV2Wei - pythFeeWei
+      : safeBigInt(fallbackFeeInWei)
+  ).toString();
+}
+
+/**
+ * True provider fee earned between two snapshots when withdrawals can happen mid-tick:
+ * `earned = currAccrued - prevAccrued + withdrawn`, clamped at `>= 0n`.
+ */
+export function computeProviderEarnedDeltaWei(
+  prevAccruedWei: bigint,
+  currAccruedWei: bigint,
+  withdrawnWei: bigint,
+): bigint {
+  const raw = currAccruedWei - prevAccruedWei + withdrawnWei;
+  return raw > 0n ? raw : 0n;
+}
+
+/**
+ * Collects unique non-empty price feed specs from active Convex `pythEntropyChains`
+ * docs so dynamically added chains with new native tokens (e.g. AVAX/POL) price live.
+ * Falls back to `getUniqueEntropyPriceFeeds()` only when no active chain has feeds.
+ */
+export function buildPriceFeedsFromChains(
+  chains: Array<{
+    nativeSymbol: string;
+    hermesPriceId: string;
+    llamaCoinId: string;
+    active?: boolean;
+  }>,
+): PriceFeedSpec[] {
+  const seen = new Set<string>();
+  const feeds: PriceFeedSpec[] = [];
+  for (const chain of chains) {
+    if (chain.active === false) continue;
+    const nativeSymbol = chain.nativeSymbol.trim();
+    const hermesPriceId = chain.hermesPriceId.trim();
+    const llamaCoinId = chain.llamaCoinId.trim();
+    if (!nativeSymbol || !hermesPriceId || !llamaCoinId) continue;
+    const dedupKey = nativeSymbol.toUpperCase();
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+    feeds.push({ nativeSymbol, hermesPriceId, llamaCoinId });
+  }
+  return feeds.length > 0 ? feeds : getUniqueEntropyPriceFeeds();
 }
 
 async function ethCallWithLatestFallback(
@@ -356,12 +415,21 @@ async function syncOneChain(
 
       const providers = parseProvidersJson(chain.providersJson);
       const defaultProvKey = chain.defaultProvider.toLowerCase();
+      const baselinePythFeeWei = pythFeeRaw
+        ? decodeUint128Result(pythFeeRaw)
+        : undefined;
       if (providerInfo) {
         providers[defaultProvKey] = {
           lastAccruedFeesWei: providerInfo.accruedFeesInWei,
           lastSequenceNumber: providerInfo.sequenceNumber,
           feeConfigWei:
-            feeConfig !== null ? feeConfig.toString() : providerInfo.feeInWei,
+            feeConfig !== null
+              ? extractProviderFeeWei(
+                  feeConfig,
+                  safeBigInt(baselinePythFeeWei ?? chain.lastPythFeeWei),
+                  providerInfo.feeInWei,
+                )
+              : providerInfo.feeInWei,
         };
       }
 
@@ -380,7 +448,7 @@ async function syncOneChain(
           onChainSequenceNumber: providerInfo
             ? Number(providerInfo.sequenceNumber)
             : chain.onChainSequenceNumber,
-          lastPythFeeWei: pythFeeRaw ? decodeUint128Result(pythFeeRaw) : undefined,
+          lastPythFeeWei: baselinePythFeeWei,
           lastAccruedPythFeesWei: accruedRaw
             ? decodeUint128Result(accruedRaw)
             : undefined,
@@ -430,6 +498,10 @@ async function syncOneChain(
               lastSyncedBlockTimestamp: reorgHeader.timestamp,
             },
             onChainState: {
+              pendingReconcileFeeWei: "0",
+              // Clear provider baselines so the next caught-up tick re-anchors cleanly without false sequence gaps or fee drift.
+              providersJson: "{}",
+              sequenceGapDetected: false,
               lastError: `Reorg detected at block ${chain.lastSyncedBlock}; re-anchored to ${reorgHeader.number}`,
               status: "error",
             },
@@ -766,7 +838,11 @@ async function syncOneChain(
             if (feeConfig !== null && prevState) {
               providers[provKey] = {
                 ...prevState,
-                feeConfigWei: feeConfig.toString(),
+                feeConfigWei: extractProviderFeeWei(
+                  feeConfig,
+                  safeBigInt(nextLastPythFeeWei),
+                  prevState.feeConfigWei ?? "0",
+                ),
               };
             }
             continue;
@@ -776,9 +852,11 @@ async function syncOneChain(
             const prevAccrued = safeBigInt(prevState.lastAccruedFeesWei);
             const currAccrued = safeBigInt(info.accruedFeesInWei);
             const withdrawn = providerWithdrawals.get(provKey) ?? 0n;
-            const accruedDelta =
-              currAccrued >= prevAccrued ? currAccrued - prevAccrued : 0n;
-            exactTotalProviderDeltaWei += accruedDelta + withdrawn;
+            exactTotalProviderDeltaWei += computeProviderEarnedDeltaWei(
+              prevAccrued,
+              currAccrued,
+              withdrawn,
+            );
             anyProviderReconciled = true;
 
             // Sequence-Number Gap Canary (skip when recovering from a deep catch-up tick)
@@ -809,7 +887,11 @@ async function syncOneChain(
             lastSequenceNumber: info.sequenceNumber,
             feeConfigWei:
               feeConfig !== null
-                ? feeConfig.toString()
+                ? extractProviderFeeWei(
+                    feeConfig,
+                    safeBigInt(nextLastPythFeeWei),
+                    info.feeInWei,
+                  )
                 : (prevState?.feeConfigWei ?? info.feeInWei),
           };
         }
@@ -953,15 +1035,20 @@ export const syncSingleChain = internalAction({
     const cached = parseNativePricesJson(
       syncCtx.syncState?.nativePricesUsdJson,
     ) as EntropyPriceMap;
+    const activeSymbols = syncCtx.chains
+      .filter((c) => c.active)
+      .map((c) => c.nativeSymbol.trim())
+      .filter(Boolean);
     const cachedValues = Object.values(cached);
     const cacheIsFresh =
       cachedValues.length > 0 &&
-      cachedValues.every((p) => now - p.updatedAt < PRICE_CACHE_FRESH_MS);
+      cachedValues.every((p) => now - p.updatedAt < PRICE_CACHE_FRESH_MS) &&
+      activeSymbols.every((sym) => sym in cached);
     const prices = cacheIsFresh
       ? cached
       : (
           await fetchEntropyPrices({
-            feeds: getUniqueEntropyPriceFeeds(),
+            feeds: buildPriceFeedsFromChains(syncCtx.chains),
             cachedPrices: cached,
             now,
           })
@@ -1038,7 +1125,7 @@ export const syncEntropyChains = internalAction({
       ) as EntropyPriceMap;
 
       const priceRes = await fetchEntropyPrices({
-        feeds: getUniqueEntropyPriceFeeds(),
+        feeds: buildPriceFeedsFromChains(syncCtx.chains),
         cachedPrices,
         now,
       });

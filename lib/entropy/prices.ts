@@ -16,6 +16,8 @@ export interface FetchEntropyPricesOptions {
   fetcher?: typeof fetch;
   timeoutMs?: number;
   now?: number;
+  hermesApiKey?: string;
+  preferHermes?: boolean;
 }
 
 interface HermesLatestResponse {
@@ -66,8 +68,9 @@ export function parseHermesPrice(
 
 /**
  * Fetches USD spot prices for all unique Entropy native gas tokens:
- * 1. Batched Pyth Hermes v2 request (`price * 10 ** expo`)
- * 2. Batched DeFiLlama fallback for any missing/failed feeds
+ * 1. Batched DeFiLlama request (primary; free, no API key required)
+ * 2. Batched Pyth Hermes v2 fallback (`price * 10 ** expo`) when DeFiLlama misses
+ *    a token or `preferHermes` is enabled (supports optional Bearer `hermesApiKey`)
  * 3. Optional cached price fallback if both upstream sources fail
  */
 export async function fetchEntropyPrices(
@@ -77,6 +80,10 @@ export async function fetchEntropyPrices(
   const fetcher = options.fetcher ?? fetch;
   const timeoutMs = options.timeoutMs ?? 10_000;
   const now = options.now ?? Date.now();
+  const hermesApiKey =
+    options.hermesApiKey ??
+    (typeof process !== "undefined" ? process.env?.PYTH_HERMES_API_KEY : undefined);
+  const preferHermes = Boolean(options.preferHermes);
   const prices: EntropyPriceMap = {};
   const errors: string[] = [];
 
@@ -84,55 +91,73 @@ export async function fetchEntropyPrices(
     return { prices, errors };
   }
 
-  // 1. Primary: Batched Pyth Hermes v2
-  const idToSymbols = new Map<string, string[]>();
-  for (const feed of feeds) {
-    const key = normalizeId(feed.hermesPriceId);
-    const list = idToSymbols.get(key) ?? [];
-    list.push(feed.nativeSymbol);
-    idToSymbols.set(key, list);
+  async function fetchFromHermes(targetFeeds: PriceFeedSpec[]): Promise<void> {
+    if (targetFeeds.length === 0) return;
+    const idToSymbols = new Map<string, string[]>();
+    for (const feed of targetFeeds) {
+      if (!feed.hermesPriceId) continue;
+      const key = normalizeId(feed.hermesPriceId);
+      const list = idToSymbols.get(key) ?? [];
+      list.push(feed.nativeSymbol);
+      idToSymbols.set(key, list);
+    }
+    if (idToSymbols.size === 0) return;
+
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (hermesApiKey && hermesApiKey.trim().length > 0) {
+      headers.Authorization = `Bearer ${hermesApiKey.trim()}`;
+    }
+
+    try {
+      const res = await fetcher(
+        buildHermesLatestUrl([...idToSymbols.keys()]),
+        {
+          method: "GET",
+          headers,
+          signal: AbortSignal.timeout(timeoutMs),
+        },
+      );
+      if (!res.ok) {
+        throw new Error(`Hermes HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as HermesLatestResponse;
+      for (const item of data.parsed ?? []) {
+        if (!item?.id || !item.price) continue;
+        const key = normalizeId(item.id);
+        const symbols = idToSymbols.get(key);
+        if (
+          !symbols ||
+          item.price.price === undefined ||
+          item.price.expo === undefined
+        ) {
+          continue;
+        }
+        const usd = parseHermesPrice(item.price.price, item.price.expo);
+        if (usd === null) continue;
+        const updatedAt =
+          typeof item.price.publish_time === "number"
+            ? item.price.publish_time * 1_000
+            : now;
+        for (const sym of symbols) {
+          prices[sym] = { usd, source: "hermes", updatedAt };
+        }
+      }
+    } catch (err) {
+      errors.push(
+        `Hermes fetch failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
-  try {
-    const res = await fetcher(
-      buildHermesLatestUrl([...idToSymbols.keys()]),
-      {
-        method: "GET",
-        headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(timeoutMs),
-      },
-    );
-    if (!res.ok) {
-      throw new Error(`Hermes HTTP ${res.status}`);
-    }
-    const data = (await res.json()) as HermesLatestResponse;
-    for (const item of data.parsed ?? []) {
-      if (!item?.id || !item.price) continue;
-      const key = normalizeId(item.id);
-      const symbols = idToSymbols.get(key);
-      if (!symbols || item.price.price === undefined || item.price.expo === undefined) {
-        continue;
-      }
-      const usd = parseHermesPrice(item.price.price, item.price.expo);
-      if (usd === null) continue;
-      const updatedAt =
-        typeof item.price.publish_time === "number"
-          ? item.price.publish_time * 1_000
-          : now;
-      for (const sym of symbols) {
-        prices[sym] = { usd, source: "hermes", updatedAt };
-      }
-    }
-  } catch (err) {
-    errors.push(
-      `Hermes fetch failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
+  async function fetchFromDefiLlama(
+    targetFeeds: PriceFeedSpec[],
+  ): Promise<void> {
+    if (targetFeeds.length === 0) return;
+    const llamaIds = [
+      ...new Set(targetFeeds.map((f) => f.llamaCoinId).filter(Boolean)),
+    ];
+    if (llamaIds.length === 0) return;
 
-  // 2. Fallback: Batched DeFiLlama for any missing symbols
-  const missing = feeds.filter((f) => !(f.nativeSymbol in prices));
-  if (missing.length > 0) {
-    const llamaIds = [...new Set(missing.map((f) => f.llamaCoinId))];
     try {
       const res = await fetcher(buildDefiLlamaPriceUrl(llamaIds), {
         method: "GET",
@@ -144,7 +169,7 @@ export async function fetchEntropyPrices(
       }
       const data = (await res.json()) as DefiLlamaResponse;
       const coins = data.coins ?? {};
-      for (const feed of missing) {
+      for (const feed of targetFeeds) {
         const entry = coins[feed.llamaCoinId];
         const usd = Number(entry?.price);
         if (Number.isFinite(usd) && usd > 0) {
@@ -160,12 +185,25 @@ export async function fetchEntropyPrices(
       }
     } catch (err) {
       errors.push(
-        `DeFiLlama fallback failed: ${err instanceof Error ? err.message : String(err)}`,
+        `DeFiLlama fetch failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }
 
-  // 3. Final fallback: cached prices for anything still missing
+  if (preferHermes) {
+    await fetchFromHermes(feeds);
+    const missing = feeds.filter((f) => !(f.nativeSymbol in prices));
+    await fetchFromDefiLlama(missing);
+  } else {
+    // Primary: DeFiLlama (free, no 401 on public Hermes v2)
+    await fetchFromDefiLlama(feeds);
+    const missing = feeds.filter((f) => !(f.nativeSymbol in prices));
+    if (missing.length > 0) {
+      await fetchFromHermes(missing);
+    }
+  }
+
+  // Final fallback: cached prices for anything still missing
   if (options.cachedPrices) {
     for (const feed of feeds) {
       if (feed.nativeSymbol in prices) continue;

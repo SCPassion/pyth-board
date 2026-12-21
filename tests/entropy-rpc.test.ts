@@ -167,6 +167,95 @@ describe("fetchLogsAdaptive", () => {
     ]);
   });
 
+  it("halves chunk size on Etherlink -32603 'more than 500 blocks' without retrying", async () => {
+    const seenRanges: Array<[number, number]> = [];
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        params: [{ fromBlock: string; toBlock: string }];
+      };
+      const from = parseInt(body.params[0].fromBlock, 16);
+      const to = parseInt(body.params[0].toBlock, 16);
+      seenRanges.push([from, to]);
+      const span = to - from + 1;
+      if (span > 500) {
+        return jsonResponse({
+          jsonrpc: "2.0",
+          id: 1,
+          error: {
+            code: -32603,
+            message: "Cannot request logs over more than 500 blocks",
+          },
+        });
+      }
+      return jsonResponse({ jsonrpc: "2.0", id: 1, result: [sampleLog(from)] });
+    });
+
+    const res = await fetchLogsAdaptive({
+      address: ["0x23f0e8FAeE7bbb405E7A7C3d60138FCfd43d7509"],
+      fromBlock: 1000,
+      toBlock: 1999, // 1000 blocks
+      endpoints: ["https://node.mainnet.etherlink.com"],
+      defaultChunkSize: 1000,
+      minChunkSize: 100,
+      maxChunksPerTick: 10,
+      fetcher,
+      rpcOptions: { maxRetries: 3, baseDelayMs: 1 },
+    });
+
+    expect(res.reachedTarget).toBe(true);
+    expect(res.chunksUsed).toBe(2);
+    expect(res.logs).toHaveLength(2);
+    // Zero retries on -32603 range limit: 1 rejected call + 2 successful 500-block calls.
+    expect(seenRanges).toEqual([
+      [1000, 1999],
+      [1000, 1499],
+      [1500, 1999],
+    ]);
+  });
+
+  it("does not retry -32001 block range errors and fails over immediately", async () => {
+    const calledUrls: string[] = [];
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      calledUrls.push(String(url));
+      if (String(url).includes("nodies.app")) {
+        return jsonResponse({
+          jsonrpc: "2.0",
+          id: 1,
+          error: {
+            code: -32001,
+            message: "Block range too large: maximum allowed is 50 blocks",
+          },
+        });
+      }
+      return jsonResponse({ jsonrpc: "2.0", id: 1, result: [sampleLog(100)] });
+    });
+
+    const res = await fetchLogsAdaptive({
+      address: ["0xdF21D137Aadc95588205586636710ca2890538d5"],
+      fromBlock: 100,
+      toBlock: 399, // 300 blocks
+      endpoints: [
+        "https://optimism-public.nodies.app",
+        "https://mainnet.optimism.io",
+      ],
+      defaultChunkSize: 300,
+      minChunkSize: 100,
+      maxChunksPerTick: 5,
+      fetcher,
+      rpcOptions: { maxRetries: 3, baseDelayMs: 1 },
+    });
+
+    expect(res.rpcUsed).toBe("https://mainnet.optimism.io");
+    expect(res.reachedTarget).toBe(true);
+    // Halves 300->150->100 once each (zero retries!), then fails over immediately.
+    expect(calledUrls).toEqual([
+      "https://optimism-public.nodies.app",
+      "https://optimism-public.nodies.app",
+      "https://optimism-public.nodies.app",
+      "https://mainnet.optimism.io",
+    ]);
+  });
+
   it("respects maxChunksPerTick for partial catch-up", async () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () =>
       jsonResponse({ jsonrpc: "2.0", id: 1, result: [] }),
@@ -231,9 +320,53 @@ describe("fetchEntropyPrices", () => {
     expect(parseHermesPrice("-5", -8)).toBeNull();
   });
 
-  it("batches Hermes v2 and falls back to DeFiLlama and cached prices", async () => {
+  it("uses DeFiLlama as primary and skips Hermes when all symbols resolve", async () => {
+    const calledUrls: string[] = [];
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      calledUrls.push(String(url));
+      if (String(url).includes("coins.llama.fi")) {
+        return jsonResponse({
+          coins: {
+            "coingecko:ethereum": { price: 3200.5, timestamp: 1_700_000_010 },
+            "coingecko:kaia": { price: 0.12, timestamp: 1_700_000_010 },
+            "coingecko:monad": { price: 0.05, timestamp: 1_700_000_010 },
+          },
+        });
+      }
+      throw new Error(`Unexpected URL: ${String(url)}`);
+    });
+
+    const result = await fetchEntropyPrices({
+      feeds: sampleFeeds,
+      fetcher,
+      now: 1_700_000_020_000,
+    });
+
+    expect(result.errors).toEqual([]);
+    expect(calledUrls).toHaveLength(1);
+    expect(calledUrls[0]).toContain("coins.llama.fi");
+    expect(result.prices.ETH).toEqual({
+      usd: 3200.5,
+      source: "defillama",
+      updatedAt: 1_700_000_010_000,
+    });
+    expect(result.prices.KAIA.source).toBe("defillama");
+    expect(result.prices.MON.source).toBe("defillama");
+  });
+
+  it("falls back to Hermes v2 (with Bearer key when provided) and cached prices for missing tokens", async () => {
+    let hermesAuth: string | null = null;
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      if (String(url).includes("coins.llama.fi")) {
+        return jsonResponse({
+          coins: {
+            "coingecko:kaia": { price: 0.12, timestamp: 1_700_000_010 },
+          },
+        });
+      }
       if (String(url).includes("hermes.pyth.network")) {
+        const headers = new Headers(init?.headers);
+        hermesAuth = headers.get("authorization");
         return jsonResponse({
           parsed: [
             {
@@ -243,26 +376,21 @@ describe("fetchEntropyPrices", () => {
           ],
         });
       }
-      if (String(url).includes("coins.llama.fi")) {
-        return jsonResponse({
-          coins: {
-            "coingecko:kaia": { price: 0.12, timestamp: 1_700_000_010 },
-          },
-        });
-      }
       throw new Error(`Unexpected URL: ${String(url)}`);
     });
 
     const result = await fetchEntropyPrices({
       feeds: sampleFeeds,
+      hermesApiKey: "test-hermes-key",
       cachedPrices: {
-        MON: { usd: 0.05, source: "hermes", updatedAt: 1_699_999_000_000 },
+        MON: { usd: 0.05, source: "defillama", updatedAt: 1_699_999_000_000 },
       },
       fetcher,
       now: 1_700_000_020_000,
     });
 
     expect(result.errors).toEqual([]);
+    expect(hermesAuth).toBe("Bearer test-hermes-key");
     expect(result.prices.ETH).toEqual({
       usd: 3200.5,
       source: "hermes",
@@ -280,7 +408,7 @@ describe("fetchEntropyPrices", () => {
     });
   });
 
-  it("handles full Hermes failure by falling back to DeFiLlama", async () => {
+  it("supports preferHermes and falls back to DeFiLlama on Hermes failure", async () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
       if (String(url).includes("hermes.pyth.network")) {
         return jsonResponse({}, 503);
@@ -294,7 +422,11 @@ describe("fetchEntropyPrices", () => {
       });
     });
 
-    const result = await fetchEntropyPrices({ feeds: sampleFeeds, fetcher });
+    const result = await fetchEntropyPrices({
+      feeds: sampleFeeds,
+      preferHermes: true,
+      fetcher,
+    });
     expect(result.errors).toHaveLength(1);
     expect(result.errors[0]).toContain("Hermes HTTP 503");
     expect(result.prices.ETH.source).toBe("defillama");
