@@ -48,6 +48,24 @@ export function isEntropySyncEnabled(force?: boolean): boolean {
   return isEntropySyncEnabledEnv() || Boolean(force);
 }
 
+/**
+ * Only evaluate the sequence-number gap canary on contiguous non-catch-up ticks.
+ * After a >100-block deep catch-up tick (which skips readProviderInfo and either
+ * accumulates pendingReconcileFeeWei or schedules a continuation), `prevSeq` is
+ * older than the current tick's decoded window and would trigger false positives.
+ */
+export function shouldCheckSequenceGap(params: {
+  isCaughtUp: boolean;
+  prevPendingReconcileWei: bigint;
+  continuationDepth: number;
+}): boolean {
+  return (
+    params.isCaughtUp &&
+    params.prevPendingReconcileWei === 0n &&
+    params.continuationDepth === 0
+  );
+}
+
 function tierIntervalMs(tier: 1 | 2 | 3): number {
   if (tier === 1) return 28 * 60_000;
   if (tier === 2) return 58 * 60_000;
@@ -657,12 +675,22 @@ async function syncOneChain(
           exactTotalProviderDeltaWei += accruedDelta + withdrawn;
           anyProviderReconciled = true;
 
-          // Sequence-Number Gap Canary
-          const prevSeq = safeBigInt(prevState.lastSequenceNumber);
-          const currSeq = safeBigInt(info.sequenceNumber);
-          const decodedCount = BigInt(decodedCountByProvider.get(provKey) ?? 0);
-          if (currSeq > prevSeq && currSeq - prevSeq > decodedCount) {
-            sequenceGapDetected = true;
+          // Sequence-Number Gap Canary (skip when recovering from a deep catch-up tick)
+          if (
+            shouldCheckSequenceGap({
+              isCaughtUp,
+              prevPendingReconcileWei,
+              continuationDepth,
+            })
+          ) {
+            const prevSeq = safeBigInt(prevState.lastSequenceNumber);
+            const currSeq = safeBigInt(info.sequenceNumber);
+            const decodedCount = BigInt(
+              decodedCountByProvider.get(provKey) ?? 0,
+            );
+            if (currSeq > prevSeq && currSeq - prevSeq > decodedCount) {
+              sequenceGapDetected = true;
+            }
           }
         }
 

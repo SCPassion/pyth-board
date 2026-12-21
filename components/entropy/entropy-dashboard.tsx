@@ -212,7 +212,7 @@ function InitializingCard({
       ) : null}
 
       <p className="font-data rounded-lg border border-[rgba(232,236,244,0.08)] bg-[#101318]/70 px-3 py-2 text-[11px] leading-relaxed text-[#A6ADBC]">
-        Setup: run <code className="text-[#F5D58E]">pythEntropy:seedDefaultChains</code> once to register the
+        Setup: run <code className="text-[#F5D58E]">pythEntropyAdmin:seedDefaultChains</code> once to register the
         13 mainnets, then set <code className="text-[#F5D58E]">PYTH_ENTROPY_SYNC_ENABLED=true</code> in the
         Convex environment.
       </p>
@@ -586,9 +586,14 @@ function Methodology({
           <section className="space-y-2" aria-labelledby="entropy-fees">
             <h3 id="entropy-fees" className="font-medium text-[#E6B85C]">Fees &amp; Pyth DAO revenue</h3>
             <p>
-              Fees come from the request transaction itself, with zero tracing: the fee is the native value paid
-              into the Entropy contract, split into the provider fee and the protocol fee. Pyth DAO revenue is the
-              protocol portion. Native amounts are converted to USD at the price recorded during the sync tick.
+              Fees are derived with zero tracing rather than outer transaction{" "}
+              <code className="font-data text-[#F3F1EC]">msg.value</code>: the protocol (Pyth DAO) fee comes from{" "}
+              <code className="font-data text-[#F3F1EC]">getPythFee</code> (adjusted for{" "}
+              <code className="font-data text-[#F3F1EC]">PythFeeSet</code> events), while provider fees use{" "}
+              <code className="font-data text-[#F3F1EC]">getFeeV2</code> estimates reconciled against{" "}
+              <code className="font-data text-[#F3F1EC]">getProviderInfoV2</code> accrued-fee deltas and provider{" "}
+              <code className="font-data text-[#F3F1EC]">Withdrawal</code> events. Native amounts are converted to USD
+              at the price recorded during the sync tick.
             </p>
             <p>
               <strong className="font-medium text-[#F3F1EC]">Fulfillment rate</strong> is revealed requests over

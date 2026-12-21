@@ -4,6 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import schema from "../convex/schema";
 import { api, internal } from "../convex/_generated/api";
 import { DAY_MS, HOUR_MS, makeEntropyDedupKey } from "../convex/pythEntropy";
+import {
+  REGISTRY_URL,
+  resolveRegistryChanges,
+} from "../convex/pythEntropyPrune";
+import { shouldCheckSequenceGap } from "../convex/pythEntropySync";
 import { DEFAULT_ENTROPY_CHAINS, DEFAULT_ENTROPY_PROVIDER } from "../lib/entropy";
 
 const modules = import.meta.glob("../convex/**/*.ts");
@@ -653,5 +658,124 @@ describe("pythEntropy backend", () => {
     const base = status.chains.find((c) => c.chainId === BASE_CHAIN_ID)!;
     expect(base.status).toBe("deprecated_upstream");
     expect(base.deprecated).toBe(true);
+  });
+
+  it("parses both live array and object-map upstream registry shapes cleanly", () => {
+    expect(REGISTRY_URL).toBe(
+      "https://raw.githubusercontent.com/pyth-network/pyth-crosschain/main/contract_manager/src/store/contracts/EvmEntropyContracts.json",
+    );
+
+    const known = DEFAULT_ENTROPY_CHAINS.map((c) => ({
+      chainId: c.chainId,
+      slug: c.slug,
+      entropyExplorerChainName: c.entropyExplorerChainName,
+    }));
+
+    // Real upstream shape: array of { address, chain, type, deprecated? } with no chainId.
+    const fromLiveArray = resolveRegistryChanges(
+      [
+        {
+          address: "0x549Ebba8036Ab746611B4fFA1423eb0A4Df61440",
+          chain: "arbitrum_sepolia",
+          type: "EvmEntropyContract",
+        },
+        {
+          address: "0x5a4a369F4db5df2054994AF031b7b23949b98c0e",
+          chain: "abstract",
+          deprecated: true,
+          type: "EvmEntropyContract",
+        },
+        {
+          address: "0x36825bf3Fbdf5a29E2d5148bfe7Dcf7B5639e320",
+          chain: "fantom_sonic_mainnet",
+          deprecated: true,
+          type: "EvmEntropyContract",
+        },
+        {
+          address: "0x36825bf3Fbdf5a29E2d5148bfe7Dcf7B5639e320",
+          chain: "apechain_mainnet",
+          deprecated: true,
+          type: "EvmEntropyContract",
+        },
+        {
+          address: "0xD458261E832415CFd3BAE5E416FdF3230ce6F134",
+          chain: "kraken_ink_mainnet",
+          deprecated: true,
+          type: "EvmEntropyContract",
+        },
+        {
+          chainId: 7777777,
+          chain: "zora",
+          address: "0x7777777777777777777777777777777777777777",
+        },
+      ],
+      known,
+    );
+    expect(fromLiveArray.deprecatedChainIds.sort((a, b) => a - b)).toEqual([
+      146, 2741, 33139, 57073,
+    ]);
+    expect(fromLiveArray.discovered).toEqual([
+      {
+        chainId: 7777777,
+        slug: "zora",
+        name: "Zora",
+        address: "0x7777777777777777777777777777777777777777",
+      },
+    ]);
+
+    // Object-map shape keyed by chainId and by slug.
+    const fromMap = resolveRegistryChanges(
+      {
+        "999111": {
+          chain: "future_l2",
+          address: "0x9999999999999999999999999999999999999999",
+        },
+        base: {
+          address: "0x6E7D74FA7d5c90FEF9F0512987605a6d546181Bb",
+          deprecated: true,
+        },
+      },
+      known,
+    );
+    expect(fromMap.discovered).toEqual([
+      {
+        chainId: 999111,
+        slug: "future_l2",
+        name: "Future L2",
+        address: "0x9999999999999999999999999999999999999999",
+      },
+    ]);
+    expect(fromMap.deprecatedChainIds).toEqual([BASE_CHAIN_ID]);
+  });
+
+  it("skips sequence gap canary when recovering from a >100-block deep catch-up", () => {
+    expect(
+      shouldCheckSequenceGap({
+        isCaughtUp: true,
+        prevPendingReconcileWei: 0n,
+        continuationDepth: 0,
+      }),
+    ).toBe(true);
+    expect(
+      shouldCheckSequenceGap({
+        isCaughtUp: false,
+        prevPendingReconcileWei: 0n,
+        continuationDepth: 0,
+      }),
+    ).toBe(false);
+    expect(
+      shouldCheckSequenceGap({
+        isCaughtUp: true,
+        prevPendingReconcileWei: 1_000n,
+        continuationDepth: 0,
+      }),
+    ).toBe(false);
+    expect(
+      shouldCheckSequenceGap({
+        isCaughtUp: true,
+        prevPendingReconcileWei: 0n,
+        continuationDepth: 1,
+      }),
+    ).toBe(false);
   });
 });

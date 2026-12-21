@@ -14,8 +14,8 @@ const CONSUMER_DAILY_RETENTION_MS = 35 * DAY_MS;
 const RECENT_REQUEST_RETENTION_MS = 3 * DAY_MS;
 const PENDING_REQUEST_RETENTION_MS = 72 * HOUR_MS;
 
-const REGISTRY_URL =
-  "https://raw.githubusercontent.com/pyth-network/pyth-crosschain/main/contract_manager/store/contracts/EvmEntropyContracts.json";
+export const REGISTRY_URL =
+  "https://raw.githubusercontent.com/pyth-network/pyth-crosschain/main/contract_manager/src/store/contracts/EvmEntropyContracts.json";
 
 export const pruneEntropyData = internalMutation({
   args: {
@@ -97,6 +97,139 @@ interface UpstreamContractEntry {
   chain?: string;
   address?: string;
   deprecated?: boolean;
+}
+
+interface KnownChainRef {
+  chainId: number;
+  slug: string;
+  entropyExplorerChainName?: string;
+}
+
+const SLUG_ALIASES: Record<string, string> = {
+  fantomsonic: "sonic",
+};
+
+function canonicalizeChainSlug(raw: string): string {
+  const cleaned = raw.toLowerCase().replace(/[-_]/g, "").replace(/mainnet$/, "");
+  return SLUG_ALIASES[cleaned] ?? cleaned;
+}
+
+/**
+ * Normalizes upstream EvmEntropyContracts.json payloads.
+ * Upstream live shape is an array of `{ address, chain, type, deprecated? }`;
+ * object-map shapes (`{ [chainOrId]: entry }`) are also supported.
+ */
+export function parseEntropyRegistryEntries(
+  raw: unknown,
+): UpstreamContractEntry[] {
+  if (Array.isArray(raw)) {
+    return raw.filter(
+      (item): item is UpstreamContractEntry =>
+        typeof item === "object" && item !== null && !Array.isArray(item),
+    );
+  }
+  if (typeof raw === "object" && raw !== null) {
+    const out: UpstreamContractEntry[] = [];
+    for (const [key, value] of Object.entries(raw)) {
+      if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        continue;
+      }
+      const entry = value as UpstreamContractEntry;
+      const numericKey = Number(key);
+      out.push({
+        ...entry,
+        ...(entry.chainId === undefined &&
+        entry.chain_id === undefined &&
+        Number.isInteger(numericKey) &&
+        numericKey > 0
+          ? { chainId: numericKey }
+          : {}),
+        ...(entry.chain === undefined && !Number.isFinite(numericKey)
+          ? { chain: key }
+          : {}),
+      });
+    }
+    return out;
+  }
+  return [];
+}
+
+export function resolveRegistryChanges(
+  raw: unknown,
+  knownChains: KnownChainRef[],
+): {
+  discovered: Array<{
+    chainId: number;
+    slug: string;
+    name: string;
+    address: string;
+  }>;
+  deprecatedChainIds: number[];
+} {
+  const entries = parseEntropyRegistryEntries(raw);
+  const knownChainIds = new Set(knownChains.map((c) => c.chainId));
+  const chainIdByCanonicalSlug = new Map<string, number>();
+  for (const chain of knownChains) {
+    chainIdByCanonicalSlug.set(canonicalizeChainSlug(chain.slug), chain.chainId);
+    if (chain.entropyExplorerChainName) {
+      chainIdByCanonicalSlug.set(
+        canonicalizeChainSlug(chain.entropyExplorerChainName),
+        chain.chainId,
+      );
+    }
+  }
+
+  const discovered: Array<{
+    chainId: number;
+    slug: string;
+    name: string;
+    address: string;
+  }> = [];
+  const deprecatedSet = new Set<number>();
+
+  for (const entry of entries) {
+    const rawChain = entry.chain ? String(entry.chain).toLowerCase() : "";
+    if (rawChain && TESTNET_PATTERN.test(rawChain)) continue;
+
+    const rawChainId = Number(entry.chainId ?? entry.chain_id);
+    const hasExplicitChainId = Number.isInteger(rawChainId) && rawChainId > 0;
+    const matchedKnownChainId =
+      hasExplicitChainId && knownChainIds.has(rawChainId)
+        ? rawChainId
+        : rawChain
+          ? chainIdByCanonicalSlug.get(canonicalizeChainSlug(rawChain))
+          : undefined;
+
+    if (entry.deprecated === true) {
+      if (matchedKnownChainId !== undefined) {
+        deprecatedSet.add(matchedKnownChainId);
+      }
+      continue;
+    }
+
+    if (
+      hasExplicitChainId &&
+      !knownChainIds.has(rawChainId) &&
+      typeof entry.address === "string"
+    ) {
+      const slug = rawChain || `chain-${rawChainId}`;
+      discovered.push({
+        chainId: rawChainId,
+        slug,
+        name: slug
+          .split(/[-_]/)
+          .map((p) => (p ? p[0].toUpperCase() + p.slice(1) : ""))
+          .join(" "),
+        address: entry.address,
+      });
+      knownChainIds.add(rawChainId);
+    }
+  }
+
+  return {
+    discovered,
+    deprecatedChainIds: [...deprecatedSet],
+  };
 }
 
 export const applyRegistryCheckResult = internalMutation({
@@ -202,7 +335,7 @@ export const checkEntropyChainRegistry = internalAction({
     const now = Date.now();
     const syncCtx: {
       syncState: { registryEtag?: string } | null;
-      chains: Array<{ chainId: number }>;
+      chains: KnownChainRef[];
     } = await ctx.runQuery(internal.pythEntropy.getSyncContext, {});
     const cachedEtag = syncCtx.syncState?.registryEtag;
 
@@ -236,43 +369,10 @@ export const checkEntropyChainRegistry = internalAction({
 
     const etag = res.headers.get("etag") ?? undefined;
     const raw = (await res.json()) as unknown;
-    const entries: UpstreamContractEntry[] = Array.isArray(raw) ? raw : [];
-
-    const knownChainIds = new Set(syncCtx.chains.map((c) => c.chainId));
-    const discovered: Array<{
-      chainId: number;
-      slug: string;
-      name: string;
-      address: string;
-    }> = [];
-    const deprecatedChainIds: number[] = [];
-
-    for (const entry of entries) {
-      const chainId = Number(entry.chainId ?? entry.chain_id);
-      if (!Number.isFinite(chainId) || chainId <= 0) continue;
-      const slug = String(entry.chain ?? `chain-${chainId}`).toLowerCase();
-      if (TESTNET_PATTERN.test(slug)) continue;
-
-      if (entry.deprecated === true) {
-        if (knownChainIds.has(chainId)) {
-          deprecatedChainIds.push(chainId);
-        }
-        continue;
-      }
-
-      if (!knownChainIds.has(chainId) && typeof entry.address === "string") {
-        discovered.push({
-          chainId,
-          slug,
-          name: slug
-            .split(/[-_]/)
-            .map((p) => (p ? p[0].toUpperCase() + p.slice(1) : ""))
-            .join(" "),
-          address: entry.address,
-        });
-        knownChainIds.add(chainId);
-      }
-    }
+    const { discovered, deprecatedChainIds } = resolveRegistryChanges(
+      raw,
+      syncCtx.chains,
+    );
 
     const applied: { insertedDiscovered: number; markedDeprecated: number } =
       await ctx.runMutation(internal.pythEntropyPrune.applyRegistryCheckResult, {
