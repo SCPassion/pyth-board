@@ -93,15 +93,15 @@ describe("pythEntropy backend", () => {
     vi.useRealTimers();
   });
 
-  it("seeds all 13 default chains idempotently with Abstract deprecated and inactive", async () => {
+  it("seeds all 11 default chains idempotently with Abstract deprecated and inactive", async () => {
     const t = convexTest(schema, modules);
 
     const first = await t.mutation(
       internal.pythEntropyAdmin.seedDefaultChains,
       { now: BASE_NOW },
     );
-    expect(first.total).toBe(13);
-    expect(first.inserted).toBe(13);
+    expect(first.total).toBe(11);
+    expect(first.inserted).toBe(11);
     expect(first.updated).toBe(0);
 
     // Set cursor on Base and verify second seed preserves it.
@@ -127,10 +127,10 @@ describe("pythEntropy backend", () => {
       { now: BASE_NOW + 1000 },
     );
     expect(second.inserted).toBe(0);
-    expect(second.updated).toBe(13);
+    expect(second.updated).toBe(11);
 
     const status = await t.query(api.pythEntropy.getChainsStatus, {});
-    expect(status.chains).toHaveLength(13);
+    expect(status.chains).toHaveLength(11);
 
     const base = status.chains.find((c) => c.chainId === BASE_CHAIN_ID)!;
     expect(base.lastSyncedBlock).toBe(99_999);

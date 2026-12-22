@@ -138,8 +138,8 @@ describe("keccak256 and address helpers", () => {
 });
 
 describe("DEFAULT_ENTROPY_CHAINS registry", () => {
-  it("contains all 13 mainnets with valid checksummed 42-char addresses", () => {
-    expect(DEFAULT_ENTROPY_CHAINS).toHaveLength(13);
+  it("contains all 11 default mainnets with valid checksummed 42-char addresses", () => {
+    expect(DEFAULT_ENTROPY_CHAINS).toHaveLength(11);
     const ids = new Set<number>();
     const slugs = new Set<string>();
 
@@ -161,25 +161,18 @@ describe("DEFAULT_ENTROPY_CHAINS registry", () => {
     }
   });
 
-  it("has 8 unique native gas token price feeds with KAIA (not KLAY)", () => {
+  it("has 6 unique native gas token price feeds for the default mainnets", () => {
     const feeds = getUniqueEntropyPriceFeeds();
-    expect(feeds).toHaveLength(8);
+    expect(feeds).toHaveLength(6);
     const symbols = feeds.map((f) => f.nativeSymbol).sort();
     expect(symbols).toEqual([
       "APE",
       "BERA",
       "ETH",
       "HYPE",
-      "KAIA",
       "MON",
       "S",
-      "XTZ",
     ]);
-    const kaia = feeds.find((f) => f.nativeSymbol === "KAIA");
-    expect(kaia?.hermesPriceId).toBe(
-      "0x452d40e01473f95aa9930911b4392197b3551b37ac92a049e87487b654b4ebbe",
-    );
-    expect(kaia?.llamaCoinId).toBe("coingecko:kaia");
   });
 
   it("sets HyperEVM minChunkSize=50, maxChunksPerTick=40, Monad chunk=1000", () => {

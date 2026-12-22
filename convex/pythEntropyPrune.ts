@@ -112,6 +112,9 @@ const SLUG_ALIASES: Record<string, string> = {
   fantomsonic: "sonic",
 };
 
+// Intentionally excluded from default tracking / auto-discovery (still addable via upsertChain).
+const IGNORED_UPSTREAM_CHAIN_IDS = new Set([42793, 8217]);
+
 function canonicalizeChainSlug(raw: string): string {
   const cleaned = raw.toLowerCase().replace(/[-_]/g, "").replace(/mainnet$/, "");
   return SLUG_ALIASES[cleaned] ?? cleaned;
@@ -292,6 +295,7 @@ export function resolveRegistryChanges(
     if (
       hasChainId &&
       !knownChainIds.has(rawChainId) &&
+      !IGNORED_UPSTREAM_CHAIN_IDS.has(rawChainId) &&
       typeof entry.address === "string"
     ) {
       const slug = rawChain || `chain-${rawChainId}`;

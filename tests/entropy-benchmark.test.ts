@@ -139,7 +139,7 @@ describe("entropy fee, withdrawal, and price feed helpers", () => {
 
     // Falls back to static default feeds only when no active chain has complete feeds.
     const fallback = buildPriceFeedsFromChains([]);
-    expect(fallback.length).toBeGreaterThanOrEqual(8);
+    expect(fallback.length).toBeGreaterThanOrEqual(6);
   });
 
   it("does not mark a chain deprecated during V2 -> V3 migration when an active entry exists", () => {

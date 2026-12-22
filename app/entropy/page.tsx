@@ -14,7 +14,7 @@ export default function EntropyPage() {
         compact
         right={
           <span className="font-data text-[11px] uppercase tracking-[0.18em] text-[#A6ADBC]">
-            13 EVM mainnets · Live-forward index
+            EVM mainnets · Live-forward index
           </span>
         }
       />

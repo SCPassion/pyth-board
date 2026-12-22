@@ -218,7 +218,7 @@ function InitializingCard({
 
       <p className="font-data rounded-lg border border-[rgba(232,236,244,0.08)] bg-[#101318]/70 px-3 py-2 text-[11px] leading-relaxed text-[#A6ADBC]">
         Setup: run <code className="text-[#F5D58E]">pythEntropyAdmin:seedDefaultChains</code> once to register the
-        13 mainnets, then set <code className="text-[#F5D58E]">PYTH_ENTROPY_SYNC_ENABLED=true</code> in the
+        supported mainnets, then set <code className="text-[#F5D58E]">PYTH_ENTROPY_SYNC_ENABLED=true</code> in the
         Convex environment.
       </p>
     </section>
