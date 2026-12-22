@@ -137,6 +137,55 @@ function safeBigInt(raw: string | undefined): bigint {
  * `getFeeV2(provider, gasLimit)` returns total fee (`pythFeeWei + providerFeeWei`).
  * Strip `pythFeeWei` before storing `feeConfigWei` so DAO fee is never double-counted.
  */
+/**
+ * Classifies the RPC endpoint actually used for a chain sync tick.
+ */
+function classifyRpcSource(endpoint: string): "drpc" | "public" {
+  return endpoint.includes("lb.drpc.org") ? "drpc" : "public";
+}
+
+/**
+ * Scales per-request provider fees in place so request tape and consumer totals
+ * match the exact on-chain accrued provider fee delta (zero dust, zero drift).
+ */
+export function scaleRequestBatchProviderFees(
+  requestBatch: Array<{
+    feeNative: number;
+    feeUsd: number;
+    daoFeeNative: number;
+    daoFeeUsd: number;
+    providerFeeUsd: number;
+  }>,
+  exactTotalProviderDeltaWei: bigint,
+  nativeDecimals: number,
+  nativeUsd: number,
+): void {
+  if (requestBatch.length === 0) return;
+  const exactProviderNative =
+    exactTotalProviderDeltaWei > 0n
+      ? weiToNative(exactTotalProviderDeltaWei, nativeDecimals)
+      : 0;
+  const exactProviderUsd = exactProviderNative * nativeUsd;
+  const totalEstProviderUsd = requestBatch.reduce(
+    (sum, r) => sum + r.providerFeeUsd,
+    0,
+  );
+
+  for (const req of requestBatch) {
+    const share =
+      totalEstProviderUsd > 0
+        ? req.providerFeeUsd / totalEstProviderUsd
+        : 1 / requestBatch.length;
+    const reqProviderNative =
+      exactProviderNative === 0 ? 0 : exactProviderNative * share;
+    const reqProviderUsd =
+      exactProviderUsd === 0 ? 0 : exactProviderUsd * share;
+    req.providerFeeUsd = reqProviderUsd;
+    req.feeNative = req.daoFeeNative + reqProviderNative;
+    req.feeUsd = req.daoFeeUsd + reqProviderUsd;
+  }
+}
+
 export function extractProviderFeeWei(
   totalFeeV2Wei: bigint,
   pythFeeWei: bigint,
@@ -356,6 +405,7 @@ async function syncOneChain(
   ok: boolean;
   newRequests: number;
   stateChanged: boolean;
+  rpcSource?: "drpc" | "public";
   error?: string;
 }> {
   const drpcApiKey = process.env.DRPC_API_KEY;
@@ -898,22 +948,32 @@ async function syncOneChain(
       }
 
       if (anyProviderReconciled) {
-        const reconcileDeltaWei =
-          exactTotalProviderDeltaWei -
-          prevPendingReconcileWei -
-          windowEstimatedProviderFeeWei;
-        if (reconcileDeltaWei !== 0n) {
-          const deltaNative = weiToNative(
-            reconcileDeltaWei,
+        if (prevPendingReconcileWei === 0n && requestBatch.length > 0) {
+          // Exact single-tick reconciliation directly onto requests & consumers (no dust, no drift).
+          scaleRequestBatchProviderFees(
+            requestBatch,
+            exactTotalProviderDeltaWei,
             chain.nativeDecimals,
+            nativeUsd,
           );
-          const deltaUsd = deltaNative * nativeUsd;
-          rollupAdjustments.push({
-            bucketTime: endBlockTimestamp * 1000,
-            totalFeesNativeDelta: deltaNative,
-            totalFeesUsdDelta: deltaUsd,
-            providerFeesUsdDelta: deltaUsd,
-          });
+        } else {
+          const reconcileDeltaWei =
+            exactTotalProviderDeltaWei -
+            prevPendingReconcileWei -
+            windowEstimatedProviderFeeWei;
+          if (reconcileDeltaWei !== 0n) {
+            const deltaNative = weiToNative(
+              reconcileDeltaWei,
+              chain.nativeDecimals,
+            );
+            const deltaUsd = deltaNative * nativeUsd;
+            rollupAdjustments.push({
+              bucketTime: endBlockTimestamp * 1000,
+              totalFeesNativeDelta: deltaNative,
+              totalFeesUsdDelta: deltaUsd,
+              providerFeesUsdDelta: deltaUsd,
+            });
+          }
         }
         nextPendingReconcileWei = 0n;
       }
@@ -953,6 +1013,7 @@ async function syncOneChain(
           ...(nextProviderCheckAt !== undefined
             ? { lastProviderCheckAt: nextProviderCheckAt }
             : {}),
+          lastRpcSource: classifyRpcSource(scanResult.rpcUsed),
           ...(latestUpgrade
             ? {
                 upgradeDetectedAt: now,
@@ -988,7 +1049,12 @@ async function syncOneChain(
       sequenceGapDetected !== Boolean(chain.sequenceGapDetected) ||
       nextOnChainSeq !== chain.onChainSequenceNumber;
 
-    return { ok: true, newRequests: batchRes.newRequests, stateChanged };
+    return {
+      ok: true,
+      newRequests: batchRes.newRequests,
+      stateChanged,
+      rpcSource: classifyRpcSource(scanResult.rpcUsed),
+    };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     await ctx.runMutation(internal.pythEntropy.recordChainSyncError, {
@@ -1071,6 +1137,8 @@ export const syncEntropyChains = internalAction({
     chainsPolled: v.number(),
     chainsSucceeded: v.number(),
     newRequests: v.number(),
+    drpcChains: v.number(),
+    publicFallbackChains: v.number(),
     skipped: v.boolean(),
   }),
   handler: async (
@@ -1080,6 +1148,8 @@ export const syncEntropyChains = internalAction({
     chainsPolled: number;
     chainsSucceeded: number;
     newRequests: number;
+    drpcChains: number;
+    publicFallbackChains: number;
     skipped: boolean;
   }> => {
     if (!isEntropySyncEnabled(args.force)) {
@@ -1087,6 +1157,8 @@ export const syncEntropyChains = internalAction({
         chainsPolled: 0,
         chainsSucceeded: 0,
         newRequests: 0,
+        drpcChains: 0,
+        publicFallbackChains: 0,
         skipped: true,
       };
     }
@@ -1110,6 +1182,8 @@ export const syncEntropyChains = internalAction({
         chainsPolled: 0,
         chainsSucceeded: 0,
         newRequests: 0,
+        drpcChains: 0,
+        publicFallbackChains: 0,
         skipped: true,
       };
     }
@@ -1143,6 +1217,8 @@ export const syncEntropyChains = internalAction({
 
       let chainsSucceeded = 0;
       let newRequests = 0;
+      let drpcChains = 0;
+      let publicFallbackChains = 0;
       let anyStateChanged = false;
 
       for (let i = 0; i < dueChains.length; i += CHAIN_CONCURRENCY) {
@@ -1158,6 +1234,8 @@ export const syncEntropyChains = internalAction({
             if (r.value.ok) {
               chainsSucceeded += 1;
               newRequests += r.value.newRequests;
+              if (r.value.rpcSource === "drpc") drpcChains += 1;
+              else if (r.value.rpcSource === "public") publicFallbackChains += 1;
             }
           }
         }
@@ -1212,6 +1290,8 @@ export const syncEntropyChains = internalAction({
         chainsPolled: dueChains.length,
         chainsSucceeded,
         newRequests,
+        drpcChains,
+        publicFallbackChains,
         skipped: false,
       };
     } catch (err) {
@@ -1225,6 +1305,8 @@ export const syncEntropyChains = internalAction({
         chainsPolled: 0,
         chainsSucceeded: 0,
         newRequests: 0,
+        drpcChains: 0,
+        publicFallbackChains: 0,
         skipped: false,
       };
     } finally {

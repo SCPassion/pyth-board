@@ -13,6 +13,7 @@ import {
 import {
   planCaughtUpEthCalls,
   resolveEventTimestamps,
+  scaleRequestBatchProviderFees,
   shouldCheckSequenceGap,
 } from "../convex/pythEntropySync";
 import { DEFAULT_ENTROPY_CHAINS, DEFAULT_ENTROPY_PROVIDER } from "../lib/entropy";
@@ -994,5 +995,60 @@ describe("pythEntropy backend", () => {
     expect(weekSummary!.totals.uniqueConsumersCapped).toBe(false);
     // 7d now reads daily rollups instead of 168 hourly docs.
     expect(weekSummary!.series.length).toBe(3);
+  });
+
+  it("tracks callbackGasUsed on mixed V1-request/V2-reveal calls and reconciles provider fees with zero dust", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    const batch = [
+      makeRequest({
+        chainId: BASE_CHAIN_ID,
+        seq: "100",
+        consumer: CONSUMER_A,
+        requestTime: BASE_NOW - 60_000,
+        gasLimit: null,
+        daoFeeNative: 0.00001,
+        daoFeeUsd: 0.0147,
+        providerFeeUsd: 0.0074,
+        feeNative: 0.000015,
+        feeUsd: 0.0221,
+        reveal: { callbackGasUsed: 53_899 },
+      }),
+    ];
+
+    // Exact on-chain provider fee delta is 0 -> scales request & consumer fees cleanly to daoFeeUsd.
+    scaleRequestBatchProviderFees(batch, 0n, 18, 1_470);
+    expect(batch[0].providerFeeUsd).toBe(0);
+    expect(batch[0].feeUsd).toBeCloseTo(0.0147, 8);
+    expect(batch[0].feeNative).toBeCloseTo(0.00001, 10);
+
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: BASE_CHAIN_ID,
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + HOUR_MS,
+      tapeMode: "lean",
+      onChainState: { lastRpcSource: "drpc" },
+      requests: batch,
+      orphanReveals: [],
+    });
+
+    await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+      now: BASE_NOW,
+      windows: ["24h"],
+      refreshConsumers: true,
+    });
+
+    const summary = await t.query(api.pythEntropy.getSummary, { window: "24h" });
+    expect(summary!.totals.avgCallbackGasUsed).toBe(53_899);
+    expect(summary!.totals.avgCallbackGasEfficiency).toBeNull();
+    expect(summary!.totals.providerFeesUsd).toBe(0);
+    expect(summary!.topConsumers[0].feesUsd).toBeCloseTo(0.0147, 8);
+
+    const status = await t.query(api.pythEntropy.getChainsStatus, {});
+    const base = status.chains.find((c) => c.chainId === BASE_CHAIN_ID)!;
+    expect(base.lastRpcSource).toBe("drpc");
   });
 });

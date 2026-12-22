@@ -63,6 +63,7 @@ export interface EntropyRollupBucket {
   latencySum: number;
   latencyCount: number;
   callbackGasUsedSum?: number;
+  callbackGasEffUsedSum?: number;
   callbackGasLimitSum?: number;
   callbackGasCount?: number;
   byVersion: Record<string, number>;
@@ -203,6 +204,7 @@ export interface EntropyChainsStatusResponse {
     upgradeDetectedAt: number | null;
     latestImplementation: string | null;
     sequenceGapDetected: boolean;
+    lastRpcSource?: "drpc" | "public" | null;
     explorerBaseUrl: string;
     entropyExplorerChainName: string;
   }>;
@@ -279,6 +281,7 @@ export function emptyRollupBucket(): EntropyRollupBucket {
     latencySum: 0,
     latencyCount: 0,
     callbackGasUsedSum: 0,
+    callbackGasEffUsedSum: 0,
     callbackGasLimitSum: 0,
     callbackGasCount: 0,
     byVersion: {},
@@ -311,6 +314,7 @@ export function parseByChainJson(
         latencySum: Number(b.latencySum ?? 0),
         latencyCount: Number(b.latencyCount ?? 0),
         callbackGasUsedSum: Number(b.callbackGasUsedSum ?? 0),
+        callbackGasEffUsedSum: Number(b.callbackGasEffUsedSum ?? 0),
         callbackGasLimitSum: Number(b.callbackGasLimitSum ?? 0),
         callbackGasCount: Number(b.callbackGasCount ?? 0),
         byVersion:
@@ -375,6 +379,10 @@ export function parseNativePricesJson(
   }
 }
 
+function cleanZero(n: number): number {
+  return Math.abs(n) < 1e-12 ? 0 : n;
+}
+
 function mergeRollupBucket(
   target: EntropyRollupBucket,
   delta: Partial<EntropyRollupBucket>,
@@ -389,20 +397,21 @@ function mergeRollupBucket(
     0,
     target.unfulfilled + (delta.unfulfilled ?? 0),
   );
-  target.totalFeesNative = Math.max(
-    0,
-    target.totalFeesNative + (delta.totalFeesNative ?? 0),
+  target.totalFeesNative = cleanZero(
+    Math.max(0, target.totalFeesNative + (delta.totalFeesNative ?? 0)),
   );
-  target.totalFeesUsd = Math.max(
-    0,
-    target.totalFeesUsd + (delta.totalFeesUsd ?? 0),
+  target.totalFeesUsd = cleanZero(
+    Math.max(0, target.totalFeesUsd + (delta.totalFeesUsd ?? 0)),
   );
-  // Never clamp DAO revenue to 0 on withdrawal events; only guard against negative totals.
-  target.daoRevenueNative = target.daoRevenueNative + (delta.daoRevenueNative ?? 0);
-  target.daoRevenueUsd = target.daoRevenueUsd + (delta.daoRevenueUsd ?? 0);
-  target.providerFeesUsd = Math.max(
-    0,
-    target.providerFeesUsd + (delta.providerFeesUsd ?? 0),
+  // Never clamp DAO revenue to 0 on withdrawal events; only zero floating-point dust.
+  target.daoRevenueNative = cleanZero(
+    target.daoRevenueNative + (delta.daoRevenueNative ?? 0),
+  );
+  target.daoRevenueUsd = cleanZero(
+    target.daoRevenueUsd + (delta.daoRevenueUsd ?? 0),
+  );
+  target.providerFeesUsd = cleanZero(
+    Math.max(0, target.providerFeesUsd + (delta.providerFeesUsd ?? 0)),
   );
   target.latencySum = Math.max(0, target.latencySum + (delta.latencySum ?? 0));
   target.latencyCount = Math.max(
@@ -412,6 +421,10 @@ function mergeRollupBucket(
   target.callbackGasUsedSum = Math.max(
     0,
     (target.callbackGasUsedSum ?? 0) + (delta.callbackGasUsedSum ?? 0),
+  );
+  target.callbackGasEffUsedSum = Math.max(
+    0,
+    (target.callbackGasEffUsedSum ?? 0) + (delta.callbackGasEffUsedSum ?? 0),
   );
   target.callbackGasLimitSum = Math.max(
     0,
@@ -430,21 +443,24 @@ function mergeRollupBucket(
 
 function bucketToMetrics(bucket: EntropyRollupBucket): EntropyChainMetrics {
   const gasUsedSum = bucket.callbackGasUsedSum ?? 0;
+  const gasEffUsedSum = bucket.callbackGasEffUsedSum ?? 0;
   const gasLimitSum = bucket.callbackGasLimitSum ?? 0;
   const gasCount = bucket.callbackGasCount ?? 0;
+  const effNumerator =
+    gasEffUsedSum > 0 ? gasEffUsedSum : gasLimitSum > 0 ? gasUsedSum : 0;
   return {
     requests: bucket.requests,
     fulfilled: bucket.fulfilled,
     callbackFailed: bucket.callbackFailed,
     unfulfilled: bucket.unfulfilled,
-    totalFeesUsd: bucket.totalFeesUsd,
-    daoRevenueUsd: bucket.daoRevenueUsd,
-    providerFeesUsd: bucket.providerFeesUsd,
+    totalFeesUsd: cleanZero(bucket.totalFeesUsd),
+    daoRevenueUsd: cleanZero(bucket.daoRevenueUsd),
+    providerFeesUsd: cleanZero(bucket.providerFeesUsd),
     avgLatencySeconds:
       bucket.latencyCount > 0 ? bucket.latencySum / bucket.latencyCount : null,
     avgCallbackGasUsed: gasCount > 0 ? gasUsedSum / gasCount : null,
     avgCallbackGasEfficiency:
-      gasLimitSum > 0 ? Math.min(1, Math.max(0, gasUsedSum / gasLimitSum)) : null,
+      gasLimitSum > 0 ? Math.min(1, Math.max(0, effNumerator / gasLimitSum)) : null,
     byVersion: { ...bucket.byVersion },
   };
 }
@@ -487,6 +503,8 @@ function accumulateRawDelta(
   target.latencyCount += delta.latencyCount ?? 0;
   target.callbackGasUsedSum =
     (target.callbackGasUsedSum ?? 0) + (delta.callbackGasUsedSum ?? 0);
+  target.callbackGasEffUsedSum =
+    (target.callbackGasEffUsedSum ?? 0) + (delta.callbackGasEffUsedSum ?? 0);
   target.callbackGasLimitSum =
     (target.callbackGasLimitSum ?? 0) + (delta.callbackGasLimitSum ?? 0);
   target.callbackGasCount =
@@ -891,6 +909,7 @@ export const getChainsStatus = query({
         upgradeDetectedAt: c.upgradeDetectedAt ?? null,
         latestImplementation: c.latestImplementation ?? null,
         sequenceGapDetected: Boolean(c.sequenceGapDetected),
+        lastRpcSource: c.lastRpcSource ?? null,
         explorerBaseUrl: c.explorerBaseUrl,
         entropyExplorerChainName: c.entropyExplorerChainName,
       })),
@@ -1098,6 +1117,7 @@ export const applyChainSyncBatch = internalMutation({
         latestImplementation: v.optional(v.string()),
         lastFeeConfigSyncAt: v.optional(v.number()),
         lastProviderCheckAt: v.optional(v.number()),
+        lastRpcSource: v.optional(v.union(v.literal("drpc"), v.literal("public"))),
         lastError: v.optional(v.union(v.string(), v.null())),
         status: v.optional(entropyChainStatusValidator),
       }),
@@ -1205,9 +1225,11 @@ export const applyChainSyncBatch = internalMutation({
         await ctx.db.delete(existingPending._id);
         resolvedPending += 1;
 
-        const hasGasPair =
+        const hasGasUsed =
           req.reveal.callbackGasUsed !== null &&
-          req.reveal.callbackGasUsed > 0 &&
+          req.reveal.callbackGasUsed > 0;
+        const hasGasPair =
+          hasGasUsed &&
           existingPending.gasLimit !== null &&
           existingPending.gasLimit > 0;
         recordRollup(existingPending.requestTime, {
@@ -1216,11 +1238,16 @@ export const applyChainSyncBatch = internalMutation({
           unfulfilled: existingPending.markedUnfulfilled ? -1 : 0,
           latencySum: Math.max(0, req.reveal.latencySeconds),
           latencyCount: 1,
-          ...(hasGasPair
+          ...(hasGasUsed
             ? {
                 callbackGasUsedSum: req.reveal.callbackGasUsed!,
-                callbackGasLimitSum: existingPending.gasLimit!,
                 callbackGasCount: 1,
+              }
+            : {}),
+          ...(hasGasPair
+            ? {
+                callbackGasEffUsedSum: req.reveal.callbackGasUsed!,
+                callbackGasLimitSum: existingPending.gasLimit!,
               }
             : {}),
         });
@@ -1291,12 +1318,12 @@ export const applyChainSyncBatch = internalMutation({
           ? "unfulfilled"
           : "pending";
 
-      const hasGasPair =
+      const hasGasUsed =
         req.reveal !== undefined &&
         req.reveal.callbackGasUsed !== null &&
-        req.reveal.callbackGasUsed > 0 &&
-        req.gasLimit !== null &&
-        req.gasLimit > 0;
+        req.reveal.callbackGasUsed > 0;
+      const hasGasPair =
+        hasGasUsed && req.gasLimit !== null && req.gasLimit > 0;
       recordRollup(req.requestTime, {
         requests: 1,
         fulfilled: status === "fulfilled" ? 1 : 0,
@@ -1309,11 +1336,16 @@ export const applyChainSyncBatch = internalMutation({
         providerFeesUsd: req.providerFeeUsd,
         latencySum: req.reveal ? Math.max(0, req.reveal.latencySeconds) : 0,
         latencyCount: req.reveal ? 1 : 0,
-        ...(hasGasPair
+        ...(hasGasUsed
           ? {
               callbackGasUsedSum: req.reveal!.callbackGasUsed!,
-              callbackGasLimitSum: req.gasLimit!,
               callbackGasCount: 1,
+            }
+          : {}),
+        ...(hasGasPair
+          ? {
+              callbackGasEffUsedSum: req.reveal!.callbackGasUsed!,
+              callbackGasLimitSum: req.gasLimit!,
             }
           : {}),
         byVersion: { [req.protocolVersion]: 1 },
@@ -1438,9 +1470,10 @@ export const applyChainSyncBatch = internalMutation({
       await ctx.db.delete(existingPending._id);
       resolvedPending += 1;
 
+      const hasGasUsed =
+        orphan.callbackGasUsed !== null && orphan.callbackGasUsed > 0;
       const hasGasPair =
-        orphan.callbackGasUsed !== null &&
-        orphan.callbackGasUsed > 0 &&
+        hasGasUsed &&
         existingPending.gasLimit !== null &&
         existingPending.gasLimit > 0;
       recordRollup(existingPending.requestTime, {
@@ -1449,11 +1482,16 @@ export const applyChainSyncBatch = internalMutation({
         unfulfilled: existingPending.markedUnfulfilled ? -1 : 0,
         latencySum: latencySeconds,
         latencyCount: 1,
-        ...(hasGasPair
+        ...(hasGasUsed
           ? {
               callbackGasUsedSum: orphan.callbackGasUsed!,
-              callbackGasLimitSum: existingPending.gasLimit!,
               callbackGasCount: 1,
+            }
+          : {}),
+        ...(hasGasPair
+          ? {
+              callbackGasEffUsedSum: orphan.callbackGasUsed!,
+              callbackGasLimitSum: existingPending.gasLimit!,
             }
           : {}),
       });
@@ -1583,6 +1621,9 @@ export const applyChainSyncBatch = internalMutation({
       }
       if (args.onChainState.lastProviderCheckAt !== undefined) {
         chainPatch.lastProviderCheckAt = args.onChainState.lastProviderCheckAt;
+      }
+      if (args.onChainState.lastRpcSource !== undefined) {
+        chainPatch.lastRpcSource = args.onChainState.lastRpcSource;
       }
       if (args.onChainState.lastError !== undefined) {
         chainPatch.lastError =

@@ -385,6 +385,7 @@ export default defineSchema({
     pendingReconcileFeeWei: v.optional(v.string()),
     lastFeeConfigSyncAt: v.optional(v.number()),
     lastProviderCheckAt: v.optional(v.number()),
+    lastRpcSource: v.optional(v.union(v.literal("drpc"), v.literal("public"))),
   })
     .index("by_chainId", ["chainId"])
     .index("by_active", ["active"]),
