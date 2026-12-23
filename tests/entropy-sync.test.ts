@@ -615,8 +615,36 @@ describe("pythEntropy backend", () => {
       });
     });
 
+    const skipped = await t.mutation(internal.pythEntropyPrune.pruneEntropyData, {
+      now: BASE_NOW,
+    });
+    expect(skipped).toEqual({
+      deletedHourly: 0,
+      deletedConsumerDaily: 0,
+      deletedRecent: 0,
+      deletedPending: 0,
+      rescheduled: false,
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    try {
+      const registrySkipped = await t.action(
+        internal.pythEntropyPrune.checkEntropyChainRegistry,
+        {},
+      );
+      expect(registrySkipped).toEqual({
+        status: 0,
+        insertedDiscovered: 0,
+        markedDeprecated: 0,
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+
     const pruned = await t.mutation(internal.pythEntropyPrune.pruneEntropyData, {
       now: BASE_NOW,
+      force: true,
     });
     expect(pruned.deletedHourly).toBe(1);
     expect(pruned.deletedConsumerDaily).toBe(1);

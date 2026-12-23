@@ -6,6 +6,7 @@ import {
   DAY_MS,
   HOUR_MS,
   getOrInitEntropySyncState,
+  isEntropySyncEnabledEnv,
 } from "./pythEntropy";
 
 const PRUNE_BATCH_SIZE = 200;
@@ -23,6 +24,7 @@ export const EVM_CHAINS_URL =
 export const pruneEntropyData = internalMutation({
   args: {
     now: v.optional(v.number()),
+    force: v.optional(v.boolean()),
   },
   returns: v.object({
     deletedHourly: v.number(),
@@ -32,6 +34,15 @@ export const pruneEntropyData = internalMutation({
     rescheduled: v.boolean(),
   }),
   handler: async (ctx, args) => {
+    if (!args.force && !isEntropySyncEnabledEnv()) {
+      return {
+        deletedHourly: 0,
+        deletedConsumerDaily: 0,
+        deletedRecent: 0,
+        deletedPending: 0,
+        rescheduled: false,
+      };
+    }
     const now = args.now ?? Date.now();
     const hourlyCutoff = now - HOURLY_RETENTION_MS;
     const consumerDailyCutoff = now - CONSUMER_DAILY_RETENTION_MS;
@@ -77,7 +88,7 @@ export const pruneEntropyData = internalMutation({
       await ctx.scheduler.runAfter(
         1000,
         internal.pythEntropyPrune.pruneEntropyData,
-        { now },
+        { now, ...(args.force ? { force: true } : {}) },
       );
     }
 
@@ -479,7 +490,9 @@ export const applyRegistryCheckResult = internalMutation({
 });
 
 export const checkEntropyChainRegistry = internalAction({
-  args: {},
+  args: {
+    force: v.optional(v.boolean()),
+  },
   returns: v.object({
     status: v.number(),
     insertedDiscovered: v.number(),
@@ -487,11 +500,15 @@ export const checkEntropyChainRegistry = internalAction({
   }),
   handler: async (
     ctx,
+    args,
   ): Promise<{
     status: number;
     insertedDiscovered: number;
     markedDeprecated: number;
   }> => {
+    if (!args.force && !isEntropySyncEnabledEnv()) {
+      return { status: 0, insertedDiscovered: 0, markedDeprecated: 0 };
+    }
     const now = Date.now();
     const syncCtx: {
       syncState: { registryEtag?: string } | null;
