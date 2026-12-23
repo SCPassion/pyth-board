@@ -50,11 +50,21 @@ export interface EntropySummaryResponse {
   totals: EntropyChainMetrics & {
     pending: number;
     fulfillmentRate: number | null;
+    settledFulfillmentRate?: number | null;
     callbackSuccessRate: number | null;
     activeChains: number;
     uniqueConsumers: number;
     uniqueConsumersCapped?: boolean;
     allTimeOnChainRequests: number;
+    allTimeOnChainRequestsAllChains?: number;
+    totalAccruedPythFeesUsd?: number;
+    totalAccruedProviderFeesUsd?: number;
+  };
+  daoContext?: {
+    latestReportPeriodLabel: string | null;
+    latestReportMonthlyDaoUsd: number | null;
+    latestReportUrl: string | null;
+    pythPriceUsd: number | null;
   };
   series: Array<{
     timestamp: number;
@@ -85,6 +95,18 @@ export interface EntropySummaryResponse {
       totalFeesNative: number;
       daoRevenueNative: number;
       onChainSequenceNumber: number;
+      revealDelayBlocks?: number;
+      lastRpcSource?: "drpc" | "public" | null;
+      currentPythFeeNative?: number | null;
+      currentPythFeeUsd?: number | null;
+      currentProviderFeeNative?: number | null;
+      currentProviderFeeUsd?: number | null;
+      currentTotalFeeNative?: number | null;
+      currentTotalFeeUsd?: number | null;
+      accruedPythFeesNative?: number | null;
+      accruedPythFeesUsd?: number | null;
+      accruedProviderFeesNative?: number | null;
+      accruedProviderFeesUsd?: number | null;
       trackedSince: number | null;
       lastSyncedAt: number | null;
       lastSyncedBlock: number | null;
@@ -157,6 +179,7 @@ export interface EntropyChainsStatusResponse {
     lastSyncedAt: number | null;
     lastSyncedBlock: number | null;
     onChainSequenceNumber: number;
+    lastRpcSource?: "drpc" | "public" | null;
     trackedSince: number | null;
     lastError: string | null;
     upgradeDetectedAt: number | null;
@@ -180,6 +203,20 @@ export interface EntropyChainRow {
   active: boolean;
   deprecated: boolean;
   onChainSequenceNumber: number;
+  revealDelayBlocks?: number;
+  lastRpcSource?: "drpc" | "public" | null;
+  totalFeesNative?: number;
+  daoRevenueNative?: number;
+  currentPythFeeNative?: number | null;
+  currentPythFeeUsd?: number | null;
+  currentProviderFeeNative?: number | null;
+  currentProviderFeeUsd?: number | null;
+  currentTotalFeeNative?: number | null;
+  currentTotalFeeUsd?: number | null;
+  accruedPythFeesNative?: number | null;
+  accruedPythFeesUsd?: number | null;
+  accruedProviderFeesNative?: number | null;
+  accruedProviderFeesUsd?: number | null;
   trackedSince: number | null;
   lastSyncedAt: number | null;
   lastError: string | null;
@@ -229,6 +266,30 @@ export function fmtInt(value: number): string {
 
 export function fmtCompact(value: number): string {
   return Math.abs(value) < 10_000 ? fmtInt(value) : compactFmt.format(value);
+}
+
+const nativeLargeFmt = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 3,
+});
+
+export function fmtNative(
+  value: number | null | undefined,
+  symbol: string,
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return "—";
+  }
+  if (value === 0) return `0 ${symbol}`;
+  const sign = value < 0 ? "-" : "";
+  const abs = Math.abs(value);
+  if (abs < 1e-6) return `${sign}<0.000001 ${symbol}`;
+  if (abs < 0.001) {
+    const trimmed = abs.toFixed(6).replace(/\.?0+$/, "");
+    return `${sign}${trimmed} ${symbol}`;
+  }
+  if (abs < 1) return `${sign}${abs.toFixed(4)} ${symbol}`;
+  return `${sign}${nativeLargeFmt.format(abs)} ${symbol}`;
 }
 
 export function fmtUsd(value: number): string {

@@ -1,10 +1,14 @@
 "use client";
 
-import type { KeyboardEvent, ReactNode } from "react";
-import { AlertTriangle, ExternalLink, Info } from "lucide-react";
+import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { AlertTriangle, ExternalLink, Info, Search, X } from "lucide-react";
 import { ChainBadge } from "@/components/entropy/chain-badge";
 import { CopyHashButton } from "@/components/entropy/copy-hash-button";
 import { GrowthSegmentedControl } from "@/components/growth-controls";
+import {
+  lookupConsumerEntity,
+  type EntropyConsumerCategory,
+} from "@/lib/entropy/consumerEntities";
 import { cn } from "@/lib/utils";
 import {
   computeRates,
@@ -12,6 +16,7 @@ import {
   explorerTxUrl,
   fmtInt,
   fmtLatency,
+  fmtNative,
   fmtPct,
   fmtRelative,
   fmtUsd,
@@ -88,6 +93,17 @@ const REQUEST_STATUS: Record<
   unfulfilled: { label: "Unfulfilled", tone: "slate" },
 };
 
+const CONSUMER_CATEGORY_TONE: Record<
+  EntropyConsumerCategory,
+  "teal" | "brass" | "rose" | "slate"
+> = {
+  gaming: "teal",
+  defi: "brass",
+  prediction: "teal",
+  "nft / loot": "slate",
+  protocol: "brass",
+};
+
 function VersionChips({ byVersion }: { byVersion: Record<string, number> }) {
   const v = versionBreakdown(byVersion);
   return (
@@ -128,6 +144,181 @@ function EmptyRow({ colSpan, children }: { colSpan: number; children: ReactNode 
         {children}
       </td>
     </tr>
+  );
+}
+
+function hasFeeOrAccrued(row: EntropyChainRow): boolean {
+  return (
+    row.currentTotalFeeUsd != null ||
+    row.currentTotalFeeNative != null ||
+    row.currentPythFeeNative != null ||
+    row.currentProviderFeeNative != null ||
+    row.accruedPythFeesUsd != null ||
+    row.accruedPythFeesNative != null ||
+    row.accruedProviderFeesUsd != null ||
+    row.accruedProviderFeesNative != null
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Live chain pricing & unwithdrawn DAO fees
+// ---------------------------------------------------------------------------
+
+export function LiveChainPricingTable({
+  rows,
+  selectedChainId,
+  onSelect,
+}: {
+  rows: EntropyChainRow[];
+  selectedChainId: number | null;
+  onSelect: (chainId: number | null) => void;
+}) {
+  const visible = useMemo(
+    () =>
+      rows
+        .filter((r) => r.active || hasFeeOrAccrued(r))
+        .sort((a, b) => {
+          const aFee =
+            a.currentTotalFeeUsd !== null &&
+            a.currentTotalFeeUsd !== undefined &&
+            Number.isFinite(a.currentTotalFeeUsd)
+              ? a.currentTotalFeeUsd
+              : null;
+          const bFee =
+            b.currentTotalFeeUsd !== null &&
+            b.currentTotalFeeUsd !== undefined &&
+            Number.isFinite(b.currentTotalFeeUsd)
+              ? b.currentTotalFeeUsd
+              : null;
+          if (aFee !== null && bFee !== null) return aFee - bFee;
+          if (aFee !== null) return -1;
+          if (bFee !== null) return 1;
+          return b.onChainSequenceNumber - a.onChainSequenceNumber;
+        }),
+    [rows],
+  );
+
+  const cheapestActiveChainId = useMemo(() => {
+    let bestId: number | null = null;
+    let bestFee = Infinity;
+    for (const r of visible) {
+      if (!r.active) continue;
+      const fee = r.currentTotalFeeUsd;
+      if (fee === null || fee === undefined || !Number.isFinite(fee)) continue;
+      if (fee < bestFee) {
+        bestFee = fee;
+        bestId = r.chainId;
+      }
+    }
+    return bestId;
+  }, [visible]);
+
+  const toggle = (chainId: number) =>
+    onSelect(selectedChainId === chainId ? null : chainId);
+  const onKey = (event: KeyboardEvent<HTMLTableRowElement>, chainId: number) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      toggle(chainId);
+    }
+  };
+
+  return (
+    <TableShell minWidth="min-w-[680px]">
+      <thead className="border-b border-[rgba(232,236,244,0.08)] bg-[#1B202A]/50">
+        <tr>
+          <th className={thClass}>Chain</th>
+          <th className={cn(thClass, "text-right")} title="Current total request fee (Pyth DAO + provider)">Cost / req</th>
+          <th className={cn(thClass, "text-right")} title="Current on-chain Pyth DAO fee per request">Pyth DAO fee</th>
+          <th className={cn(thClass, "text-right")} title="Current default provider fee per request">Provider fee</th>
+          <th className={cn(thClass, "text-right")} title="Block confirmation delay before reveal">Reveal delay</th>
+          <th className={cn(thClass, "text-right")} title="Accrued Pyth DAO fees sitting on-chain, not yet withdrawn">Unwithdrawn DAO</th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-[rgba(232,236,244,0.06)]">
+        {visible.length === 0 ? (
+          <EmptyRow colSpan={6}>
+            Live pricing populates once on-chain fee quotes are synced.
+          </EmptyRow>
+        ) : (
+          visible.map((row) => {
+            const selected = row.chainId === selectedChainId;
+            const isCheapest = row.chainId === cheapestActiveChainId;
+            return (
+              <tr
+                key={row.chainId}
+                tabIndex={0}
+                aria-selected={selected}
+                aria-label={`Filter dashboard to ${row.name}`}
+                onClick={() => toggle(row.chainId)}
+                onKeyDown={(e) => onKey(e, row.chainId)}
+                className={cn(
+                  "cursor-pointer transition-colors hover:bg-[#1B202A]/70 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#E6B85C]",
+                  selected && "bg-[#E6B85C]/8 shadow-[inset_2px_0_0_#E6B85C]",
+                )}
+              >
+                <td className={tdClass}>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ChainBadge
+                      chainId={row.chainId}
+                      name={row.name}
+                      nativeSymbol={row.nativeSymbol}
+                      compact
+                    />
+                    {isCheapest ? <Pill tone="teal">Lowest fee</Pill> : null}
+                  </div>
+                </td>
+                <td className={cn(tdClass, "font-data text-right tabular-nums text-[#F3F1EC]")}>
+                  <div>
+                    {row.currentTotalFeeUsd != null
+                      ? fmtUsd(row.currentTotalFeeUsd)
+                      : "—"}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-[#6E7687]">
+                    {fmtNative(row.currentTotalFeeNative, row.nativeSymbol)}
+                  </div>
+                </td>
+                <td className={cn(tdClass, "font-data text-right tabular-nums text-[#F5D58E]")}>
+                  <div>
+                    {row.currentPythFeeUsd != null
+                      ? fmtUsd(row.currentPythFeeUsd)
+                      : "—"}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-[#6E7687]">
+                    {fmtNative(row.currentPythFeeNative, row.nativeSymbol)}
+                  </div>
+                </td>
+                <td className={cn(tdClass, "font-data text-right tabular-nums text-[#A6ADBC]")}>
+                  <div>
+                    {row.currentProviderFeeUsd != null
+                      ? fmtUsd(row.currentProviderFeeUsd)
+                      : "—"}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-[#6E7687]">
+                    {fmtNative(row.currentProviderFeeNative, row.nativeSymbol)}
+                  </div>
+                </td>
+                <td className={cn(tdClass, "font-data whitespace-nowrap text-right text-xs tabular-nums text-[#A6ADBC]")}>
+                  {row.revealDelayBlocks != null
+                    ? `${fmtInt(row.revealDelayBlocks)} blk`
+                    : "—"}
+                </td>
+                <td className={cn(tdClass, "font-data text-right tabular-nums text-[#F3F1EC]")}>
+                  <div className={row.accruedPythFeesUsd ? "text-[#F5D58E]" : "text-[#A6ADBC]"}>
+                    {row.accruedPythFeesUsd != null
+                      ? fmtUsd(row.accruedPythFeesUsd)
+                      : "—"}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-[#6E7687]">
+                    {fmtNative(row.accruedPythFeesNative, row.nativeSymbol)}
+                  </div>
+                </td>
+              </tr>
+            );
+          })
+        )}
+      </tbody>
+    </TableShell>
   );
 }
 
@@ -191,6 +382,22 @@ export function ChainBreakdownTable({
             const m = row.metrics;
             const share = totalRequests > 0 ? m.requests / totalRequests : 0;
             const callbackOk = computeRates(m).callbackSuccessRate;
+            const feeNativeTooltip = [
+              `Total: ${fmtNative(row.totalFeesNative, row.nativeSymbol)}`,
+              row.daoRevenueNative != null
+                ? `DAO: ${fmtNative(row.daoRevenueNative, row.nativeSymbol)}`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            const syncedTitle = [
+              row.lastError ?? null,
+              row.lastRpcSource
+                ? `RPC: ${row.lastRpcSource === "drpc" ? "dRPC" : "public fallback"}`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" · ");
             return (
               <tr
                 key={row.chainId}
@@ -244,7 +451,10 @@ export function ChainBreakdownTable({
                     {fmtPct(callbackOk)}
                   </span>
                 </td>
-                <td className={cn(tdClass, "font-data text-right tabular-nums text-[#F3F1EC]")}>
+                <td
+                  title={row.totalFeesNative != null ? feeNativeTooltip : undefined}
+                  className={cn(tdClass, "font-data text-right tabular-nums text-[#F3F1EC]")}
+                >
                   <div>
                     {fmtUsd(m.totalFeesUsd)}
                     <span className="text-[#6E7687]"> / </span>
@@ -266,7 +476,10 @@ export function ChainBreakdownTable({
                     </div>
                   ) : null}
                 </td>
-                <td className={cn(tdClass, "font-data whitespace-nowrap text-[11px] text-[#A6ADBC]")} title={row.lastError ?? undefined}>
+                <td
+                  className={cn(tdClass, "font-data whitespace-nowrap text-[11px] text-[#A6ADBC]")}
+                  title={syncedTitle || undefined}
+                >
                   {row.lastError ? <span className="text-[#FDA4AF]">error · </span> : null}
                   {fmtRelative(row.lastSyncedAt, nowMs)}
                 </td>
@@ -299,88 +512,292 @@ export function ChainBreakdownTable({
 // Top consumer dApps
 // ---------------------------------------------------------------------------
 
+const DEFAULT_CONSUMERS_SHOWN = 15;
+
 export function TopConsumersTable({
   consumers,
   nowMs,
+  selectedConsumer = null,
+  onSelectConsumer,
+  totalWindowRequests,
 }: {
   consumers: EntropyConsumer[];
   nowMs: number;
+  selectedConsumer?: string | null;
+  onSelectConsumer?: (consumer: string | null, chainId?: number) => void;
+  totalWindowRequests?: number;
 }) {
+  const [search, setSearch] = useState("");
+  const [showAll, setShowAll] = useState(false);
+
+  const sortedConsumers = useMemo(
+    () => [...consumers].sort((a, b) => b.requests - a.requests),
+    [consumers],
+  );
+
+  const concentration = useMemo(() => {
+    if (
+      sortedConsumers.length === 0 ||
+      totalWindowRequests === undefined ||
+      totalWindowRequests <= 0
+    ) {
+      return null;
+    }
+    const sumTop = (n: number) =>
+      sortedConsumers.slice(0, n).reduce((sum, c) => sum + c.requests, 0);
+    return {
+      top1: Math.min(1, sumTop(1) / totalWindowRequests),
+      top3: Math.min(1, sumTop(3) / totalWindowRequests),
+      top5: Math.min(1, sumTop(5) / totalWindowRequests),
+    };
+  }, [sortedConsumers, totalWindowRequests]);
+
+  const showSearch = sortedConsumers.length > 10;
+  const query = search.trim().toLowerCase();
+  const filteredConsumers = useMemo(() => {
+    if (!query) return sortedConsumers;
+    return sortedConsumers.filter((c) => {
+      const entity = lookupConsumerEntity(c.chainId, c.consumer);
+      return (
+        c.consumer.toLowerCase().includes(query) ||
+        c.chainName.toLowerCase().includes(query) ||
+        (entity?.label.toLowerCase().includes(query) ?? false) ||
+        (entity?.category.toLowerCase().includes(query) ?? false)
+      );
+    });
+  }, [sortedConsumers, query]);
+
+  const displayedConsumers =
+    showAll || query.length > 0
+      ? filteredConsumers
+      : filteredConsumers.slice(0, DEFAULT_CONSUMERS_SHOWN);
+  const canToggleAll =
+    query.length === 0 && filteredConsumers.length > DEFAULT_CONSUMERS_SHOWN;
+
+  const selectedLower = selectedConsumer?.toLowerCase() ?? null;
+
+  const handleInspectTxs = (c: EntropyConsumer) => {
+    if (!onSelectConsumer) return;
+    const isSame = selectedLower === c.consumer.toLowerCase();
+    if (isSame) {
+      onSelectConsumer(null);
+      return;
+    }
+    onSelectConsumer(c.consumer, c.chainId);
+    const el = document.getElementById("entropy-live-tape");
+    el?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   return (
-    <TableShell minWidth="min-w-[760px]">
-      <thead className="border-b border-[rgba(232,236,244,0.08)] bg-[#1B202A]/50">
-        <tr>
-          <th className={thClass}>#</th>
-          <th className={thClass}>Chain</th>
-          <th className={thClass}>Consumer contract</th>
-          <th className={cn(thClass, "text-right")}>Requests</th>
-          <th className={cn(thClass, "text-right")}>Health</th>
-          <th className={cn(thClass, "text-right")}>Callback failed</th>
-          <th className={cn(thClass, "text-right")}>Fees / avg req</th>
-          <th className={thClass}>Last seen</th>
-        </tr>
-      </thead>
-      <tbody className="divide-y divide-[rgba(232,236,244,0.06)]">
-        {consumers.length === 0 ? (
-          <EmptyRow colSpan={8}>No consumer activity tracked for this selection yet.</EmptyRow>
-        ) : (
-          consumers.map((c, index) => {
-            const revealed = c.fulfilled + c.callbackFailed;
-            const okRate = revealed > 0 ? c.fulfilled / revealed : null;
-            const tone: "teal" | "brass" | "rose" | "slate" =
-              okRate === null
-                ? "slate"
-                : okRate >= 0.99
-                  ? "teal"
-                  : okRate >= 0.95
-                    ? "brass"
-                    : "rose";
-            const avgFee = c.requests > 0 ? c.feesUsd / c.requests : null;
-            return (
-            <tr key={`${c.chainId}:${c.consumer}`} className="transition-colors hover:bg-[#1B202A]/50">
-              <td className={cn(tdClass, "font-data text-[11px] tabular-nums text-[#6E7687]")}>{index + 1}</td>
-              <td className={tdClass}>
-                <ChainBadge chainId={c.chainId} name={c.chainName} nativeSymbol={c.nativeSymbol} compact />
-              </td>
-              <td className={tdClass}>
-                <div className="flex items-center gap-1.5">
-                  <span className="font-data text-xs text-[#F3F1EC]" title={c.consumer}>{shortHex(c.consumer)}</span>
-                  <CopyHashButton value={c.consumer} toastMessage="Consumer address copied" />
-                  <a
-                    href={explorerAddressUrl(c.explorerBaseUrl, c.consumer)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label="View consumer on block explorer"
-                    className={externalLinkClass}
+    <div className="min-w-0 max-w-full space-y-3">
+      {concentration || showSearch ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {concentration ? (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-[rgba(232,236,244,0.08)] bg-[#151921] px-3.5 py-2 text-[11px] text-[#A6ADBC]">
+              <span className="font-data uppercase tracking-[0.16em] text-[#6E7687]">
+                Concentration
+              </span>
+              <span className="font-data tabular-nums">
+                Top 1 <span className="text-[#F5D58E]">{fmtPct(concentration.top1)}</span>
+              </span>
+              <span className="font-data tabular-nums">
+                Top 3 <span className="text-[#F3F1EC]">{fmtPct(concentration.top3)}</span>
+              </span>
+              <span className="font-data tabular-nums">
+                Top 5 <span className="text-[#8CE6DD]">{fmtPct(concentration.top5)}</span>
+              </span>
+            </div>
+          ) : (
+            <span />
+          )}
+
+          {showSearch ? (
+            <label className="relative flex w-full max-w-[260px] items-center">
+              <Search
+                className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#6E7687]"
+                aria-hidden
+              />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Filter address, dApp, chain…"
+                aria-label="Filter consumer dApps"
+                className="font-data h-8 w-full rounded-lg border border-[rgba(232,236,244,0.12)] bg-[#151921] pl-8 pr-7 text-xs text-[#F3F1EC] placeholder:text-[#6E7687] focus:border-[#E6B85C]/50 focus:outline-none"
+              />
+              {search ? (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  aria-label="Clear consumer search"
+                  className="absolute right-2 text-[#6E7687] transition-colors hover:text-[#F3F1EC]"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              ) : null}
+            </label>
+          ) : null}
+        </div>
+      ) : null}
+
+      <TableShell minWidth="min-w-[800px]">
+        <thead className="border-b border-[rgba(232,236,244,0.08)] bg-[#1B202A]/50">
+          <tr>
+            <th className={thClass}>#</th>
+            <th className={thClass}>Chain</th>
+            <th className={thClass}>Consumer contract</th>
+            <th className={cn(thClass, "text-right")}>Requests</th>
+            <th className={cn(thClass, "text-right")}>Health</th>
+            <th className={cn(thClass, "text-right")}>Callback failed</th>
+            <th className={cn(thClass, "text-right")}>Fees / avg req</th>
+            <th className={thClass}>Last seen</th>
+            {onSelectConsumer ? (
+              <th className={cn(thClass, "text-right")}>Tape</th>
+            ) : null}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-[rgba(232,236,244,0.06)]">
+          {displayedConsumers.length === 0 ? (
+            <EmptyRow colSpan={onSelectConsumer ? 9 : 8}>
+              {query
+                ? "No consumers match your search filter."
+                : "No consumer activity tracked for this selection yet."}
+            </EmptyRow>
+          ) : (
+            displayedConsumers.map((c, index) => {
+              const revealed = c.fulfilled + c.callbackFailed;
+              const okRate = revealed > 0 ? c.fulfilled / revealed : null;
+              const tone: "teal" | "brass" | "rose" | "slate" =
+                okRate === null
+                  ? "slate"
+                  : okRate >= 0.99
+                    ? "teal"
+                    : okRate >= 0.95
+                      ? "brass"
+                      : "rose";
+              const avgFee = c.requests > 0 ? c.feesUsd / c.requests : null;
+              const entity = lookupConsumerEntity(c.chainId, c.consumer);
+              const isSelected = selectedLower === c.consumer.toLowerCase();
+              return (
+                <tr
+                  key={`${c.chainId}:${c.consumer}`}
+                  className={cn(
+                    "transition-colors hover:bg-[#1B202A]/50",
+                    isSelected && "bg-[#E6B85C]/8 shadow-[inset_2px_0_0_#E6B85C]",
+                  )}
+                >
+                  <td className={cn(tdClass, "font-data text-[11px] tabular-nums text-[#6E7687]")}>
+                    {index + 1}
+                  </td>
+                  <td className={tdClass}>
+                    <ChainBadge chainId={c.chainId} name={c.chainName} nativeSymbol={c.nativeSymbol} compact />
+                  </td>
+                  <td className={tdClass}>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {entity ? (
+                        <>
+                          <a
+                            href={entity.source}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-xs font-medium text-[#F3F1EC] underline decoration-[rgba(232,236,244,0.25)] underline-offset-2 transition-colors hover:text-[#F5D58E]"
+                            title={`Verified source: ${entity.source}`}
+                          >
+                            {entity.label}
+                          </a>
+                          <Pill tone={CONSUMER_CATEGORY_TONE[entity.category]}>
+                            {entity.category}
+                          </Pill>
+                        </>
+                      ) : null}
+                      <span className="font-data text-xs text-[#F3F1EC]" title={c.consumer}>
+                        {shortHex(c.consumer)}
+                      </span>
+                      <CopyHashButton value={c.consumer} toastMessage="Consumer address copied" />
+                      {c.explorerBaseUrl ? (
+                        <a
+                          href={explorerAddressUrl(c.explorerBaseUrl, c.consumer)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label="View consumer on block explorer"
+                          className={externalLinkClass}
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                        </a>
+                      ) : null}
+                    </div>
+                  </td>
+                  <td className={cn(tdClass, "font-data text-right tabular-nums text-[#F3F1EC]")}>
+                    {fmtInt(c.requests)}
+                  </td>
+                  <td className={cn(tdClass, "text-right")}>
+                    <Pill tone={tone} title={`${fmtInt(c.fulfilled)} succeeded / ${fmtInt(revealed)} revealed`}>
+                      {okRate !== null ? fmtPct(okRate) : "—"}
+                    </Pill>
+                  </td>
+                  <td
+                    className={cn(
+                      tdClass,
+                      "font-data text-right tabular-nums",
+                      c.callbackFailed > 0 ? "text-[#FDA4AF]" : "text-[#6E7687]",
+                    )}
                   >
-                    <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                  </a>
-                </div>
-              </td>
-              <td className={cn(tdClass, "font-data text-right tabular-nums text-[#F3F1EC]")}>{fmtInt(c.requests)}</td>
-              <td className={cn(tdClass, "text-right")}>
-                <Pill tone={tone} title={`${fmtInt(c.fulfilled)} succeeded / ${fmtInt(revealed)} revealed`}>
-                  {okRate !== null ? fmtPct(okRate) : "—"}
-                </Pill>
-              </td>
-              <td className={cn(tdClass, "font-data text-right tabular-nums", c.callbackFailed > 0 ? "text-[#FDA4AF]" : "text-[#6E7687]")}>
-                {fmtInt(c.callbackFailed)}
-              </td>
-              <td className={cn(tdClass, "font-data text-right tabular-nums text-[#F3F1EC]")}>
-                <div>{fmtUsd(c.feesUsd)}</div>
-                {avgFee !== null ? (
-                  <div className="mt-0.5 text-[10px] text-[#6E7687]">{fmtUsd(avgFee)}/req</div>
-                ) : null}
-              </td>
-              <td className={cn(tdClass, "font-data whitespace-nowrap text-[11px] text-[#A6ADBC]")} title={`${fmtUtcDateTime(c.lastSeenAt)} UTC`}>
-                {fmtRelative(c.lastSeenAt, nowMs)}
-              </td>
-            </tr>
-            );
-          })
-        )}
-      </tbody>
-    </TableShell>
+                    {fmtInt(c.callbackFailed)}
+                  </td>
+                  <td className={cn(tdClass, "font-data text-right tabular-nums text-[#F3F1EC]")}>
+                    <div>{fmtUsd(c.feesUsd)}</div>
+                    {avgFee !== null ? (
+                      <div className="mt-0.5 text-[10px] text-[#6E7687]">{fmtUsd(avgFee)}/req</div>
+                    ) : null}
+                  </td>
+                  <td
+                    className={cn(tdClass, "font-data whitespace-nowrap text-[11px] text-[#A6ADBC]")}
+                    title={`${fmtUtcDateTime(c.lastSeenAt)} UTC`}
+                  >
+                    {fmtRelative(c.lastSeenAt, nowMs)}
+                  </td>
+                  {onSelectConsumer ? (
+                    <td className={cn(tdClass, "text-right")}>
+                      <button
+                        type="button"
+                        onClick={() => handleInspectTxs(c)}
+                        title={
+                          isSelected
+                            ? "Clear consumer filter from live request tape"
+                            : "Filter live request tape to this consumer"
+                        }
+                        className={cn(
+                          "font-data inline-flex items-center rounded-md border px-2 py-1 text-[10px] font-medium transition-colors",
+                          isSelected
+                            ? "border-[#E6B85C]/50 bg-[#E6B85C]/15 text-[#F5D58E]"
+                            : "border-[rgba(232,236,244,0.12)] bg-[#1B202A] text-[#A6ADBC] hover:border-[#4FD1C5]/40 hover:text-[#8CE6DD]",
+                        )}
+                      >
+                        {isSelected ? "Active" : "Txs"}
+                      </button>
+                    </td>
+                  ) : null}
+                </tr>
+              );
+            })
+          )}
+        </tbody>
+      </TableShell>
+
+      {canToggleAll ? (
+        <div className="flex justify-center">
+          <button
+            type="button"
+            onClick={() => setShowAll((prev) => !prev)}
+            className="font-data inline-flex items-center gap-1.5 rounded-lg border border-[rgba(232,236,244,0.12)] bg-[#151921] px-3.5 py-1.5 text-xs text-[#A6ADBC] transition-colors hover:border-[#E6B85C]/40 hover:text-[#F5D58E]"
+          >
+            {showAll
+              ? `Show top ${DEFAULT_CONSUMERS_SHOWN}`
+              : `Show all ${filteredConsumers.length} dApps`}
+          </button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -402,6 +819,8 @@ export function LiveRequestTape({
   onFilterChange,
   lean,
   nowMs,
+  selectedConsumer = null,
+  onClearConsumer,
 }: {
   items: EntropyRecentRequestItem[] | undefined;
   loading: boolean;
@@ -409,23 +828,38 @@ export function LiveRequestTape({
   onFilterChange: (value: EntropyTapeStatusFilter) => void;
   lean: boolean;
   nowMs: number;
+  selectedConsumer?: string | null;
+  onClearConsumer?: () => void;
 }) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <GrowthSegmentedControl<EntropyTapeStatusFilter>
-          label="Request status filter"
-          value={filter}
-          options={TAPE_FILTERS}
-          onChange={onFilterChange}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <GrowthSegmentedControl<EntropyTapeStatusFilter>
+            label="Request status filter"
+            value={filter}
+            options={TAPE_FILTERS}
+            onChange={onFilterChange}
+          />
+          {selectedConsumer ? (
+            <button
+              type="button"
+              onClick={onClearConsumer}
+              title={`Filtering live tape to ${selectedConsumer} — click to clear`}
+              className="font-data inline-flex items-center gap-1.5 rounded-full border border-[#E6B85C]/40 bg-[#E6B85C]/12 px-2.5 py-1 text-[11px] text-[#F5D58E] transition-colors hover:bg-[#E6B85C]/20"
+            >
+              Consumer: {shortHex(selectedConsumer)}
+              <X className="h-3 w-3" aria-hidden />
+            </button>
+          ) : null}
+        </div>
         {lean ? (
           <span
-            title="Lean mode keeps storage small: 100% of failed and pending requests are stored, but only the latest 25 fulfilled requests per chain per sync tick."
+            title="Lean mode keeps storage small: 100% of failed and pending requests are stored, but only the latest 25 fulfilled requests per chain per sync tick. Aggregate charts and tables count 100% of indexed requests."
             className="font-data inline-flex items-center gap-1.5 rounded-full border border-[rgba(232,236,244,0.12)] bg-[#1B202A] px-2.5 py-1 text-[11px] text-[#A6ADBC]"
           >
             <Info className="h-3 w-3 text-[#E6B85C]" aria-hidden />
-            Lean mode · 100% failed &amp; pending + latest 25 fulfilled / chain / tick
+            All failures &amp; pending + latest 25 fulfilled / tick
           </span>
         ) : null}
       </div>
@@ -461,6 +895,22 @@ export function LiveRequestTape({
             items.map((req) => {
               const status = REQUEST_STATUS[req.status];
               const version = parseVersion(req.protocolVersion);
+              const hasGasLimit =
+                req.callbackGasUsed !== null &&
+                req.gasLimit !== null &&
+                req.gasLimit > 0;
+              const gasRatio = hasGasLimit
+                ? req.callbackGasUsed! / req.gasLimit!
+                : null;
+              const gasBarPct =
+                gasRatio !== null ? Math.min(100, Math.max(2, gasRatio * 100)) : 0;
+              const isOog = gasRatio !== null && gasRatio >= 0.95;
+              const gasBarColor = isOog
+                ? "bg-[#FB7185]"
+                : gasRatio !== null && gasRatio >= 0.8
+                  ? "bg-[#E6B85C]"
+                  : "bg-[#4FD1C5]";
+
               return (
                 <tr key={req.dedupKey} className="transition-colors hover:bg-[#1B202A]/50">
                   <td className={cn(tdClass, "font-data whitespace-nowrap text-[11px] text-[#A6ADBC]")} title={`${fmtUtcDateTime(req.requestTime)} UTC`}>
@@ -486,24 +936,56 @@ export function LiveRequestTape({
                     </div>
                   </td>
                   <td className={cn(tdClass, "font-data whitespace-nowrap text-right text-xs tabular-nums text-[#A6ADBC]")}>
-                    {fmtLatency(req.latencySeconds)}
-                    <span className="text-[#6E7687]"> · </span>
-                    {req.callbackGasUsed !== null ? `${fmtInt(req.callbackGasUsed)} gas` : "—"}
+                    {hasGasLimit && gasRatio !== null ? (
+                      <div className="flex flex-col items-end gap-1">
+                        <div className="inline-flex items-center gap-1.5">
+                          <span>
+                            {fmtLatency(req.latencySeconds)}
+                            <span className="text-[#6E7687]"> · </span>
+                            {fmtInt(req.callbackGasUsed!)} / {fmtInt(req.gasLimit!)} ({Math.round(gasRatio * 100)}%)
+                          </span>
+                          {isOog ? (
+                            <Pill
+                              tone="rose"
+                              title="Callback consumed ≥95% of its gas limit (likely out-of-gas risk)"
+                            >
+                              OOG
+                            </Pill>
+                          ) : null}
+                        </div>
+                        <div className="h-1 w-24 overflow-hidden rounded-full bg-[#232936]">
+                          <div
+                            className={cn("h-full rounded-full", gasBarColor)}
+                            style={{ width: `${gasBarPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        {fmtLatency(req.latencySeconds)}
+                        <span className="text-[#6E7687]"> · </span>
+                        {req.callbackGasUsed !== null ? `${fmtInt(req.callbackGasUsed)} gas` : "—"}
+                      </>
+                    )}
                   </td>
                   <td className={cn(tdClass, "font-data text-right text-xs tabular-nums text-[#F3F1EC]")}>
                     {req.feeUsd !== null ? fmtUsd(req.feeUsd) : "—"}
                   </td>
                   <td className={tdClass}>
                     <div className="flex items-center gap-2 whitespace-nowrap text-xs">
-                      <a
-                        href={explorerTxUrl(req.explorerBaseUrl, req.requestTxHash)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={externalLinkClass}
-                        title="Request transaction on the chain explorer"
-                      >
-                        Tx <ExternalLink className="h-3 w-3" aria-hidden />
-                      </a>
+                      {req.explorerBaseUrl ? (
+                        <a
+                          href={explorerTxUrl(req.explorerBaseUrl, req.requestTxHash)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={externalLinkClass}
+                          title="Request transaction on the chain explorer"
+                        >
+                          Tx <ExternalLink className="h-3 w-3" aria-hidden />
+                        </a>
+                      ) : (
+                        <span className="text-[#6E7687]">—</span>
+                      )}
                       <a
                         href={req.entropyExplorerUrl}
                         target="_blank"

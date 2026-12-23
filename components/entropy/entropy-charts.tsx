@@ -205,8 +205,145 @@ const SHARE_PALETTE = [
   "#60A5FA",
   "#A78BFA",
   "#F472B6",
+  "#34D399",
   "#6E7687",
 ];
+
+function fmtSharePct(share: number): string {
+  if (!Number.isFinite(share) || share <= 0) return "0%";
+  if (share < 0.0005) return "<0.1%";
+  return fmtPct(share);
+}
+
+/**
+ * Interactive all-time on-chain scale strip using `onChainSequenceNumber`
+ * across all chains (> 0), sorted desc, top 6 + "Other". Clicking any segment
+ * or legend chip filters the dashboard to that chain.
+ */
+export function LifetimeChainScaleStrip({
+  rows,
+  selectedChainId,
+  onSelectChain,
+}: {
+  rows: EntropyChainRow[];
+  selectedChainId: number | null;
+  onSelectChain: (chainId: number | null) => void;
+}) {
+  const activeRows = rows
+    .filter((r) => r.onChainSequenceNumber > 0)
+    .sort((a, b) => b.onChainSequenceNumber - a.onChainSequenceNumber);
+  const totalOnChain = activeRows.reduce(
+    (sum, r) => sum + r.onChainSequenceNumber,
+    0,
+  );
+
+  if (totalOnChain <= 0) return null;
+
+  const top = activeRows.slice(0, 6);
+  const otherRows = activeRows.slice(6);
+  const otherTotal = otherRows.reduce(
+    (sum, r) => sum + r.onChainSequenceNumber,
+    0,
+  );
+
+  return (
+    <div className="min-w-0 max-w-full space-y-2.5 rounded-2xl border border-[rgba(232,236,244,0.08)] bg-[#151921] px-4 py-3.5 sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="font-data uppercase tracking-[0.16em] text-[#6E7687]">
+            All-time chain share
+          </span>
+          <span className="font-data tabular-nums text-[#F3F1EC]">
+            {fmtInt(totalOnChain)} total on-chain requests
+          </span>
+        </div>
+        {selectedChainId !== null ? (
+          <button
+            type="button"
+            onClick={() => onSelectChain(null)}
+            className="font-data text-[#F5D58E] transition-colors hover:text-[#FFE099]"
+          >
+            Show all
+          </button>
+        ) : null}
+      </div>
+
+      <div className="flex h-3 w-full min-w-0 overflow-hidden rounded-full bg-[#1B202A]">
+        {top.map((r, idx) => {
+          const share = r.onChainSequenceNumber / totalOnChain;
+          const isDimmed =
+            selectedChainId !== null && selectedChainId !== r.chainId;
+          return (
+            <button
+              key={r.chainId}
+              type="button"
+              onClick={() =>
+                onSelectChain(selectedChainId === r.chainId ? null : r.chainId)
+              }
+              title={`${r.name}${r.deprecated ? " (historical)" : ""}: ${fmtInt(r.onChainSequenceNumber)} requests (${fmtSharePct(share)}) — click to filter`}
+              aria-label={`Filter to ${r.name} (${fmtSharePct(share)} of all-time on-chain requests)`}
+              style={{
+                width: `${Math.max(1.2, share * 100)}%`,
+                backgroundColor: SHARE_PALETTE[idx % 6],
+                opacity: isDimmed ? 0.25 : 0.92,
+              }}
+              className="h-full transition-opacity hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#F3F1EC]"
+            />
+          );
+        })}
+        {otherTotal > 0 ? (
+          <div
+            title={`Other (${otherRows.length} chains): ${fmtInt(otherTotal)} requests (${fmtSharePct(otherTotal / totalOnChain)})`}
+            style={{
+              width: `${Math.max(1.2, (otherTotal / totalOnChain) * 100)}%`,
+              backgroundColor: SHARE_PALETTE[6],
+            }}
+            className="h-full opacity-75"
+          />
+        ) : null}
+      </div>
+
+      <div className="flex flex-wrap gap-x-3 gap-y-1.5 text-[11px] text-[#A6ADBC]">
+        {top.map((r, idx) => {
+          const share = r.onChainSequenceNumber / totalOnChain;
+          const active = selectedChainId === r.chainId;
+          return (
+            <button
+              key={r.chainId}
+              type="button"
+              onClick={() => onSelectChain(active ? null : r.chainId)}
+              title={`${fmtInt(r.onChainSequenceNumber)} on-chain requests${r.deprecated ? " (deprecated upstream)" : ""}`}
+              className={`font-data inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 tabular-nums transition-colors hover:text-[#F3F1EC] ${active ? "bg-[#E6B85C]/12 text-[#F5D58E]" : ""}`}
+            >
+              <span
+                className="h-2 w-2 shrink-0 rounded-full"
+                style={{ backgroundColor: SHARE_PALETTE[idx % 6] }}
+              />
+              <span>{r.name}</span>
+              <span className={active ? "text-[#F5D58E]" : "text-[#F3F1EC]"}>
+                {fmtSharePct(share)}
+              </span>
+            </button>
+          );
+        })}
+        {otherTotal > 0 ? (
+          <span
+            className="font-data inline-flex items-center gap-1.5 px-1 py-0.5 tabular-nums text-[#6E7687]"
+            title={otherRows
+              .map((r) => `${r.name}: ${fmtInt(r.onChainSequenceNumber)}`)
+              .join(" · ")}
+          >
+            <span
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{ backgroundColor: SHARE_PALETTE[6] }}
+            />
+            Other {fmtSharePct(otherTotal / totalOnChain)}
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
 
 /**
  * Interactive Chain Share bar + Protocol Version migration strip.
@@ -283,7 +420,7 @@ export function ChainShareAndVersionStrip({
               title={`Other chains: ${fmtInt(otherReqs)} reqs (${fmtPct(otherReqs / totalReq)})`}
               style={{
                 width: `${Math.max(1.5, (otherReqs / totalReq) * 100)}%`,
-                backgroundColor: SHARE_PALETTE[5],
+                backgroundColor: SHARE_PALETTE[6],
               }}
               className="h-full opacity-75"
             />
@@ -314,7 +451,7 @@ export function ChainShareAndVersionStrip({
             <span className="font-data inline-flex items-center gap-1.5 tabular-nums text-[#6E7687]">
               <span
                 className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: SHARE_PALETTE[5] }}
+                style={{ backgroundColor: SHARE_PALETTE[6] }}
               />
               Other {fmtPct(otherReqs / totalReq)}
             </span>
