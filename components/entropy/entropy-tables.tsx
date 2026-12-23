@@ -31,8 +31,8 @@ export const panelClass =
   "rounded-2xl border border-[rgba(232,236,244,0.08)] bg-[#151921] shadow-[0_20px_50px_rgba(4,6,10,0.3)]";
 
 const thClass =
-  "font-data whitespace-nowrap px-3 py-2.5 text-left text-[10px] font-medium uppercase tracking-[0.16em] text-[#6E7687]";
-const tdClass = "px-3 py-3 align-middle";
+  "font-data whitespace-nowrap px-2.5 py-2.5 text-left text-[10px] font-medium uppercase tracking-[0.16em] text-[#6E7687]";
+const tdClass = "px-2.5 py-3 align-middle";
 const externalLinkClass =
   "inline-flex shrink-0 items-center gap-1 rounded text-[#8CE6DD] underline decoration-[#4FD1C5]/35 underline-offset-2 transition-colors hover:text-[#4FD1C5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4FD1C5]";
 
@@ -91,7 +91,7 @@ const REQUEST_STATUS: Record<
 function VersionChips({ byVersion }: { byVersion: Record<string, number> }) {
   const v = versionBreakdown(byVersion);
   return (
-    <span className="font-data inline-flex items-center gap-1.5 text-[11px] tabular-nums text-[#A6ADBC]">
+    <span className="font-data inline-flex items-center gap-1.5 whitespace-nowrap text-[11px] tabular-nums text-[#A6ADBC]">
       <span title="Entropy V1 requests">V1 {fmtInt(v.v1)}</span>
       <span aria-hidden className="text-[#6E7687]">/</span>
       <span title="Entropy V2 requests">V2 {fmtInt(v.v2)}</span>
@@ -111,8 +111,8 @@ function TableShell({
   minWidth: string;
 }) {
   return (
-    <div className={cn(panelClass, "overflow-hidden")}>
-      <div className="overflow-x-auto">
+    <div className={cn(panelClass, "w-full min-w-0 max-w-full overflow-hidden")}>
+      <div className="relative w-full min-w-0 max-w-full overflow-x-auto">
         <table className={cn("w-full border-collapse text-sm", minWidth)}>
           {children}
         </table>
@@ -164,20 +164,20 @@ export function ChainBreakdownTable({
   };
 
   return (
-    <TableShell minWidth="min-w-[1180px]">
+    <TableShell minWidth="min-w-[860px]">
       <thead className="border-b border-[rgba(232,236,244,0.08)] bg-[#1B202A]/50">
         <tr>
           <th className={thClass}>Chain</th>
           <th className={thClass}>Status</th>
           <th className={cn(thClass, "text-right")}>Tracked</th>
           <th className={thClass}>Share</th>
-          <th className={cn(thClass, "text-right")}>On-chain all-time</th>
+          <th className={cn(thClass, "text-right")} title="Live cumulative on-chain provider sequence number">All-time</th>
           <th className={thClass}>V1 / V2 / V3+</th>
-          <th className={cn(thClass, "text-right")}>Callback ok</th>
-          <th className={cn(thClass, "text-right")}>Fees / DAO rev</th>
+          <th className={cn(thClass, "text-right")} title="Successful callbacks over revealed requests">CB ok</th>
+          <th className={cn(thClass, "text-right")} title="Total fees paid / Pyth DAO revenue">Fees / DAO</th>
           <th className={cn(thClass, "text-right")}>Latency</th>
           <th className={thClass}>Synced</th>
-          <th className={thClass}>
+          <th className={cn(thClass, "relative")}>
             <span className="sr-only">Explorer</span>
           </th>
         </tr>
@@ -226,11 +226,11 @@ export function ChainBreakdownTable({
                   {fmtInt(m.requests)}
                 </td>
                 <td className={tdClass}>
-                  <div className="flex items-center gap-2" title={`${(share * 100).toFixed(1)}% of tracked requests`}>
-                    <div className="h-1.5 w-20 overflow-hidden rounded-full bg-[#232936]">
+                  <div className="flex items-center gap-1.5" title={`${(share * 100).toFixed(1)}% of tracked requests`}>
+                    <div className="h-1.5 w-12 overflow-hidden rounded-full bg-[#232936]">
                       <div className="h-full rounded-full bg-[#E6B85C]" style={{ width: `${Math.max(share > 0 ? 3 : 0, share * 100)}%` }} />
                     </div>
-                    <span className="font-data w-10 text-[11px] tabular-nums text-[#A6ADBC]">{(share * 100).toFixed(0)}%</span>
+                    <span className="font-data w-8 text-[11px] tabular-nums text-[#A6ADBC]">{(share * 100).toFixed(0)}%</span>
                   </div>
                 </td>
                 <td className={cn(tdClass, "font-data text-right tabular-nums text-[#F3F1EC]")}>
@@ -271,16 +271,20 @@ export function ChainBreakdownTable({
                   {fmtRelative(row.lastSyncedAt, nowMs)}
                 </td>
                 <td className={tdClass}>
-                  <a
-                    href={row.explorerBaseUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={(e) => e.stopPropagation()}
-                    aria-label={`${row.name} block explorer`}
-                    className={externalLinkClass}
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                  </a>
+                  {row.explorerBaseUrl ? (
+                    <a
+                      href={row.explorerBaseUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      aria-label={`${row.name} block explorer`}
+                      className={externalLinkClass}
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                    </a>
+                  ) : (
+                    <span className="text-[#6E7687]" aria-label="No explorer configured">—</span>
+                  )}
                 </td>
               </tr>
             );
@@ -341,7 +345,7 @@ export function TopConsumersTable({
               <td className={tdClass}>
                 <div className="flex items-center gap-1.5">
                   <span className="font-data text-xs text-[#F3F1EC]" title={c.consumer}>{shortHex(c.consumer)}</span>
-                  <CopyHashButton value={c.consumer} label="consumer address" />
+                  <CopyHashButton value={c.consumer} toastMessage="Consumer address copied" />
                   <a
                     href={explorerAddressUrl(c.explorerBaseUrl, c.consumer)}
                     target="_blank"
@@ -426,7 +430,7 @@ export function LiveRequestTape({
         ) : null}
       </div>
 
-      <TableShell minWidth="min-w-[1040px]">
+      <TableShell minWidth="min-w-[860px]">
         <thead className="border-b border-[rgba(232,236,244,0.08)] bg-[#1B202A]/50">
           <tr>
             <th className={thClass}>Time</th>
@@ -472,13 +476,13 @@ export function LiveRequestTape({
                   <td className={tdClass}>
                     <div className="flex items-center gap-1.5">
                       <span className="font-data text-xs tabular-nums text-[#F3F1EC]">#{req.sequenceNumber}</span>
-                      <CopyHashButton value={req.sequenceNumber} label="sequence number" />
+                      <CopyHashButton value={req.sequenceNumber} toastMessage="Sequence number copied" />
                     </div>
                   </td>
                   <td className={tdClass}>
                     <div className="flex items-center gap-1.5">
                       <span className="font-data text-xs text-[#F3F1EC]" title={req.consumer}>{shortHex(req.consumer)}</span>
-                      <CopyHashButton value={req.consumer} label="consumer address" />
+                      <CopyHashButton value={req.consumer} toastMessage="Consumer address copied" />
                     </div>
                   </td>
                   <td className={cn(tdClass, "font-data whitespace-nowrap text-right text-xs tabular-nums text-[#A6ADBC]")}>
@@ -490,7 +494,7 @@ export function LiveRequestTape({
                     {req.feeUsd !== null ? fmtUsd(req.feeUsd) : "—"}
                   </td>
                   <td className={tdClass}>
-                    <div className="flex items-center gap-3 whitespace-nowrap text-xs">
+                    <div className="flex items-center gap-2 whitespace-nowrap text-xs">
                       <a
                         href={explorerTxUrl(req.explorerBaseUrl, req.requestTxHash)}
                         target="_blank"

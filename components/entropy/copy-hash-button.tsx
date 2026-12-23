@@ -60,7 +60,7 @@ export function CopyHashButton({
       aria-label={copied ? successMessage : idleAriaLabel}
       title={copied ? successMessage : idleAriaLabel}
       className={cn(
-        "inline-grid shrink-0 cursor-pointer place-items-center rounded-lg border border-[rgba(232,236,244,0.12)] bg-[#1B202A] text-[#A6ADBC] transition-colors hover:border-[#4FD1C5]/40 hover:bg-[#232936] hover:text-[#F3F1EC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4FD1C5]",
+        "relative inline-grid shrink-0 cursor-pointer place-items-center rounded-lg border border-[rgba(232,236,244,0.12)] bg-[#1B202A] text-[#A6ADBC] transition-colors hover:border-[#4FD1C5]/40 hover:bg-[#232936] hover:text-[#F3F1EC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4FD1C5]",
         label ? "h-8 px-2.5 text-xs font-medium" : "h-7 w-7",
         copied && "border-[#4FD1C5]/40 bg-[#4FD1C5]/12 text-[#8CE6DD]",
         className

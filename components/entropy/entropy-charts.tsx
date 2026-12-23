@@ -412,11 +412,11 @@ export function EntropyTimeSeriesChart({
           </div>
         </div>
       ) : (
-        <div className="h-[300px] w-full sm:h-[340px]">
+        <div className="h-[300px] w-full min-w-0 sm:h-[340px]">
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart
               data={points}
-              margin={{ top: 8, right: 4, bottom: 0, left: 0 }}
+              margin={{ top: 12, right: 8, bottom: 4, left: 0 }}
             >
               <CartesianGrid
                 stroke="rgba(232,236,244,0.06)"
@@ -432,6 +432,7 @@ export function EntropyTimeSeriesChart({
               />
               <YAxis
                 yAxisId="left"
+                domain={[0, "auto"]}
                 tick={axisTick}
                 tickLine={false}
                 axisLine={false}
@@ -448,6 +449,7 @@ export function EntropyTimeSeriesChart({
               <YAxis
                 yAxisId="right"
                 orientation="right"
+                domain={[0, "auto"]}
                 tick={axisTick}
                 tickLine={false}
                 axisLine={false}
@@ -460,28 +462,36 @@ export function EntropyTimeSeriesChart({
                 cursor={{ fill: "rgba(232,236,244,0.04)" }}
                 content={<EntropyChartTooltip metric={metric} daily={daily} />}
               />
-              {metric === "requests" ? (
-                <>
-                  <Bar yAxisId="left" dataKey="fulfilled" stackId="req" fill={TEAL} fillOpacity={0.85} />
-                  <Bar yAxisId="left" dataKey="callbackFailed" stackId="req" fill={ROSE} fillOpacity={0.9} />
-                  <Bar yAxisId="left" dataKey="unfulfilled" stackId="req" fill={SLATE} fillOpacity={0.8} />
-                  <Bar yAxisId="left" dataKey="pending" stackId="req" fill={MUTED} fillOpacity={0.8} />
-                  <Line yAxisId="right" type="monotone" dataKey="cumRequests" stroke={BRASS} strokeWidth={2} dot={false} />
-                </>
-              ) : null}
-              {metric === "fees" ? (
-                <>
-                  <Bar yAxisId="left" dataKey="providerFees" stackId="fees" fill={TEAL} fillOpacity={0.85} />
-                  <Bar yAxisId="left" dataKey="daoRevenue" stackId="fees" fill={BRASS} fillOpacity={0.9} />
-                  <Line yAxisId="right" type="monotone" dataKey="cumFees" stroke="#F3F1EC" strokeWidth={1.75} strokeDasharray="4 3" dot={false} />
-                </>
-              ) : null}
-              {metric === "latency" ? (
-                <>
-                  <Bar yAxisId="right" dataKey="requests" fill={TEAL} fillOpacity={0.3} />
-                  <Line yAxisId="left" type="monotone" dataKey="latency" stroke={BRASS} strokeWidth={2} dot={{ r: 2.5, fill: BRASS, strokeWidth: 0 }} connectNulls />
-                </>
-              ) : null}
+              {metric === "requests" && (
+                <Bar yAxisId="left" dataKey="fulfilled" stackId="req" fill={TEAL} fillOpacity={0.85} maxBarSize={48} barSize={points.length <= 3 ? 44 : undefined} isAnimationActive={false} />
+              )}
+              {metric === "requests" && (
+                <Bar yAxisId="left" dataKey="callbackFailed" stackId="req" fill={ROSE} fillOpacity={0.9} maxBarSize={48} barSize={points.length <= 3 ? 44 : undefined} isAnimationActive={false} />
+              )}
+              {metric === "requests" && (
+                <Bar yAxisId="left" dataKey="unfulfilled" stackId="req" fill={SLATE} fillOpacity={0.8} maxBarSize={48} barSize={points.length <= 3 ? 44 : undefined} isAnimationActive={false} />
+              )}
+              {metric === "requests" && (
+                <Bar yAxisId="left" dataKey="pending" stackId="req" fill={MUTED} fillOpacity={0.8} maxBarSize={48} barSize={points.length <= 3 ? 44 : undefined} isAnimationActive={false} />
+              )}
+              {metric === "requests" && (
+                <Line yAxisId="right" type="monotone" dataKey="cumRequests" stroke={BRASS} strokeWidth={2} dot={points.length <= 2 ? { r: 4, fill: BRASS, strokeWidth: 0 } : false} isAnimationActive={false} />
+              )}
+              {metric === "fees" && (
+                <Bar yAxisId="left" dataKey="providerFees" stackId="fees" fill={TEAL} fillOpacity={0.85} maxBarSize={48} barSize={points.length <= 3 ? 44 : undefined} isAnimationActive={false} />
+              )}
+              {metric === "fees" && (
+                <Bar yAxisId="left" dataKey="daoRevenue" stackId="fees" fill={BRASS} fillOpacity={0.9} maxBarSize={48} barSize={points.length <= 3 ? 44 : undefined} isAnimationActive={false} />
+              )}
+              {metric === "fees" && (
+                <Line yAxisId="right" type="monotone" dataKey="cumFees" stroke="#F3F1EC" strokeWidth={1.75} strokeDasharray="4 3" dot={points.length <= 2 ? { r: 4, fill: "#F3F1EC", strokeWidth: 0 } : false} isAnimationActive={false} />
+              )}
+              {metric === "latency" && (
+                <Bar yAxisId="right" dataKey="requests" fill={TEAL} fillOpacity={0.3} maxBarSize={48} barSize={points.length <= 3 ? 44 : undefined} isAnimationActive={false} />
+              )}
+              {metric === "latency" && (
+                <Line yAxisId="left" type="monotone" dataKey="latency" stroke={BRASS} strokeWidth={2} dot={{ r: points.length <= 2 ? 4 : 2.5, fill: BRASS, strokeWidth: 0 }} connectNulls isAnimationActive={false} />
+              )}
             </ComposedChart>
           </ResponsiveContainer>
         </div>

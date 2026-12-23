@@ -146,7 +146,7 @@ function KpiCard({
 function DashboardSkeleton() {
   return (
     <div className="space-y-6" aria-busy="true" aria-label="Loading Entropy data">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-6">
         {Array.from({ length: 6 }, (_, i) => (
           <div key={i} className={`${panelClass} h-[108px] animate-pulse`} />
         ))}
@@ -204,10 +204,16 @@ function InitializingCard({
             {rows.map((row) => (
               <li
                 key={row.chainId}
-                className="flex items-center gap-2 rounded-full border border-[rgba(232,236,244,0.1)] bg-[#101318]/70 py-1 pl-1 pr-3"
+                className="inline-flex max-w-full items-center gap-2 rounded-full border border-[rgba(232,236,244,0.1)] bg-[#101318]/70 py-1 pl-1 pr-3"
               >
-                <ChainBadge chainId={row.chainId} name={row.name} nativeSymbol={row.nativeSymbol} compact />
-                <span className="font-data text-[11px] tabular-nums text-[#F3F1EC]">
+                <ChainBadge
+                  chainId={row.chainId}
+                  name={row.name}
+                  nativeSymbol={row.nativeSymbol}
+                  compact
+                  className="border-none bg-transparent py-0 pl-0.5 pr-0"
+                />
+                <span className="font-data shrink-0 whitespace-nowrap text-[11px] tabular-nums text-[#F3F1EC]">
                   {fmtInt(row.onChainSequenceNumber)}
                 </span>
               </li>
@@ -415,7 +421,7 @@ function EntropyDashboardInner() {
   })();
 
   return (
-    <div className="space-y-8">
+    <div className="min-w-0 max-w-full space-y-8 overflow-x-clip">
       {/* Controls bar */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-3">
         <GrowthSegmentedControl
@@ -511,6 +517,15 @@ function EntropyDashboardInner() {
                     </span>{" "}
                     gas used
                   </>
+                ) : view.avgCallbackGasUsed !== null &&
+                  view.avgCallbackGasUsed !== undefined ? (
+                  <>
+                    {" "}·{" "}
+                    <span className="font-data tabular-nums text-[#F3F1EC]">
+                      {fmtInt(view.avgCallbackGasUsed)}
+                    </span>{" "}
+                    avg gas
+                  </>
                 ) : null}
               </span>
               <span aria-hidden className="hidden text-[#6E7687] sm:inline">·</span>
@@ -563,7 +578,7 @@ function EntropyDashboardInner() {
           title={selectedRow ? `${selectedRow.name} overview` : "Network overview"}
           description="Tracked figures cover the selected window from first indexed request; the on-chain counter is the provider's live cumulative sequence number."
         />
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-6">
           <KpiCard
             label="All-time on-chain"
             tone="brass"
@@ -624,6 +639,12 @@ function EntropyDashboardInner() {
                     <>
                       {" "}· <Gauge className="inline h-3 w-3 text-[#4FD1C5]" aria-hidden />{" "}
                       {fmtPct(view.avgCallbackGasEfficiency)} gas
+                    </>
+                  ) : view.avgCallbackGasUsed !== null &&
+                    view.avgCallbackGasUsed !== undefined ? (
+                    <>
+                      {" "}· <Gauge className="inline h-3 w-3 text-[#4FD1C5]" aria-hidden />{" "}
+                      {fmtInt(view.avgCallbackGasUsed)} gas
                     </>
                   ) : null}
                 </span>

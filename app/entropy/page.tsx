@@ -5,7 +5,7 @@ import { buildPageJsonLd } from "@/lib/seo";
 
 export default function EntropyPage() {
   return (
-    <div className="mx-auto w-full max-w-7xl space-y-8">
+    <div className="mx-auto w-full min-w-0 max-w-7xl space-y-8 overflow-x-clip">
       <JsonLd data={buildPageJsonLd("/entropy")} />
       <PageMasthead
         eyebrow="EVM / On-chain Randomness"

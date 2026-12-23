@@ -199,7 +199,7 @@ export function AppLayout({ children }: AppLayoutProps) {
           />
 
           <main
-            className={`min-h-0 min-w-0 flex-1 overflow-auto overflow-x-hidden bg-[#101318] ${isGrowthPage ? "p-4 sm:p-6 lg:p-8" : "flex flex-col"}`}
+            className={`relative min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-[#101318] ${isGrowthPage ? "p-4 sm:p-6 lg:p-8" : "flex flex-col"}`}
             style={{ backgroundImage: "var(--page-glow)" }}
           >
             {isLoading && (
@@ -214,8 +214,8 @@ export function AppLayout({ children }: AppLayoutProps) {
               </div>
             ) : (
               <>
-                <div className="w-full flex-1 p-4 sm:p-8 lg:p-12">
-                  <div className="mx-auto max-w-[1360px]">{children}</div>
+                <div className="w-full min-w-0 flex-1 p-4 sm:p-8 lg:p-12">
+                  <div className="mx-auto min-w-0 max-w-[1360px]">{children}</div>
                 </div>
                 <AppFooter className="mt-auto shadow-none" />
               </>
