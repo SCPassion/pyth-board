@@ -212,6 +212,76 @@ export function computeProviderEarnedDeltaWei(
 }
 
 /**
+ * Reconciles provider fees per provider so multi-provider ticks never bleed
+ * one provider's accrued delta into another provider's requests.
+ */
+export function reconcileRequestBatchByProvider(
+  requestBatch: Array<{
+    provider: string;
+    feeNative: number;
+    feeUsd: number;
+    daoFeeNative: number;
+    daoFeeUsd: number;
+    providerFeeUsd: number;
+  }>,
+  reconciledDeltaByProvider: Map<string, bigint>,
+  nativeDecimals: number,
+  nativeUsd: number,
+): void {
+  for (const [provKey, deltaWei] of reconciledDeltaByProvider.entries()) {
+    const provRequests = requestBatch.filter((r) => r.provider === provKey);
+    if (provRequests.length === 0) continue;
+    scaleRequestBatchProviderFees(
+      provRequests,
+      deltaWei,
+      nativeDecimals,
+      nativeUsd,
+    );
+  }
+}
+
+/**
+ * Sums `lastSequenceNumber` across all tracked providers; returns `null` when
+ * the combined sequence is 0 so callers preserve the previous baseline.
+ */
+export function sumProviderSequenceNumbers(
+  providers: Record<string, EntropyProviderState>,
+): number | null {
+  let summedSeq = 0n;
+  for (const p of Object.values(providers)) {
+    summedSeq += safeBigInt(p.lastSequenceNumber || "0");
+  }
+  return summedSeq > 0n ? Number(summedSeq) : null;
+}
+
+/**
+ * Computes exact DAO fee delta to emit on quiet caught-up ticks when on-chain
+ * `accruedPythFees` moved (including across `FeeWithdrawn` events).
+ */
+export function computeQuietDaoReconcileDeltaWei(params: {
+  prevAccruedPythWei: string | undefined;
+  currAccruedPythWei: string | undefined;
+  daoWithdrawalsWei: bigint;
+  prevPendingReconcileWei: bigint;
+  requestBatchLength: number;
+}): bigint {
+  if (!params.prevAccruedPythWei || !params.currAccruedPythWei) return 0n;
+  const exactDaoDeltaWei = computeProviderEarnedDeltaWei(
+    safeBigInt(params.prevAccruedPythWei),
+    safeBigInt(params.currAccruedPythWei),
+    params.daoWithdrawalsWei,
+  );
+  if (
+    params.prevPendingReconcileWei === 0n &&
+    params.requestBatchLength === 0 &&
+    exactDaoDeltaWei > 0n
+  ) {
+    return exactDaoDeltaWei;
+  }
+  return 0n;
+}
+
+/**
  * Collects unique non-empty price feed specs from active Convex `pythEntropyChains`
  * docs so dynamically added chains with new native tokens (e.g. AVAX/POL) price live.
  * Falls back to `getUniqueEntropyPriceFeeds()` only when no active chain has feeds.
@@ -776,6 +846,7 @@ async function syncOneChain(
       safeHead - scanResult.lastScannedBlock <= ARCHIVE_FREE_LAG_THRESHOLD;
 
     const providerWithdrawals = new Map<string, bigint>();
+    let daoWithdrawalsWei = 0n;
     for (const wd of withdrawalEvents) {
       if (wd.withdrawalType === "provider" && wd.provider) {
         const pk = wd.provider.toLowerCase();
@@ -783,6 +854,8 @@ async function syncOneChain(
           pk,
           (providerWithdrawals.get(pk) ?? 0n) + safeBigInt(wd.amountWei),
         );
+      } else if (wd.withdrawalType === "pyth") {
+        daoWithdrawalsWei += safeBigInt(wd.amountWei);
       }
     }
 
@@ -799,6 +872,8 @@ async function syncOneChain(
       bucketTime: number;
       totalFeesNativeDelta?: number;
       totalFeesUsdDelta?: number;
+      daoRevenueNativeDelta?: number;
+      daoRevenueUsdDelta?: number;
       providerFeesUsdDelta?: number;
     }> = [];
 
@@ -842,6 +917,27 @@ async function syncOneChain(
       ]);
       if (accruedRaw) {
         nextLastAccruedPythFeesWei = decodeUint128Result(accruedRaw);
+        const quietDaoDeltaWei = computeQuietDaoReconcileDeltaWei({
+          prevAccruedPythWei: chain.lastAccruedPythFeesWei,
+          currAccruedPythWei: nextLastAccruedPythFeesWei,
+          daoWithdrawalsWei,
+          prevPendingReconcileWei,
+          requestBatchLength: requestBatch.length,
+        });
+        if (quietDaoDeltaWei > 0n) {
+          const daoDeltaNative = weiToNative(
+            quietDaoDeltaWei,
+            chain.nativeDecimals,
+          );
+          const daoDeltaUsd = daoDeltaNative * nativeUsd;
+          rollupAdjustments.push({
+            bucketTime: endBlockTimestamp * 1000,
+            totalFeesNativeDelta: daoDeltaNative,
+            totalFeesUsdDelta: daoDeltaUsd,
+            daoRevenueNativeDelta: daoDeltaNative,
+            daoRevenueUsdDelta: daoDeltaUsd,
+          });
+        }
       }
       if (pythFeeRaw) {
         nextLastPythFeeWei = decodeUint128Result(pythFeeRaw);
@@ -849,6 +945,7 @@ async function syncOneChain(
       }
 
       let exactTotalProviderDeltaWei = 0n;
+      const reconciledDeltaByProvider = new Map<string, bigint>();
       let anyProviderReconciled = false;
 
       if (callPlan.readProviderInfo || callPlan.readFeeV2) {
@@ -902,11 +999,13 @@ async function syncOneChain(
             const prevAccrued = safeBigInt(prevState.lastAccruedFeesWei);
             const currAccrued = safeBigInt(info.accruedFeesInWei);
             const withdrawn = providerWithdrawals.get(provKey) ?? 0n;
-            exactTotalProviderDeltaWei += computeProviderEarnedDeltaWei(
+            const provDeltaWei = computeProviderEarnedDeltaWei(
               prevAccrued,
               currAccrued,
               withdrawn,
             );
+            exactTotalProviderDeltaWei += provDeltaWei;
+            reconciledDeltaByProvider.set(provKey, provDeltaWei);
             anyProviderReconciled = true;
 
             // Sequence-Number Gap Canary (skip when recovering from a deep catch-up tick)
@@ -928,10 +1027,6 @@ async function syncOneChain(
             }
           }
 
-          if (provKey === defaultProvKey) {
-            nextOnChainSeq = Number(info.sequenceNumber);
-          }
-
           providers[provKey] = {
             lastAccruedFeesWei: info.accruedFeesInWei,
             lastSequenceNumber: info.sequenceNumber,
@@ -944,15 +1039,20 @@ async function syncOneChain(
                   )
                 : (prevState?.feeConfigWei ?? info.feeInWei),
           };
+
+          const summedSeq = sumProviderSequenceNumbers(providers);
+          if (summedSeq !== null) {
+            nextOnChainSeq = summedSeq;
+          }
         }
       }
 
       if (anyProviderReconciled) {
         if (prevPendingReconcileWei === 0n && requestBatch.length > 0) {
-          // Exact single-tick reconciliation directly onto requests & consumers (no dust, no drift).
-          scaleRequestBatchProviderFees(
+          // Exact single-tick per-provider reconciliation directly onto requests & consumers.
+          reconcileRequestBatchByProvider(
             requestBatch,
-            exactTotalProviderDeltaWei,
+            reconciledDeltaByProvider,
             chain.nativeDecimals,
             nativeUsd,
           );

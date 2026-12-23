@@ -3,7 +3,12 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import schema from "../convex/schema";
 import { api, internal } from "../convex/_generated/api";
-import { DAY_MS, HOUR_MS, makeEntropyDedupKey } from "../convex/pythEntropy";
+import {
+  DAY_MS,
+  HOUR_MS,
+  makeEntropyDedupKey,
+  weiStringToNative,
+} from "../convex/pythEntropy";
 import {
   EVM_CHAINS_URL,
   REGISTRY_URL,
@@ -11,10 +16,13 @@ import {
   resolveRegistryChanges,
 } from "../convex/pythEntropyPrune";
 import {
+  computeQuietDaoReconcileDeltaWei,
   planCaughtUpEthCalls,
+  reconcileRequestBatchByProvider,
   resolveEventTimestamps,
   scaleRequestBatchProviderFees,
   shouldCheckSequenceGap,
+  sumProviderSequenceNumbers,
 } from "../convex/pythEntropySync";
 import { DEFAULT_ENTROPY_CHAINS, DEFAULT_ENTROPY_PROVIDER } from "../lib/entropy";
 
@@ -1050,5 +1058,516 @@ describe("pythEntropy backend", () => {
     const status = await t.query(api.pythEntropy.getChainsStatus, {});
     const base = status.chains.find((c) => c.chainId === BASE_CHAIN_ID)!;
     expect(base.lastRpcSource).toBe("drpc");
+  });
+
+  it("sweeps SLA pending requests oldest-first so >10m rows are not starved beyond MAX_PENDING_SCAN", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    await t.run(async (ctx) => {
+      // 3 old pending rows (>10m SLA) that would be missed under desc order + take(500).
+      for (let i = 0; i < 3; i++) {
+        await ctx.db.insert("pythEntropyPendingRequests", {
+          dedupKey: `old-${i}`,
+          chainId: BASE_CHAIN_ID,
+          provider: PROVIDER_LOWER,
+          consumer: CONSUMER_A,
+          sequenceNumber: String(i + 1),
+          protocolVersion: "v2",
+          requestTxHash: `0xold${i}`,
+          requestBlock: 100 + i,
+          requestTime: BASE_NOW - 20 * 60_000 + i * 1000,
+          gasLimit: 100_000,
+          feeUsd: 0.1,
+          markedUnfulfilled: false,
+        });
+      }
+      // 505 newer pending rows (<10m SLA).
+      for (let i = 0; i < 505; i++) {
+        await ctx.db.insert("pythEntropyPendingRequests", {
+          dedupKey: `fresh-${i}`,
+          chainId: BASE_CHAIN_ID,
+          provider: PROVIDER_LOWER,
+          consumer: CONSUMER_A,
+          sequenceNumber: String(1000 + i),
+          protocolVersion: "v2",
+          requestTxHash: `0xfresh${i}`,
+          requestBlock: 1000 + i,
+          requestTime: BASE_NOW - 60_000 + i,
+          gasLimit: 100_000,
+          feeUsd: 0.1,
+          markedUnfulfilled: false,
+        });
+      }
+    });
+
+    await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+      now: BASE_NOW,
+      windows: ["24h"],
+    });
+
+    const oldFlags = await t.run(async (ctx) => {
+      const results = [];
+      for (let i = 0; i < 3; i++) {
+        const doc = await ctx.db
+          .query("pythEntropyPendingRequests")
+          .withIndex("by_dedupKey", (q) => q.eq("dedupKey", `old-${i}`))
+          .unique();
+        results.push(Boolean(doc?.markedUnfulfilled));
+      }
+      return results;
+    });
+    expect(oldFlags).toEqual([true, true, true]);
+  });
+
+  it("tightens top-consumer windows and deduplicates uniqueConsumers across chains", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    // CONSUMER_A active on both Base and ApeChain today (same day).
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: BASE_CHAIN_ID,
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + HOUR_MS,
+      requests: [
+        makeRequest({
+          chainId: BASE_CHAIN_ID,
+          seq: "1",
+          consumer: CONSUMER_A,
+          requestTime: BASE_NOW - HOUR_MS,
+          reveal: { callbackFailed: false },
+        }),
+        // 2 days ago: excluded from 24h window (daysBack=1), included in 7d (daysBack=6).
+        makeRequest({
+          chainId: BASE_CHAIN_ID,
+          seq: "2",
+          consumer: CONSUMER_B,
+          requestTime: BASE_NOW - 2 * DAY_MS,
+          reveal: { callbackFailed: false },
+        }),
+      ],
+      orphanReveals: [],
+    });
+
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: APE_CHAIN_ID,
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + HOUR_MS,
+      requests: [
+        makeRequest({
+          chainId: APE_CHAIN_ID,
+          seq: "1",
+          consumer: CONSUMER_A,
+          requestTime: BASE_NOW - HOUR_MS,
+          reveal: { callbackFailed: false },
+        }),
+      ],
+      orphanReveals: [],
+    });
+
+    await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+      now: BASE_NOW,
+      windows: ["24h", "7d"],
+      refreshConsumers: true,
+    });
+
+    const summary24h = await t.query(api.pythEntropy.getSummary, {
+      window: "24h",
+    });
+    expect(summary24h!.topConsumers).toHaveLength(2);
+    expect(summary24h!.totals.uniqueConsumers).toBe(1);
+    expect(summary24h!.totals.uniqueConsumersCapped).toBe(false);
+
+    const summary7d = await t.query(api.pythEntropy.getSummary, {
+      window: "7d",
+    });
+    expect(summary7d!.totals.uniqueConsumers).toBe(2);
+  });
+
+  it("reconciles multi-provider fees independently, sums provider sequences, and tracks DAO FeeWithdrawn deltas", () => {
+    const provA = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const provB = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const provNew = "0xcccccccccccccccccccccccccccccccccccccccc";
+
+    const batch = [
+      makeRequest({
+        seq: "1",
+        provider: provA,
+        daoFeeNative: 0.0001,
+        daoFeeUsd: 0.2,
+        providerFeeUsd: 0.1,
+        feeNative: 0.00015,
+        feeUsd: 0.3,
+      }),
+      makeRequest({
+        seq: "2",
+        provider: provB,
+        daoFeeNative: 0.0001,
+        daoFeeUsd: 0.2,
+        providerFeeUsd: 0.5,
+        feeNative: 0.00035,
+        feeUsd: 0.7,
+      }),
+      makeRequest({
+        seq: "3",
+        provider: provNew,
+        daoFeeNative: 0.0001,
+        daoFeeUsd: 0.2,
+        providerFeeUsd: 0.9,
+        feeNative: 0.00055,
+        feeUsd: 1.1,
+      }),
+    ];
+
+    const reconciled = new Map<string, bigint>([
+      [provA, 1_000_000_000_000_000n], // 0.001 ETH * $2000 = $2.00
+      [provB, 2_000_000_000_000_000n], // 0.002 ETH * $2000 = $4.00
+    ]);
+    reconcileRequestBatchByProvider(batch, reconciled, 18, 2_000);
+
+    expect(batch[0].providerFeeUsd).toBeCloseTo(2.0, 8);
+    expect(batch[0].feeUsd).toBeCloseTo(2.2, 8);
+    expect(batch[1].providerFeeUsd).toBeCloseTo(4.0, 8);
+    expect(batch[1].feeUsd).toBeCloseTo(4.2, 8);
+    // Un-reconciled provider without prevState stays untouched.
+    expect(batch[2].providerFeeUsd).toBeCloseTo(0.9, 8);
+    expect(batch[2].feeUsd).toBeCloseTo(1.1, 8);
+
+    // Multi-provider sequence sum.
+    expect(
+      sumProviderSequenceNumbers({
+        [provA]: { lastAccruedFeesWei: "0", lastSequenceNumber: "1200" },
+        [provB]: { lastAccruedFeesWei: "0", lastSequenceNumber: "345" },
+      }),
+    ).toBe(1545);
+    expect(
+      sumProviderSequenceNumbers({
+        [provA]: { lastAccruedFeesWei: "0", lastSequenceNumber: "0" },
+      }),
+    ).toBeNull();
+
+    // DAO FeeWithdrawn reconciliation on quiet caught-up tick.
+    expect(
+      computeQuietDaoReconcileDeltaWei({
+        prevAccruedPythWei: "1000",
+        currAccruedPythWei: "300",
+        daoWithdrawalsWei: 900n, // earned = 300 - 1000 + 900 = 200
+        prevPendingReconcileWei: 0n,
+        requestBatchLength: 0,
+      }),
+    ).toBe(200n);
+    expect(
+      computeQuietDaoReconcileDeltaWei({
+        prevAccruedPythWei: "1000",
+        currAccruedPythWei: "1500",
+        daoWithdrawalsWei: 0n,
+        prevPendingReconcileWei: 0n,
+        requestBatchLength: 1, // not quiet
+      }),
+    ).toBe(0n);
+    expect(
+      computeQuietDaoReconcileDeltaWei({
+        prevAccruedPythWei: undefined,
+        currAccruedPythWei: "1500",
+        daoWithdrawalsWei: 0n,
+        prevPendingReconcileWei: 0n,
+        requestBatchLength: 0,
+      }),
+    ).toBe(0n);
+  });
+
+  it("discovers new contract addresses on known chains and deactivates deprecated chains", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    const baseBefore = await t.query(internal.pythEntropy.getChainByChainId, {
+      chainId: BASE_CHAIN_ID,
+    });
+    const existingAddr = baseBefore!.contractAddresses[0];
+    const newAddr = "0x3333333333333333333333333333333333333333";
+
+    const changes = resolveRegistryChanges(
+      [
+        {
+          chain: "base",
+          address: existingAddr.toLowerCase(), // already tracked (different case)
+          type: "EvmEntropyContract",
+        },
+        {
+          chain: "base",
+          address: newAddr,
+          type: "EvmEntropyContract",
+        },
+        {
+          chain: "base",
+          address: newAddr.toLowerCase(), // duplicate in payload
+          type: "EvmEntropyContract",
+        },
+        {
+          chain: "apechain_mainnet",
+          address: "0x36825bf3Fbdf5a29E2d5148bfe7Dcf7B5639e320",
+          deprecated: true,
+          type: "EvmEntropyContract",
+        },
+      ],
+      [
+        {
+          chainId: BASE_CHAIN_ID,
+          slug: "base",
+          entropyExplorerChainName: "base",
+          contractAddresses: [existingAddr],
+        },
+        {
+          chainId: APE_CHAIN_ID,
+          slug: "apechain",
+          entropyExplorerChainName: "apechain",
+          contractAddresses: ["0x36825bf3Fbdf5a29E2d5148bfe7Dcf7B5639e320"],
+        },
+      ],
+    );
+    expect(changes.newContractAddresses).toEqual([
+      { chainId: BASE_CHAIN_ID, address: newAddr },
+    ]);
+    expect(changes.deprecatedChainIds).toEqual([APE_CHAIN_ID]);
+
+    const applied = await t.mutation(
+      internal.pythEntropyPrune.applyRegistryCheckResult,
+      {
+        checkedAt: BASE_NOW,
+        discovered: [],
+        deprecatedChainIds: changes.deprecatedChainIds,
+        newContractAddresses: changes.newContractAddresses,
+      },
+    );
+    expect(applied).toEqual({ insertedDiscovered: 0, markedDeprecated: 1 });
+
+    const baseAfter = await t.query(internal.pythEntropy.getChainByChainId, {
+      chainId: BASE_CHAIN_ID,
+    });
+    expect(baseAfter!.contractAddresses).toEqual([existingAddr, newAddr]);
+
+    const apeAfter = await t.query(internal.pythEntropy.getChainByChainId, {
+      chainId: APE_CHAIN_ID,
+    });
+    expect(apeAfter!.deprecated).toBe(true);
+    expect(apeAfter!.active).toBe(false);
+    expect(apeAfter!.status).toBe("deprecated_upstream");
+  });
+
+  it("supports consumer filter in getRecentRequests with expanded scan cap", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    await t.run(async (ctx) => {
+      // Old request by CONSUMER_B, buried beneath 20 newer CONSUMER_A requests.
+      await ctx.db.insert("pythEntropyRecentRequests", {
+        dedupKey: "target-b",
+        chainId: BASE_CHAIN_ID,
+        provider: PROVIDER_LOWER,
+        consumer: CONSUMER_B,
+        sequenceNumber: "1",
+        protocolVersion: "v2",
+        status: "fulfilled",
+        requestTxHash: "0xtargetb",
+        requestBlock: 1,
+        requestTime: BASE_NOW - 100_000,
+        revealTxHash: "0xrevb",
+        revealBlock: 2,
+        revealTime: BASE_NOW - 98_000,
+        latencySeconds: 2,
+        gasLimit: 100_000,
+        callbackGasUsed: 40_000,
+        feeUsd: 0.2,
+      });
+      for (let i = 0; i < 20; i++) {
+        await ctx.db.insert("pythEntropyRecentRequests", {
+          dedupKey: `noise-${i}`,
+          chainId: BASE_CHAIN_ID,
+          provider: PROVIDER_LOWER,
+          consumer: CONSUMER_A,
+          sequenceNumber: String(100 + i),
+          protocolVersion: "v2",
+          status: "fulfilled",
+          requestTxHash: `0xnoise${i}`,
+          requestBlock: 100 + i,
+          requestTime: BASE_NOW - 50_000 + i * 1000,
+          revealTxHash: `0xrevnoise${i}`,
+          revealBlock: 101 + i,
+          revealTime: BASE_NOW - 49_000 + i * 1000,
+          latencySeconds: 1,
+          gasLimit: 100_000,
+          callbackGasUsed: 40_000,
+          feeUsd: 0.2,
+        });
+      }
+    });
+
+    const filtered = await t.query(api.pythEntropy.getRecentRequests, {
+      consumer: CONSUMER_B.toUpperCase(),
+      limit: 5,
+    });
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0].dedupKey).toBe("target-b");
+  });
+
+  it("enriches summary with weiStringToNative fees, accrued totals, settledFulfillmentRate, all-chain seq, and daoContext", async () => {
+    expect(weiStringToNative(undefined, 18)).toBeNull();
+    expect(weiStringToNative("", 18)).toBeNull();
+    expect(weiStringToNative("not-a-bigint", 18)).toBeNull();
+    expect(weiStringToNative("0", 18)).toBe(0);
+    expect(weiStringToNative("250000000000000000", 18)).toBeCloseTo(0.25, 10);
+    expect(weiStringToNative("1500000", 6)).toBeCloseTo(1.5, 10);
+
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    const provB = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    await t.run(async (ctx) => {
+      const syncState = await ctx.db
+        .query("pythEntropySyncState")
+        .withIndex("by_key", (q) => q.eq("key", "main"))
+        .unique();
+      const prices = JSON.stringify({
+        ETH: { usd: 2000, source: "hermes", updatedAt: BASE_NOW },
+      });
+      if (syncState) {
+        await ctx.db.patch(syncState._id, { nativePricesUsdJson: prices });
+      } else {
+        await ctx.db.insert("pythEntropySyncState", {
+          key: "main",
+          nativePricesUsdJson: prices,
+        });
+      }
+
+      const base = await ctx.db
+        .query("pythEntropyChains")
+        .withIndex("by_chainId", (q) => q.eq("chainId", BASE_CHAIN_ID))
+        .unique();
+      await ctx.db.patch(base!._id, {
+        onChainSequenceNumber: 1000,
+        lastPythFeeWei: "100000000000000", // 0.0001 ETH = $0.20
+        lastAccruedPythFeesWei: "500000000000000000", // 0.5 ETH = $1000
+        lastRpcSource: "drpc",
+        providersJson: JSON.stringify({
+          [PROVIDER_LOWER]: {
+            lastAccruedFeesWei: "250000000000000000", // 0.25 ETH = $500
+            lastSequenceNumber: "700",
+            feeConfigWei: "150000000000000", // 0.00015 ETH = $0.30
+          },
+          [provB]: {
+            lastAccruedFeesWei: "750000000000000000", // 0.75 ETH = $1500
+            lastSequenceNumber: "300",
+          },
+        }),
+      });
+
+      // Deprecated chain (Abstract 2741) with historical sequence number.
+      const abstractChain = await ctx.db
+        .query("pythEntropyChains")
+        .withIndex("by_chainId", (q) => q.eq("chainId", 2741))
+        .unique();
+      await ctx.db.patch(abstractChain!._id, {
+        onChainSequenceNumber: 250,
+      });
+
+      // Populate daoContext tables (pythProReports + pythBuybackSnapshots fallback).
+      await ctx.db.insert("pythProReports", {
+        topicId: 42,
+        title: "Report November 2026",
+        slug: "report-nov-2026",
+        url: "https://forum.pyth.network/t/report-nov-2026/42",
+        authorUsername: "dao",
+        createdAtMs: BASE_NOW - DAY_MS,
+        lastPostedAtMs: BASE_NOW - DAY_MS,
+        highestPostNumber: 1,
+        reportPeriodLabel: "Nov 2026",
+        monthlyRevenueRows: [],
+        cumulativeRevenueRows: [],
+        legacySummaryRows: [],
+        monthlyDaoShareUsd: 125_000,
+        rawCooked: "",
+        syncedAtMs: BASE_NOW,
+      });
+      await ctx.db.insert("pythBuybackSnapshots", {
+        timestampMs: BASE_NOW - 60_000,
+        minuteBucketMs: BASE_NOW - 60_000,
+        totalUsdcSpent: 1000,
+        totalPythBought: 5000,
+        avgBuyPriceUsd: 0.2,
+      });
+    });
+
+    // 1 fulfilled, 1 unfulfilled (>10m SLA), 1 in-flight pending (<10m SLA).
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: BASE_CHAIN_ID,
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + HOUR_MS,
+      requests: [
+        makeRequest({
+          seq: "1",
+          requestTime: BASE_NOW - 60_000,
+          reveal: { callbackFailed: false },
+        }),
+        makeRequest({
+          seq: "2",
+          requestTime: BASE_NOW - 20 * 60_000,
+        }),
+        makeRequest({
+          seq: "3",
+          requestTime: BASE_NOW - 2 * 60_000,
+        }),
+      ],
+      orphanReveals: [],
+    });
+
+    await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+      now: BASE_NOW,
+      windows: ["24h"],
+    });
+
+    const summary = await t.query(api.pythEntropy.getSummary, {
+      window: "24h",
+    });
+    expect(summary!.totals.allTimeOnChainRequests).toBe(1000);
+    expect(summary!.totals.allTimeOnChainRequestsAllChains).toBe(1250);
+    expect(summary!.totals.totalAccruedPythFeesUsd).toBeCloseTo(1000, 6);
+    expect(summary!.totals.totalAccruedProviderFeesUsd).toBeCloseTo(2000, 6);
+    // inFlightPending = 2 - 1 = 1; settledDenom = max(1, 3 - 1) = 2; settledFulfillmentRate = 1/2 = 0.5
+    expect(summary!.totals.settledFulfillmentRate).toBeCloseTo(0.5, 6);
+    expect(summary!.daoContext).toEqual({
+      latestReportPeriodLabel: "Nov 2026",
+      latestReportMonthlyDaoUsd: 125_000,
+      latestReportUrl: "https://forum.pyth.network/t/report-nov-2026/42",
+      pythPriceUsd: 0.2,
+    });
+
+    const base = summary!.chains.find((c) => c.chainId === BASE_CHAIN_ID)!;
+    expect(base.lastRpcSource).toBe("drpc");
+    expect(base.revealDelayBlocks).toBeGreaterThanOrEqual(0);
+    expect(base.currentPythFeeNative).toBeCloseTo(0.0001, 10);
+    expect(base.currentPythFeeUsd).toBeCloseTo(0.2, 6);
+    expect(base.currentProviderFeeNative).toBeCloseTo(0.00015, 10);
+    expect(base.currentProviderFeeUsd).toBeCloseTo(0.3, 6);
+    expect(base.currentTotalFeeNative).toBeCloseTo(0.00025, 10);
+    expect(base.currentTotalFeeUsd).toBeCloseTo(0.5, 6);
+    expect(base.accruedPythFeesNative).toBeCloseTo(0.5, 10);
+    expect(base.accruedPythFeesUsd).toBeCloseTo(1000, 6);
+    expect(base.accruedProviderFeesNative).toBeCloseTo(1.0, 10);
+    expect(base.accruedProviderFeesUsd).toBeCloseTo(2000, 6);
+
+    const ape = summary!.chains.find((c) => c.chainId === APE_CHAIN_ID)!;
+    expect(ape.accruedProviderFeesNative).toBeNull();
+    expect(ape.accruedProviderFeesUsd).toBeNull();
+    expect(ape.currentTotalFeeUsd).toBeNull();
   });
 });

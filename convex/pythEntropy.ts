@@ -88,6 +88,16 @@ export interface EntropySummaryResponse {
     uniqueConsumers: number;
     uniqueConsumersCapped?: boolean;
     allTimeOnChainRequests: number;
+    allTimeOnChainRequestsAllChains: number;
+    totalAccruedPythFeesUsd: number;
+    totalAccruedProviderFeesUsd: number;
+    settledFulfillmentRate: number | null;
+  };
+  daoContext?: {
+    latestReportPeriodLabel: string | null;
+    latestReportMonthlyDaoUsd: number | null;
+    latestReportUrl: string | null;
+    pythPriceUsd: number | null;
   };
   syncMeta?: {
     syncEnabled: boolean;
@@ -134,6 +144,18 @@ export interface EntropySummaryResponse {
       upgradeDetectedAt: number | null;
       latestImplementation: string | null;
       sequenceGapDetected: boolean;
+      revealDelayBlocks: number;
+      lastRpcSource: "drpc" | "public" | null;
+      currentPythFeeNative: number | null;
+      currentPythFeeUsd: number | null;
+      currentProviderFeeNative: number | null;
+      currentProviderFeeUsd: number | null;
+      currentTotalFeeNative: number | null;
+      currentTotalFeeUsd: number | null;
+      accruedPythFeesNative: number | null;
+      accruedPythFeesUsd: number | null;
+      accruedProviderFeesNative: number | null;
+      accruedProviderFeesUsd: number | null;
       explorerBaseUrl: string;
       entropyExplorerChainName: string;
     }
@@ -244,6 +266,36 @@ export function getEntropyTapeMode(): EntropyTapeMode {
 
 export function isEntropySyncEnabledEnv(): boolean {
   return process.env.PYTH_ENTROPY_SYNC_ENABLED === "true";
+}
+
+export function weiStringToNative(
+  raw: string | undefined,
+  decimals: number,
+): number | null {
+  if (raw === undefined) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  let wei: bigint;
+  try {
+    wei = BigInt(trimmed);
+  } catch {
+    return null;
+  }
+  if (wei === 0n) return 0;
+  const negative = wei < 0n;
+  const abs = negative ? -wei : wei;
+  const safeDecimals = Math.max(0, Math.floor(decimals));
+  const base = 10n ** BigInt(safeDecimals);
+  const whole = abs / base;
+  const frac = abs % base;
+  const num =
+    safeDecimals === 0
+      ? Number(whole.toString())
+      : Number(
+          `${whole.toString()}.${frac.toString().padStart(safeDecimals, "0").slice(0, 12)}`,
+        );
+  if (!Number.isFinite(num)) return null;
+  return negative ? -num : num;
 }
 
 export function makeEntropyDedupKey(
@@ -786,6 +838,7 @@ export const getRecentRequests = query({
         v.literal("unfulfilled"),
       ),
     ),
+    consumer: v.optional(v.string()),
     limit: v.optional(v.number()),
   },
   handler: async (ctx, args): Promise<EntropyRecentRequestItem[]> => {
@@ -795,11 +848,15 @@ export const getRecentRequests = query({
     );
     const statusFilter = args.status ?? "all";
     const chainIdFilter = args.chainId;
+    const consumerFilter = args.consumer?.trim().toLowerCase() || undefined;
 
     let rows;
     if (chainIdFilter !== undefined) {
-      const scanCap =
-        statusFilter !== "all" ? Math.min(300, limit * 4) : limit;
+      const scanCap = consumerFilter
+        ? Math.min(400, limit * 8)
+        : statusFilter !== "all"
+          ? Math.min(300, limit * 4)
+          : limit;
       const fetched = await ctx.db
         .query("pythEntropyRecentRequests")
         .withIndex("by_chainId_and_requestTime", (q) =>
@@ -807,24 +864,41 @@ export const getRecentRequests = query({
         )
         .order("desc")
         .take(scanCap);
-      rows =
-        statusFilter === "all"
-          ? fetched
-          : fetched.filter((r) => r.status === statusFilter).slice(0, limit);
+      rows = fetched
+        .filter((r) => {
+          if (statusFilter !== "all" && r.status !== statusFilter) return false;
+          if (consumerFilter && r.consumer.toLowerCase() !== consumerFilter) {
+            return false;
+          }
+          return true;
+        })
+        .slice(0, limit);
     } else if (statusFilter !== "all") {
-      rows = await ctx.db
+      const scanCap = consumerFilter ? Math.min(400, limit * 8) : limit;
+      const fetched = await ctx.db
         .query("pythEntropyRecentRequests")
         .withIndex("by_status_and_requestTime", (q) =>
           q.eq("status", statusFilter),
         )
         .order("desc")
-        .take(limit);
+        .take(scanCap);
+      rows = consumerFilter
+        ? fetched
+            .filter((r) => r.consumer.toLowerCase() === consumerFilter)
+            .slice(0, limit)
+        : fetched;
     } else {
-      rows = await ctx.db
+      const scanCap = consumerFilter ? Math.min(400, limit * 8) : limit;
+      const fetched = await ctx.db
         .query("pythEntropyRecentRequests")
         .withIndex("by_requestTime")
         .order("desc")
-        .take(limit);
+        .take(scanCap);
+      rows = consumerFilter
+        ? fetched
+            .filter((r) => r.consumer.toLowerCase() === consumerFilter)
+            .slice(0, limit)
+        : fetched;
     }
 
     const chains = await ctx.db
@@ -1683,11 +1757,11 @@ export const rebuildSummaryCache = internalMutation({
     chains.sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name));
     const chainById = new Map(chains.map((c) => [c.chainId, c]));
 
-    // Sweep bounded pending requests to count pending per chain and flag >10m SLA unfulfilled.
+    // Sweep bounded pending requests oldest-first to count pending per chain and flag >10m SLA unfulfilled.
     const pendingRows = await ctx.db
       .query("pythEntropyPendingRequests")
       .withIndex("by_requestTime")
-      .order("desc")
+      .order("asc")
       .take(MAX_PENDING_SCAN);
     const pendingByChain = new Map<string, number>();
     const slaHourlyDeltas = new Map<number, Record<string, EntropyRollupBucket>>();
@@ -1729,7 +1803,9 @@ export const rebuildSummaryCache = internalMutation({
     let trackedSince: number | null = null;
     let activeChains = 0;
     let allTimeOnChainRequests = 0;
+    let allTimeOnChainRequestsAllChains = 0;
     for (const c of chains) {
+      allTimeOnChainRequestsAllChains += c.onChainSequenceNumber;
       if (c.active) {
         activeChains += 1;
         allTimeOnChainRequests += c.onChainSequenceNumber;
@@ -1740,6 +1816,53 @@ export const rebuildSummaryCache = internalMutation({
       ) {
         trackedSince = c.trackedSince;
       }
+    }
+
+    const nativePricesUsd = parseNativePricesJson(syncState.nativePricesUsdJson);
+    let daoContext: EntropySummaryResponse["daoContext"];
+    try {
+      const [latestReport, dexState] = await Promise.all([
+        ctx.db
+          .query("pythProReports")
+          .withIndex("by_createdAtMs")
+          .order("desc")
+          .first(),
+        ctx.db
+          .query("pythDexSyncState")
+          .withIndex("by_key", (q) => q.eq("key", "main"))
+          .first(),
+      ]);
+      let pythPriceUsd: number | null = null;
+      const dexPrice = dexState?.latestPriceUsd ?? dexState?.lastGoodPythPrice;
+      if (
+        typeof dexPrice === "number" &&
+        Number.isFinite(dexPrice) &&
+        dexPrice > 0
+      ) {
+        pythPriceUsd = dexPrice;
+      } else {
+        const latestBuyback = await ctx.db
+          .query("pythBuybackSnapshots")
+          .withIndex("by_timestampMs")
+          .order("desc")
+          .first();
+        const buybackPrice = latestBuyback?.avgBuyPriceUsd;
+        if (
+          typeof buybackPrice === "number" &&
+          Number.isFinite(buybackPrice) &&
+          buybackPrice > 0
+        ) {
+          pythPriceUsd = buybackPrice;
+        }
+      }
+      daoContext = {
+        latestReportPeriodLabel: latestReport?.reportPeriodLabel ?? null,
+        latestReportMonthlyDaoUsd: latestReport?.monthlyDaoShareUsd ?? null,
+        latestReportUrl: latestReport?.url ?? null,
+        pythPriceUsd,
+      };
+    } catch {
+      daoContext = undefined;
     }
 
     const shouldRefreshConsumers = args.refreshConsumers !== false;
@@ -1807,13 +1930,13 @@ export const rebuildSummaryCache = internalMutation({
         };
       }
 
-      const daysBack = window === "24h" ? 2 : window === "7d" ? 8 : 31;
+      const daysBack = window === "24h" ? 1 : window === "7d" ? 6 : 29;
       const startDay = dayStart(now - daysBack * DAY_MS);
       const rows = await ctx.db
         .query("pythEntropyConsumerDailyBuckets")
         .withIndex("by_dayStart", (q) => q.gte("dayStart", startDay))
         .order("desc")
-        .take(500);
+        .take(1500);
 
       const aggMap = new Map<
         string,
@@ -1851,8 +1974,9 @@ export const rebuildSummaryCache = internalMutation({
         .slice(0, MAX_TOP_CONSUMERS);
 
       return {
-        uniqueConsumers: aggMap.size,
-        uniqueConsumersCapped: rows.length >= 500,
+        uniqueConsumers: new Set([...aggMap.values()].map((v) => v.consumer))
+          .size,
+        uniqueConsumersCapped: rows.length >= 1500,
         topConsumers: sorted.map((d) => {
           const chain = chainById.get(d.chainId);
           return {
@@ -1982,39 +2106,99 @@ export const rebuildSummaryCache = internalMutation({
       const totalMetrics = bucketToMetrics(totalsBucket);
       const resolvedCount =
         totalMetrics.fulfilled + totalMetrics.callbackFailed;
+      const inFlightPending = Math.max(
+        0,
+        pendingTotal - totalMetrics.unfulfilled,
+      );
+      const settledDenom = Math.max(
+        resolvedCount,
+        totalMetrics.requests - inFlightPending,
+      );
+      const settledFulfillmentRate =
+        settledDenom > 0 ? resolvedCount / settledDenom : null;
       const { topConsumers, uniqueConsumers, uniqueConsumersCapped } =
         await loadTopConsumersForWindow(window);
 
-      const payload: EntropySummaryResponse = {
-        window,
-        computedAt: now,
-        trackedSince,
-        tapeMode,
-        syncMeta: {
-          syncEnabled: isEntropySyncEnabledEnv(),
-          lastGlobalSyncAt: syncState.lastGlobalSyncAt ?? null,
-          lastRegistryCheckAt: syncState.lastRegistryCheckAt ?? null,
-          nativePricesUsd: parseNativePricesJson(syncState.nativePricesUsdJson),
-        },
-        totals: {
-          ...totalMetrics,
-          pending: pendingTotal,
-          fulfillmentRate:
-            totalMetrics.requests > 0
-              ? resolvedCount / totalMetrics.requests
-              : null,
-          callbackSuccessRate:
-            resolvedCount > 0 ? totalMetrics.fulfilled / resolvedCount : null,
-          activeChains,
-          uniqueConsumers,
-          uniqueConsumersCapped,
-          allTimeOnChainRequests,
-        },
-        series,
-        chains: chains.map((c) => {
+      const chainSummaries: EntropySummaryResponse["chains"] = chains.map(
+        (c) => {
           const ck = String(c.chainId);
           const agg = chainTotalsMap.get(ck) ?? emptyRollupBucket();
           const metrics = bucketToMetrics(agg);
+          const providers = parseProvidersJson(c.providersJson);
+          const nativePriceRaw = nativePricesUsd[c.nativeSymbol]?.usd;
+          const nativePriceUsd =
+            typeof nativePriceRaw === "number" &&
+            Number.isFinite(nativePriceRaw) &&
+            nativePriceRaw > 0
+              ? nativePriceRaw
+              : null;
+
+          const currentPythFeeNative = weiStringToNative(
+            c.lastPythFeeWei,
+            c.nativeDecimals,
+          );
+          const currentPythFeeUsd =
+            currentPythFeeNative !== null && nativePriceUsd !== null
+              ? currentPythFeeNative * nativePriceUsd
+              : null;
+
+          const defaultProvFeeWei =
+            providers[c.defaultProvider.toLowerCase()]?.feeConfigWei;
+          const currentProviderFeeNative = weiStringToNative(
+            defaultProvFeeWei,
+            c.nativeDecimals,
+          );
+          const currentProviderFeeUsd =
+            currentProviderFeeNative !== null && nativePriceUsd !== null
+              ? currentProviderFeeNative * nativePriceUsd
+              : null;
+
+          const currentTotalFeeNative =
+            currentPythFeeNative !== null || currentProviderFeeNative !== null
+              ? (currentPythFeeNative ?? 0) + (currentProviderFeeNative ?? 0)
+              : null;
+          const currentTotalFeeUsd =
+            currentTotalFeeNative !== null && nativePriceUsd !== null
+              ? currentTotalFeeNative * nativePriceUsd
+              : null;
+
+          const accruedPythFeesNative = weiStringToNative(
+            c.lastAccruedPythFeesWei,
+            c.nativeDecimals,
+          );
+          const accruedPythFeesUsd =
+            accruedPythFeesNative !== null && nativePriceUsd !== null
+              ? accruedPythFeesNative * nativePriceUsd
+              : null;
+
+          const providerValues = Object.values(providers);
+          let accruedProviderFeesWei = 0n;
+          let hasAnyProviderAccrued = false;
+          for (const p of providerValues) {
+            if (
+              p?.lastAccruedFeesWei !== undefined &&
+              p.lastAccruedFeesWei.trim() !== ""
+            ) {
+              try {
+                accruedProviderFeesWei += BigInt(p.lastAccruedFeesWei.trim());
+                hasAnyProviderAccrued = true;
+              } catch {
+                // ignore malformed provider accrued fee string
+              }
+            }
+          }
+          const accruedProviderFeesNative =
+            providerValues.length > 0 && hasAnyProviderAccrued
+              ? weiStringToNative(
+                  accruedProviderFeesWei.toString(),
+                  c.nativeDecimals,
+                )
+              : null;
+          const accruedProviderFeesUsd =
+            accruedProviderFeesNative !== null && nativePriceUsd !== null
+              ? accruedProviderFeesNative * nativePriceUsd
+              : null;
+
           return {
             ...metrics,
             chainId: c.chainId,
@@ -2036,10 +2220,67 @@ export const rebuildSummaryCache = internalMutation({
             upgradeDetectedAt: c.upgradeDetectedAt ?? null,
             latestImplementation: c.latestImplementation ?? null,
             sequenceGapDetected: Boolean(c.sequenceGapDetected),
+            revealDelayBlocks: c.revealDelayBlocks,
+            lastRpcSource: c.lastRpcSource ?? null,
+            currentPythFeeNative,
+            currentPythFeeUsd,
+            currentProviderFeeNative,
+            currentProviderFeeUsd,
+            currentTotalFeeNative,
+            currentTotalFeeUsd,
+            accruedPythFeesNative,
+            accruedPythFeesUsd,
+            accruedProviderFeesNative,
+            accruedProviderFeesUsd,
             explorerBaseUrl: c.explorerBaseUrl,
             entropyExplorerChainName: c.entropyExplorerChainName,
           };
-        }),
+        },
+      );
+
+      let totalAccruedPythFeesUsd = 0;
+      let totalAccruedProviderFeesUsd = 0;
+      for (const ch of chainSummaries) {
+        if (ch.accruedPythFeesUsd !== null) {
+          totalAccruedPythFeesUsd += ch.accruedPythFeesUsd;
+        }
+        if (ch.accruedProviderFeesUsd !== null) {
+          totalAccruedProviderFeesUsd += ch.accruedProviderFeesUsd;
+        }
+      }
+
+      const payload: EntropySummaryResponse = {
+        window,
+        computedAt: now,
+        trackedSince,
+        tapeMode,
+        syncMeta: {
+          syncEnabled: isEntropySyncEnabledEnv(),
+          lastGlobalSyncAt: syncState.lastGlobalSyncAt ?? null,
+          lastRegistryCheckAt: syncState.lastRegistryCheckAt ?? null,
+          nativePricesUsd,
+        },
+        ...(daoContext ? { daoContext } : {}),
+        totals: {
+          ...totalMetrics,
+          pending: pendingTotal,
+          fulfillmentRate:
+            totalMetrics.requests > 0
+              ? resolvedCount / totalMetrics.requests
+              : null,
+          callbackSuccessRate:
+            resolvedCount > 0 ? totalMetrics.fulfilled / resolvedCount : null,
+          activeChains,
+          uniqueConsumers,
+          uniqueConsumersCapped,
+          allTimeOnChainRequests,
+          allTimeOnChainRequestsAllChains,
+          totalAccruedPythFeesUsd,
+          totalAccruedProviderFeesUsd,
+          settledFulfillmentRate,
+        },
+        series,
+        chains: chainSummaries,
         topConsumers,
       };
 
