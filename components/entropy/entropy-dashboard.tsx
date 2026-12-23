@@ -731,12 +731,12 @@ function EntropyDashboardInner() {
             }
           />
           <KpiCard
-            label="Ecosystem footprint"
+            label={selectedRow ? "Active dApps" : "Active chains · dApps"}
             tone="teal"
             value={
               selectedRow
-                ? `${consumersLabel} dApps`
-                : `${fmtInt(summary.totals.activeChains)} chains · ${consumersLabel} dApps`
+                ? consumersLabel
+                : `${fmtInt(summary.totals.activeChains)} · ${consumersLabel}`
             }
             sub={
               topConsumerShare !== null
