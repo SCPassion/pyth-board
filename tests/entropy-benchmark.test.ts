@@ -47,6 +47,7 @@ import {
   decodeProviderInfoV2,
   decodeUint128,
   evaluateBenchmarkExitCode,
+  isLogRangeLimitError,
   readUint,
   redactErrorText,
 } from "../scripts/benchmark-entropy.mjs";
@@ -558,6 +559,52 @@ describe("benchmark script helper unit tests", () => {
         parityError: "Registry HTTP 503",
       }).exitCode,
     ).toBe(1);
+
+    // Log decodeErrors on active chain => exit 1
+    expect(
+      evaluateBenchmarkExitCode({
+        chainResults: [{ ...okActive, decodeErrors: 2 }],
+      }).exitCode,
+    ).toBe(1);
+
+    // Malformed V2 topic & truncated 128-510 char V1 data increment decodeErrors without polluting validTimestamps
+    const badStats = analyzeEntropyLogs([
+      {
+        address: "0x6E7D74FA7d5c90FEF9F0512987605a6d546181Bb",
+        topics: [BENCH_EVENT_TOPICS.V2_REQUESTED], // missing indexed topics
+        data: "0x",
+        blockTimestamp: "0x67000000",
+      },
+      {
+        address: "0x6E7D74FA7d5c90FEF9F0512987605a6d546181Bb",
+        topics: [BENCH_EVENT_TOPICS.V1_REQUESTED],
+        data: "0x" + "0".repeat(256), // 128..510 hex chars => truncated V1 tuple
+        blockTimestamp: "0x67000001",
+      },
+    ]);
+    expect(badStats.entropyLogs).toBe(2);
+    expect(badStats.decodeErrors).toBe(2);
+    expect(badStats.validTimestamps).toBe(0);
+    expect(badStats.uniqueRequests).toBe(0);
+
+    // isLogRangeLimitError matches HTTP 413 and HTTP 400 -32602 range errors, rejects 429 / rate limits
+    const err413 = Object.assign(new Error("HTTP 413"), { status: 413 });
+    const err400Range = Object.assign(
+      new Error("HTTP 400 RPC -32602: Block range too large"),
+      { status: 400, code: -32602 },
+    );
+    const err429 = Object.assign(
+      new Error("HTTP 429 RPC -32005: Rate limit exceeded"),
+      { status: 429, code: -32005 },
+    );
+    const errCuLimit = Object.assign(
+      new Error("RPC -32005: Compute units limit exceeded"),
+      { code: -32005 },
+    );
+    expect(isLogRangeLimitError(err413)).toBe(true);
+    expect(isLogRangeLimitError(err400Range)).toBe(true);
+    expect(isLogRangeLimitError(err429)).toBe(false);
+    expect(isLogRangeLimitError(errCuLimit)).toBe(false);
   });
 });
 
@@ -1076,8 +1123,6 @@ describe("entropy extensibility & benchmark drills", () => {
         });
       }
 
-      // Check tape retention for Base (26 fulfilled in latest 24h + 30 older daily + 3 monthly = 59 fulfilled, 2 callback_failed)
-      // Wait: recent tape only keeps rows within RECENT_REQUEST_RETENTION (3d) OR whatever applyChainSyncBatch accepts!
       // Verify exact callback_failed retention and lean vs full fulfilled count on Base:
       const baseRecentRows = await t.run(async (ctx) =>
         ctx.db

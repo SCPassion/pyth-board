@@ -257,11 +257,23 @@ const REVEAL_TOPIC_SET = new Set([
   EVENT_TOPICS.V2_REVEALED,
 ]);
 
+const RATE_LIMIT_MESSAGE_RE =
+  /rate.?limit|compute units|too many requests|quota|throttl/i;
+
 const LOG_RANGE_LIMIT_RE =
-  /range|limit|too large|too many|max(?:imum)?\s*block|exceed|-32602|-32005|block\s*window|query\s*returned\s*more/i;
+  /block range|range is too large|too many results|more than \d+ blocks|ranges? over \d+ blocks|not supported on free plan|exceed maximum block|exceeds max|maximum allowed is \d+|query returned more than|max.*range|upgrade your subscription|payload too large|invalid params|response size|block\s*window/i;
+
+export function isLogRangeLimitError(err) {
+  const status = err && typeof err === "object" ? err.status : undefined;
+  if (status === 429) return false;
+  if (status === 413) return true;
+  const message = err instanceof Error ? err.message : String(err ?? "");
+  if (RATE_LIMIT_MESSAGE_RE.test(message)) return false;
+  return LOG_RANGE_LIMIT_RE.test(message);
+}
 
 const TIMEOUT_MS = 12_000;
-const MIN_LOG_PROBE_SPAN = 100;
+const MIN_LOG_PROBE_SPAN = 50;
 
 function strip0x(hex) {
   return hex.startsWith("0x") || hex.startsWith("0X") ? hex.slice(2) : hex;
@@ -402,9 +414,6 @@ export function analyzeEntropyLogs(logs) {
     if (!isReq && !isRev) continue;
 
     entropyLogs += 1;
-    if (isValidPositiveBlockTimestamp(log.blockTimestamp)) {
-      validTimestamps += 1;
-    }
 
     try {
       const contractAddress =
@@ -431,16 +440,20 @@ export function analyzeEntropyLogs(logs) {
         }
         sequenceNumber = BigInt(seqTopic).toString();
       } else {
-        // V1_REQUESTED, V1_REVEALED, V1_REVEALED_WITH_CALLBACK start with V1 request tuple in data.
+        // V1_REQUESTED, V1_REVEALED, V1_REVEALED_WITH_CALLBACK start with 8-word V1 request tuple in data (512 hex chars).
         if (typeof log.data !== "string" || !/^0x[0-9a-fA-F]*$/.test(log.data)) {
           throw new Error("Invalid log data");
         }
         const data = strip0x(log.data);
-        if (data.length < 128) {
+        if (data.length < 512) {
           throw new Error("Truncated V1 tuple data");
         }
         provider = readAddressFromTopicOrWord(data.slice(0, 64));
         sequenceNumber = readUint(data, 1).toString();
+      }
+
+      if (isValidPositiveBlockTimestamp(log.blockTimestamp)) {
+        validTimestamps += 1;
       }
 
       const key = `${contractAddress}:${provider}:${sequenceNumber}`;
@@ -603,7 +616,7 @@ export function computeRegistryParity(contractsRaw, evmChainsRaw, chains = CHAIN
 
 /**
  * @param {object} [input]
- * @param {Array<{name: string, chainId?: number, deprecated?: boolean, bestRpc: string, feeInvariant: string, logError?: string, error?: string}>} [input.chainResults]
+ * @param {Array<{name: string, chainId?: number, deprecated?: boolean, bestRpc: string, feeInvariant: string, decodeErrors?: number, logError?: string, error?: string}>} [input.chainResults]
  * @param {Array<{symbol: string, llamaCoinId: string, price: string}>} [input.prices]
  * @param {string} [input.priceError]
  * @param {{totalEntries?: number, discovered?: string[], deprecatedIds?: number[]} | null} [input.parity]
@@ -627,6 +640,9 @@ export function evaluateBenchmarkExitCode({
     }
     if (r.feeInvariant !== "OK") {
       failures.push(`${r.name}: feeInvariant=${r.feeInvariant}`);
+    }
+    if (r.decodeErrors > 0) {
+      failures.push(`${r.name}: decodeErrors=${r.decodeErrors}`);
     }
     if (r.logError) {
       failures.push(`${r.name}: logError=${redactErrorText(r.logError)}`);
@@ -669,13 +685,42 @@ async function rpcPost(endpoint, method, params) {
   });
   const latencyMs = Math.round(performance.now() - start);
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
+    let detail = "";
+    let rpcCode;
+    try {
+      const raw = (await res.text()).trim();
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === "object" && parsed.error && typeof parsed.error === "object") {
+            rpcCode = parsed.error.code;
+            detail = `RPC ${rpcCode}: ${parsed.error.message}`;
+          }
+        } catch {
+          // Fall through to plain-text snippet
+        }
+        if (!detail) {
+          const collapsed = raw.replace(/\s+/g, " ");
+          detail = collapsed.length > 200 ? `${collapsed.slice(0, 200)}...` : collapsed;
+        }
+      }
+    } catch {
+      // ignore body read errors
+    }
+    const err = new Error(
+      redactErrorText(detail ? `HTTP ${res.status} ${detail}` : `HTTP ${res.status}`),
+    );
+    err.status = res.status;
+    if (rpcCode !== undefined) err.code = rpcCode;
+    throw err;
   }
   const json = await res.json();
   if (json.error) {
-    throw new Error(
+    const err = new Error(
       redactErrorText(`RPC ${json.error.code}: ${json.error.message}`),
     );
+    err.code = json.error.code;
+    throw err;
   }
   return { result: json.result, latencyMs };
 }
@@ -732,6 +777,7 @@ async function probeChain(chain) {
     seq: "—",
     feeInvariant: "—",
     blockTs: "—",
+    decodeErrors: 0,
     note: "",
     logError: "",
     error: "",
@@ -825,6 +871,7 @@ async function probeChain(chain) {
         ]);
         const stats = analyzeEntropyLogs(logsRes.result);
         out.logsLatencyMs = `${logsRes.latencyMs}ms`;
+        out.decodeErrors = stats.decodeErrors;
         if (stats.entropyLogs === 0) {
           out.blockTs = `0 logs (${span}b, ${logsRes.latencyMs}ms)`;
         } else {
@@ -836,14 +883,19 @@ async function probeChain(chain) {
             stats.rawReveals !== stats.uniqueReveals
               ? `${stats.uniqueReveals}/${stats.rawReveals}`
               : `${stats.uniqueReveals}`;
-          out.blockTs = `req:${reqLabel} rev:${revLabel} ts:${stats.validTimestamps}/${stats.entropyLogs} (${span}b, ${logsRes.latencyMs}ms)`;
+          const errSuffix =
+            stats.decodeErrors > 0 ? ` decodeErr:${stats.decodeErrors}` : "";
+          out.blockTs = `req:${reqLabel} rev:${revLabel} ts:${stats.validTimestamps}/${stats.entropyLogs}${errSuffix} (${span}b, ${logsRes.latencyMs}ms)`;
+        }
+        if (stats.decodeErrors > 0) {
+          out.logError = `${stats.decodeErrors} Entropy log decode error(s)`;
         }
         lastLogErr = null;
         logsSucceeded = true;
         break;
       } catch (err) {
         lastLogErr = err;
-        if (LOG_RANGE_LIMIT_RE.test(err.message) && span > MIN_LOG_PROBE_SPAN) {
+        if (isLogRangeLimitError(err) && span > MIN_LOG_PROBE_SPAN) {
           span = Math.max(MIN_LOG_PROBE_SPAN, Math.floor(span / 2));
           continue;
         }
@@ -924,11 +976,12 @@ async function main() {
       `| ${r.name} | ${r.chainId} | ${r.tier} | \`${r.bestRpc}\` | ${r.latencyMs} | ${r.latestBlock} | ${r.seq} | ${r.feeInvariant} | ${r.blockTs} |`,
     );
   }
-  const notes = chainResults.filter((r) => r.error || r.note);
+  const notes = chainResults.filter((r) => r.error || r.logError || r.note);
   if (notes.length > 0) {
     console.log("\nNotes:");
     for (const n of notes) {
       if (n.error) console.log(`- ${n.name}: ${redactErrorText(n.error)}`);
+      if (n.logError) console.log(`- ${n.name}: ${redactErrorText(n.logError)}`);
       if (n.note) console.log(`- ${n.name}: ${redactErrorText(n.note)}`);
     }
   }
