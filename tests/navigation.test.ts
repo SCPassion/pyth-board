@@ -15,6 +15,7 @@ describe("sidebar navigation", () => {
 
     expect(entropyIndex).toBeGreaterThan(-1);
     expect(navItems[entropyIndex]?.label).toBe("Entropy");
+    expect(navItems[entropyIndex]?.badge).toBe("Beta");
     expect(entropyIndex).toBe(activityIndex + 1);
     expect(entropyIndex).toBe(aboutIndex - 1);
   });
