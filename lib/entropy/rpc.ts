@@ -49,7 +49,46 @@ function isRateLimitJsonRpcError(error: unknown): boolean {
 }
 
 const CHUNK_LIMIT_MESSAGE_RE =
-  /block range|range is too large|too many results|more than \d+ blocks|exceed maximum block|exceeds max|maximum allowed is \d+|query returned more than|max.*range|limit exceeded|upgrade your subscription|413|payload too large|timed out|timeout|aborted|invalid params|response size/i;
+  /block range|range is too large|too many results|more than \d+ blocks|ranges? over \d+ blocks|not supported on free plan|exceed maximum block|exceeds max|maximum allowed is \d+|query returned more than|max.*range|limit exceeded|upgrade your subscription|413|payload too large|timed out|timeout|aborted|invalid params|response size/i;
+
+const MAX_ERROR_BODY_SNIPPET = 200;
+
+interface ParsedHttpRpcError {
+  rpcError?: JsonRpcErrorLike;
+  snippet?: string;
+}
+
+async function parseHttpErrorResponse(
+  response: Response,
+): Promise<ParsedHttpRpcError> {
+  try {
+    const raw = await response.text();
+    const trimmed = raw.trim();
+    if (!trimmed) return {};
+    try {
+      const json = JSON.parse(trimmed) as { error?: unknown };
+      if (
+        json &&
+        typeof json === "object" &&
+        json.error &&
+        typeof json.error === "object"
+      ) {
+        return { rpcError: json.error as JsonRpcErrorLike };
+      }
+    } catch {
+      // Fall through to plain-text snippet for non-JSON error bodies.
+    }
+    const collapsed = trimmed.replace(/\s+/g, " ");
+    return {
+      snippet:
+        collapsed.length > MAX_ERROR_BODY_SNIPPET
+          ? `${collapsed.slice(0, MAX_ERROR_BODY_SNIPPET)}...`
+          : collapsed,
+    };
+  } catch {
+    return {};
+  }
+}
 
 function isRetryableJsonRpcError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
@@ -65,11 +104,21 @@ function isRetryableJsonRpcError(error: unknown): boolean {
 }
 
 function isChunkLimitError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
   if (error instanceof EvmRpcError) {
     if (error.status === 413) return true;
-    if (error.code === -32602 || error.code === -32005) return true;
+    // HTTP 403 auth/archive errors (e.g. PublicNode "-32602 Archive requests require a personal token")
+    // must fail over unless the message explicitly reports a chunk/range limit.
+    if (error.status === 403) return CHUNK_LIMIT_MESSAGE_RE.test(message);
+    if (error.code === -32602) return true;
+    // Some RPCs (e.g. HyperEVM) overload -32005 for pure rate limits; fail over instead of halving.
+    if (
+      error.code === -32005 &&
+      !(isRateLimitMessage(message) && !CHUNK_LIMIT_MESSAGE_RE.test(message))
+    ) {
+      return true;
+    }
   }
-  const message = error instanceof Error ? error.message : String(error);
   return CHUNK_LIMIT_MESSAGE_RE.test(message);
 }
 
@@ -113,7 +162,16 @@ export async function postEvmRpcJson<T = unknown>(
       });
 
       if (!response.ok) {
-        if (isRetryableStatus(response.status) && attempt < maxRetries) {
+        const parsed = await parseHttpErrorResponse(response);
+        const rpcError = parsed.rpcError;
+        const isChunkLimitBody =
+          rpcError !== undefined &&
+          CHUNK_LIMIT_MESSAGE_RE.test(String(rpcError.message ?? ""));
+        if (
+          !isChunkLimitBody &&
+          isRetryableStatus(response.status) &&
+          attempt < maxRetries
+        ) {
           const delay = computeBackoffMs(
             attempt,
             response.headers.get("retry-after"),
@@ -122,7 +180,17 @@ export async function postEvmRpcJson<T = unknown>(
           await pause(delay);
           continue;
         }
-        throw new EvmRpcError(`EVM RPC HTTP ${response.status}`, {
+        if (rpcError) {
+          const codeLabel =
+            rpcError.code !== undefined ? String(rpcError.code) : "unknown";
+          const messageText = String(rpcError.message ?? "unknown");
+          throw new EvmRpcError(
+            `EVM RPC HTTP ${response.status} (${codeLabel}): ${messageText}`,
+            { status: response.status, code: rpcError.code },
+          );
+        }
+        const suffix = parsed.snippet ? `: ${parsed.snippet}` : "";
+        throw new EvmRpcError(`EVM RPC HTTP ${response.status}${suffix}`, {
           status: response.status,
         });
       }
@@ -145,14 +213,8 @@ export async function postEvmRpcJson<T = unknown>(
       return json.result as T;
     } catch (error) {
       if (error instanceof EvmRpcError) {
-        const nonRetryableHttp4xx =
-          error.status !== undefined &&
-          error.status >= 400 &&
-          error.status < 500 &&
-          error.status !== 429;
-        if (nonRetryableHttp4xx || error.code !== undefined) {
-          throw error;
-        }
+        // Retry decisions for EvmRpcError already happened before throwing.
+        throw error;
       }
 
       const message = error instanceof Error ? error.message : String(error);

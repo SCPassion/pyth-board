@@ -151,7 +151,7 @@ const CHAINS = [
     tier: 2,
     contract: "0x0708325268dF9F66270F1401206434524814508b",
     finalityLagBlocks: 20,
-    defaultChunkSize: 2000,
+    defaultChunkSize: 1000,
     publicRpcUrls: ["https://rpc.soneium.org", "https://soneium.drpc.org"],
     nativeSymbol: "ETH",
     llamaCoinId: "coingecko:ethereum",
@@ -182,8 +182,8 @@ const CHAINS = [
     finalityLagBlocks: 20,
     defaultChunkSize: 2000,
     publicRpcUrls: [
-      "https://rpc-gel.inkonchain.com",
       "https://rpc-qnd.inkonchain.com",
+      "https://rpc-gel.inkonchain.com",
     ],
     nativeSymbol: "ETH",
     llamaCoinId: "coingecko:ethereum",

@@ -226,7 +226,8 @@ export const DEFAULT_ENTROPY_CHAINS: EntropyChainConfig[] = [
     contractAddresses: ["0x0708325268dF9F66270F1401206434524814508b"],
     defaultProvider: DEFAULT_ENTROPY_PROVIDER,
     finalityLagBlocks: 20,
-    defaultChunkSize: 2000,
+    // Public rpc.soneium.org caps eth_getLogs at 1,000 blocks (HTTP 400 -32602).
+    defaultChunkSize: 1000,
     minChunkSize: 100,
     maxChunksPerTick: DEFAULT_MAX_CHUNKS_PER_TICK,
     drpcSlug: "soneium",
@@ -283,8 +284,8 @@ export const DEFAULT_ENTROPY_CHAINS: EntropyChainConfig[] = [
     maxChunksPerTick: DEFAULT_MAX_CHUNKS_PER_TICK,
     drpcSlug: "ink",
     publicRpcUrls: [
-      "https://rpc-gel.inkonchain.com",
       "https://rpc-qnd.inkonchain.com",
+      "https://rpc-gel.inkonchain.com",
     ],
     explorerBaseUrl: "https://explorer.inkonchain.com",
     nativeSymbol: "ETH",

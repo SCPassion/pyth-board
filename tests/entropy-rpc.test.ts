@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   ethCall,
+  EvmRpcError,
   fetchEntropyPrices,
   fetchLogsAdaptive,
   getBlockHeader,
+  getEntropyChainById,
   getLatestBlockNumber,
   parseHermesPrice,
   postEvmRpcJson,
@@ -75,6 +77,75 @@ describe("postEvmRpcJson and RPC helpers", () => {
         maxRetries: 0,
       }),
     ).toBe("0x01");
+  });
+
+  it("parses JSON-RPC error code/message from HTTP 400 and includes plain-text snippet", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            jsonrpc: "2.0",
+            id: 1,
+            error: { code: -32602, message: "block range greater than 1000 max" },
+          },
+          400,
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response("Bad Request:   " + "x".repeat(250), { status: 400 }),
+      );
+
+    await expect(
+      postEvmRpcJson(
+        "https://rpc.soneium.org",
+        { jsonrpc: "2.0", id: 1, method: "eth_getLogs", params: [{}] },
+        fetcher,
+        { maxRetries: 3, baseDelayMs: 1 },
+      ),
+    ).rejects.toMatchObject({
+      name: "EvmRpcError",
+      status: 400,
+      code: -32602,
+      message: "EVM RPC HTTP 400 (-32602): block range greater than 1000 max",
+    });
+
+    await expect(
+      postEvmRpcJson(
+        "https://rpc.example",
+        { jsonrpc: "2.0", id: 1, method: "eth_getLogs", params: [{}] },
+        fetcher,
+        { maxRetries: 0, baseDelayMs: 1 },
+      ),
+    ).rejects.toThrow(/EVM RPC HTTP 400: Bad Request: x+\.\.\.$/);
+
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not retry HTTP 500 responses with a chunk-limit JSON-RPC body", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      jsonResponse(
+        { jsonrpc: "2.0", id: 1, error: { message: "block range too large" } },
+        500,
+      ),
+    );
+
+    let caught: unknown;
+    try {
+      await postEvmRpcJson(
+        "https://rpc.example",
+        { jsonrpc: "2.0", id: 1, method: "eth_getLogs", params: [{}] },
+        fetcher,
+        { maxRetries: 3, baseDelayMs: 1 },
+      );
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(EvmRpcError);
+    expect((caught as EvmRpcError).status).toBe(500);
+    expect((caught as EvmRpcError).message).toContain("block range too large");
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -290,6 +361,158 @@ describe("fetchLogsAdaptive", () => {
     expect(res.chunksUsed).toBe(0);
     expect(res.lastScannedBlock).toBe(199);
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("halves chunk size on HTTP 400 JSON-RPC -32602 (Soneium/Ink)", async () => {
+    const seenRanges: Array<[number, number]> = [];
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        params: [{ fromBlock: string; toBlock: string }];
+      };
+      const from = parseInt(body.params[0].fromBlock, 16);
+      const to = parseInt(body.params[0].toBlock, 16);
+      seenRanges.push([from, to]);
+      if (to - from + 1 > 1000) {
+        return jsonResponse(
+          {
+            jsonrpc: "2.0",
+            error: { code: -32602, message: "block range greater than 1000 max" },
+            id: 1,
+          },
+          400,
+        );
+      }
+      return jsonResponse({ jsonrpc: "2.0", id: 1, result: [sampleLog(from)] });
+    });
+
+    const res = await fetchLogsAdaptive({
+      address: ["0x0708325268dF9F66270F1401206434524814508b"],
+      fromBlock: 1000,
+      toBlock: 2999,
+      endpoints: ["https://rpc.soneium.org"],
+      defaultChunkSize: 2000,
+      minChunkSize: 100,
+      maxChunksPerTick: 10,
+      fetcher,
+      rpcOptions: { maxRetries: 3, baseDelayMs: 1 },
+    });
+
+    expect(res.reachedTarget).toBe(true);
+    expect(res.chunksUsed).toBe(2);
+    expect(seenRanges).toEqual([
+      [1000, 2999],
+      [1000, 1999],
+      [2000, 2999],
+    ]);
+  });
+
+  it("fails over immediately on HyperEVM -32005 rate limit and halves on drpc.org HTTP 400 code 35", async () => {
+    const calls: Array<{ host: string; span: number }> = [];
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        params: [{ fromBlock: string; toBlock: string }];
+      };
+      const from = parseInt(body.params[0].fromBlock, 16);
+      const to = parseInt(body.params[0].toBlock, 16);
+      const span = to - from + 1;
+      const host = new URL(String(url)).host;
+      calls.push({ host, span });
+
+      if (host === "rpc.hyperliquid.xyz") {
+        return jsonResponse({
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32005, message: "rate limited" },
+        });
+      }
+      if (span > 101) {
+        return jsonResponse(
+          {
+            id: 1,
+            jsonrpc: "2.0",
+            error: {
+              message: "ranges over 100 blocks are not supported on free plan",
+              code: 35,
+            },
+          },
+          400,
+        );
+      }
+      return jsonResponse({ jsonrpc: "2.0", id: 1, result: [] });
+    });
+
+    const res = await fetchLogsAdaptive({
+      address: ["0xfA25E653b44586dBbe27eE9d252192F0e4956683"],
+      fromBlock: 1000,
+      toBlock: 1123, // 124 blocks
+      endpoints: ["https://rpc.hyperliquid.xyz/evm", "https://hyperliquid.drpc.org"],
+      defaultChunkSize: 1000,
+      minChunkSize: 50,
+      maxChunksPerTick: 10,
+      fetcher,
+      rpcOptions: { maxRetries: 0, baseDelayMs: 1 },
+    });
+
+    expect(res.reachedTarget).toBe(true);
+    expect(res.rpcUsed).toBe("https://hyperliquid.drpc.org");
+    expect(res.chunksUsed).toBe(2);
+    // Primary -32005 "rate limited" fails over immediately (no halving); drpc.org halves 124 -> 62.
+    expect(calls).toEqual([
+      { host: "rpc.hyperliquid.xyz", span: 124 },
+      { host: "hyperliquid.drpc.org", span: 124 },
+      { host: "hyperliquid.drpc.org", span: 62 },
+      { host: "hyperliquid.drpc.org", span: 62 },
+    ]);
+  });
+
+  it("fails over immediately on HTTP 403 -32602 archive token errors (PublicNode)", async () => {
+    const calledUrls: string[] = [];
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      calledUrls.push(String(url));
+      if (String(url).includes("publicnode")) {
+        return jsonResponse(
+          {
+            jsonrpc: "2.0",
+            error: {
+              code: -32602,
+              message: "Archive requests require a personal token. Get one at: https://www.allnodes.com/publicnode",
+            },
+            id: 1,
+          },
+          403,
+        );
+      }
+      return jsonResponse({ jsonrpc: "2.0", id: 1, result: [sampleLog(100)] });
+    });
+
+    const res = await fetchLogsAdaptive({
+      address: ["0x7698E925FfC29655576D0b361D75Af579e20AdAc"],
+      fromBlock: 100,
+      toBlock: 1099,
+      endpoints: [
+        "https://arbitrum-one-rpc.publicnode.com",
+        "https://arb1.arbitrum.io/rpc",
+      ],
+      defaultChunkSize: 1000,
+      minChunkSize: 100,
+      maxChunksPerTick: 5,
+      fetcher,
+      rpcOptions: { maxRetries: 3, baseDelayMs: 1 },
+    });
+
+    expect(res.reachedTarget).toBe(true);
+    expect(res.rpcUsed).toBe("https://arb1.arbitrum.io/rpc");
+    expect(calledUrls).toEqual([
+      "https://arbitrum-one-rpc.publicnode.com",
+      "https://arb1.arbitrum.io/rpc",
+    ]);
+  });
+
+  it("tunes Soneium defaultChunkSize and Ink primary public RPC", () => {
+    expect(getEntropyChainById(1868)?.defaultChunkSize).toBe(1000);
+    expect(getEntropyChainById(57073)?.publicRpcUrls[0]).toBe(
+      "https://rpc-qnd.inkonchain.com",
+    );
   });
 });
 
