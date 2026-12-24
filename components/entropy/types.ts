@@ -92,6 +92,8 @@ export interface EntropySummaryResponse {
       status: EntropyChainStatusKind;
       deprecated: boolean;
       pending: number;
+      uniqueConsumers?: number;
+      settledFulfillmentRate?: number | null;
       totalFeesNative: number;
       daoRevenueNative: number;
       onChainSequenceNumber: number;
@@ -202,6 +204,8 @@ export interface EntropyChainRow {
   status: EntropyChainStatusKind;
   active: boolean;
   deprecated: boolean;
+  uniqueConsumers?: number;
+  settledFulfillmentRate?: number | null;
   onChainSequenceNumber: number;
   revealDelayBlocks?: number;
   lastRpcSource?: "drpc" | "public" | null;
@@ -293,12 +297,14 @@ export function fmtNative(
 }
 
 export function fmtUsd(value: number): string {
+  if (!Number.isFinite(value)) return "—";
+  const sign = value < 0 ? "-" : "";
   const abs = Math.abs(value);
   if (abs === 0) return "$0.00";
-  if (abs < 0.0001) return "<$0.0001";
-  if (abs < 0.01) return `$${subCentUsdFmt.format(abs)}`;
-  if (abs < 100_000) return `$${usdFmt.format(abs)}`;
-  return `$${compactFmt.format(abs)}`;
+  if (abs < 0.0001) return `${sign}<$0.0001`;
+  if (abs < 0.01) return `${sign}$${subCentUsdFmt.format(abs)}`;
+  if (abs < 100_000) return `${sign}$${usdFmt.format(abs)}`;
+  return `${sign}$${compactFmt.format(abs)}`;
 }
 
 export function fmtUsdAxis(value: number): string {
@@ -308,19 +314,20 @@ export function fmtUsdAxis(value: number): string {
 
 export function fmtPct(ratio: number | null): string {
   if (ratio === null || !Number.isFinite(ratio)) return "—";
-  if (ratio >= 0.99995) return "100%";
+  if (ratio >= 0.99995 && ratio <= 1.00005) return "100%";
   return `${(ratio * 100).toFixed(1)}%`;
 }
 
 export function fmtLatency(seconds: number | null): string {
   if (seconds === null || !Number.isFinite(seconds)) return "—";
-  if (seconds < 60) return `${seconds.toFixed(1)}s`;
-  if (seconds < 3600) return `${(seconds / 60).toFixed(1)}m`;
-  return `${(seconds / 3600).toFixed(1)}h`;
+  const clamped = Math.max(0, seconds);
+  if (clamped < 60) return `${clamped.toFixed(1)}s`;
+  if (clamped < 3600) return `${(clamped / 60).toFixed(1)}m`;
+  return `${(clamped / 3600).toFixed(1)}h`;
 }
 
 export function fmtRelative(ms: number | null, nowMs: number): string {
-  if (ms === null) return "never";
+  if (ms === null || !Number.isFinite(ms) || !Number.isFinite(nowMs)) return "never";
   const sec = Math.max(0, Math.floor((nowMs - ms) / 1000));
   if (sec < 60) return `${sec}s ago`;
   const min = Math.floor(sec / 60);
@@ -364,6 +371,12 @@ export function shortHex(value: string, head = 6, tail = 4): string {
 
 function trimBase(base: string): string {
   return base.replace(/\/+$/, "");
+}
+
+export function safeHttpUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  return /^https?:\/\//i.test(trimmed) ? trimmed : null;
 }
 
 export function explorerTxUrl(base: string, hash: string): string {

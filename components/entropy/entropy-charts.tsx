@@ -277,6 +277,7 @@ export function LifetimeChainScaleStrip({
             <button
               key={r.chainId}
               type="button"
+              aria-pressed={selectedChainId === r.chainId}
               onClick={() =>
                 onSelectChain(selectedChainId === r.chainId ? null : r.chainId)
               }
@@ -311,6 +312,7 @@ export function LifetimeChainScaleStrip({
             <button
               key={r.chainId}
               type="button"
+              aria-pressed={active}
               onClick={() => onSelectChain(active ? null : r.chainId)}
               title={`${fmtInt(r.onChainSequenceNumber)} on-chain requests${r.deprecated ? " (deprecated upstream)" : ""}`}
               className={`font-data inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 tabular-nums transition-colors hover:text-[#F3F1EC] ${active ? "bg-[#E6B85C]/12 text-[#F5D58E]" : ""}`}
@@ -401,6 +403,7 @@ export function ChainShareAndVersionStrip({
               <button
                 key={r.chainId}
                 type="button"
+                aria-pressed={selectedChainId === r.chainId}
                 onClick={() =>
                   onSelectChain(selectedChainId === r.chainId ? null : r.chainId)
                 }
@@ -434,6 +437,7 @@ export function ChainShareAndVersionStrip({
               <button
                 key={r.chainId}
                 type="button"
+                aria-pressed={active}
                 onClick={() => onSelectChain(active ? null : r.chainId)}
                 className={`font-data inline-flex items-center gap-1.5 tabular-nums transition-colors hover:text-[#F3F1EC] ${active ? "text-[#F5D58E]" : ""}`}
               >

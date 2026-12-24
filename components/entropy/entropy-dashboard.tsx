@@ -109,19 +109,10 @@ function buildChainRows(
   summary: EntropySummaryResponse | null | undefined,
   status: EntropyChainsStatusResponse | undefined,
 ): EntropyChainRow[] {
-  const rows = new Map<number, EntropyChainRow>();
-  for (const c of summary?.chains ?? []) {
-    rows.set(c.chainId, { ...c, metrics: c });
+  if (summary) {
+    return summary.chains.map((c) => ({ ...c, metrics: c }));
   }
-  for (const c of status?.chains ?? []) {
-    const existing = rows.get(c.chainId);
-    rows.set(c.chainId, {
-      ...(existing ?? {}),
-      ...c,
-      metrics: existing?.metrics ?? EMPTY_METRICS,
-    });
-  }
-  return [...rows.values()];
+  return (status?.chains ?? []).map((c) => ({ ...c, metrics: EMPTY_METRICS }));
 }
 
 // ---------------------------------------------------------------------------
@@ -264,8 +255,10 @@ function EntropyDashboardInner() {
   const [windowSel, setWindowSel] = useState<EntropyWindow>("7d");
   const [chainId, setChainId] = useState<number | null>(null);
   const [tapeFilter, setTapeFilter] = useState<EntropyTapeStatusFilter>("all");
-  const [selectedConsumer, setSelectedConsumer] = useState<string | null>(null);
-  const [selectedConsumerChainId, setSelectedConsumerChainId] = useState<number | null>(null);
+  const [selectedConsumer, setSelectedConsumer] = useState<{
+    address: string;
+    chainId: number;
+  } | null>(null);
   const [isTabVisible, setIsTabVisible] = useState(true);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -310,33 +303,36 @@ function EntropyDashboardInner() {
     if (
       nextChainId !== null &&
       selectedConsumer !== null &&
-      selectedConsumerChainId !== null &&
-      selectedConsumerChainId !== nextChainId
+      selectedConsumer.chainId !== nextChainId
     ) {
       setSelectedConsumer(null);
-      setSelectedConsumerChainId(null);
     }
   };
 
-  const handleSelectConsumer = (consumer: string | null, consumerChainId?: number) => {
+  const handleSelectConsumer = (
+    consumer: { address: string; chainId: number } | null,
+  ) => {
     setSelectedConsumer(consumer);
-    setSelectedConsumerChainId(consumer ? (consumerChainId ?? null) : null);
   };
 
   const liveTape = useQuery(
     entropyApi.getRecentRequests,
     isTabVisible && summary
       ? {
-          ...(activeChainId !== null ? { chainId: activeChainId } : {}),
+          ...(activeChainId !== null
+            ? { chainId: activeChainId }
+            : selectedConsumer
+              ? { chainId: selectedConsumer.chainId }
+              : {}),
           status: tapeFilter,
-          ...(selectedConsumer ? { consumer: selectedConsumer } : {}),
+          ...(selectedConsumer ? { consumer: selectedConsumer.address } : {}),
           limit: TAPE_LIMIT,
         }
       : "skip",
   );
   const tape = useRetained(liveTape, isTabVisible);
 
-  const tapeMode = chainsStatus?.tapeMode ?? summary?.tapeMode ?? "lean";
+  const tapeMode = summary?.tapeMode ?? chainsStatus?.tapeMode ?? "lean";
   const syncEnabled: boolean | null =
     summary?.syncMeta?.syncEnabled ?? chainsStatus?.syncEnabled ?? null;
 
@@ -356,7 +352,8 @@ function EntropyDashboardInner() {
       if (
         r.currentTotalFeeUsd === null ||
         r.currentTotalFeeUsd === undefined ||
-        !Number.isFinite(r.currentTotalFeeUsd)
+        !Number.isFinite(r.currentTotalFeeUsd) ||
+        r.currentTotalFeeUsd <= 0
       ) {
         continue;
       }
@@ -452,13 +449,22 @@ function EntropyDashboardInner() {
     view.daoRevenueUsd > 0 ? (view.daoRevenueUsd / windowDays) * 365 : 0;
   const feePer1kReqs =
     view.requests > 0 ? (view.totalFeesUsd / view.requests) * 1000 : null;
+  const hasExactChainConsumers =
+    selectedRow !== null && selectedRow.uniqueConsumers !== undefined;
   const consumersLabel = selectedRow
-    ? fmtInt(filteredConsumerCount)
+    ? hasExactChainConsumers
+      ? fmtInt(selectedRow.uniqueConsumers!)
+      : fmtInt(filteredConsumerCount)
     : `${fmtInt(summary.totals.uniqueConsumers)}${summary.totals.uniqueConsumersCapped ? "+" : ""}`;
+  const showInTop50Qualifier =
+    selectedRow !== null &&
+    !hasExactChainConsumers &&
+    filteredConsumerCount === 0 &&
+    view.requests > 0;
   const activeChainCount = rows.filter((r) => r.active).length;
 
   const settledFulfillmentRate = selectedRow
-    ? rates.fulfillmentRate
+    ? (selectedRow.settledFulfillmentRate ?? computeRates(view).fulfillmentRate)
     : (summary.totals.settledFulfillmentRate ?? summary.totals.fulfillmentRate);
   const gasLabel =
     view.avgCallbackGasEfficiency !== null &&
@@ -474,20 +480,23 @@ function EntropyDashboardInner() {
       ? Math.min(1, consumers[0].requests / view.requests)
       : null;
 
-  const totalAccruedDaoUsd =
-    selectedRow?.accruedPythFeesUsd != null
-      ? selectedRow.accruedPythFeesUsd
-      : (summary.totals.totalAccruedPythFeesUsd ?? null);
+  const totalAccruedDaoUsd = selectedRow
+    ? (selectedRow.accruedPythFeesUsd ?? null)
+    : (summary.totals.totalAccruedPythFeesUsd ?? null);
   const daoContext = summary.daoContext;
   const pythPriceUsd =
     daoContext?.pythPriceUsd != null && daoContext.pythPriceUsd > 0
       ? daoContext.pythPriceUsd
       : null;
-  const daoBuybackBaseUsd = view.daoRevenueUsd + (totalAccruedDaoUsd ?? 0);
   const equivalentPyth =
-    pythPriceUsd !== null && daoBuybackBaseUsd > 0
-      ? daoBuybackBaseUsd / pythPriceUsd
+    pythPriceUsd !== null &&
+    totalAccruedDaoUsd !== null &&
+    totalAccruedDaoUsd > 0
+      ? totalAccruedDaoUsd / pythPriceUsd
       : null;
+  const selectedConsumerChainName = selectedConsumer
+    ? (rows.find((r) => r.chainId === selectedConsumer.chainId)?.name ?? null)
+    : null;
 
   const showDaoValueStrip =
     totalAccruedDaoUsd !== null ||
@@ -615,11 +624,7 @@ function EntropyDashboardInner() {
                 <Link
                   href="/reserve"
                   className="inline-flex items-center gap-1 transition-colors hover:text-[#F3F1EC]"
-                  title={
-                    pythPriceUsd !== null
-                      ? `(${fmtUsd(view.daoRevenueUsd)} window DAO + ${fmtUsd(totalAccruedDaoUsd ?? 0)} unwithdrawn) at ${fmtUsd(pythPriceUsd)}/PYTH`
-                      : undefined
-                  }
+                  title="Estimated from unwithdrawn on-chain DAO fees at current PYTH price"
                 >
                   Est.{" "}
                   <span className="font-data tabular-nums text-[#8CE6DD]">
@@ -739,11 +744,15 @@ function EntropyDashboardInner() {
                 : `${fmtInt(summary.totals.activeChains)} · ${consumersLabel}`
             }
             sub={
-              topConsumerShare !== null
-                ? `Top consumer: ${fmtPct(topConsumerShare)} of ${windowSel} reqs`
-                : totalAccruedDaoUsd !== null
-                  ? `Unwithdrawn DAO: ${fmtUsd(totalAccruedDaoUsd)}`
-                  : "Collecting baseline"
+              showInTop50Qualifier
+                ? totalAccruedDaoUsd !== null
+                  ? `in top 50 · Unwithdrawn DAO: ${fmtUsd(totalAccruedDaoUsd)}`
+                  : "in top 50"
+                : topConsumerShare !== null
+                  ? `Top consumer: ${fmtPct(topConsumerShare)} of ${windowSel} reqs`
+                  : totalAccruedDaoUsd !== null
+                    ? `Unwithdrawn DAO: ${fmtUsd(totalAccruedDaoUsd)}`
+                    : "Collecting baseline"
             }
           />
         </div>
@@ -811,9 +820,11 @@ function EntropyDashboardInner() {
           index="05"
           title="Top consumer dApps"
           description={
-            filteredConsumerCount > 0
-              ? `${fmtInt(filteredConsumerCount)} consumer dApps ranked by request count in the selected window.`
-              : "Contracts requesting the most randomness in the selected window."
+            showInTop50Qualifier
+              ? "No consumers in the global top 50 for this chain in the selected window."
+              : filteredConsumerCount > 0
+                ? `${fmtInt(filteredConsumerCount)} consumer dApps ranked by request count in the selected window.`
+                : "Contracts requesting the most randomness in the selected window."
           }
         />
         <TopConsumersTable
@@ -844,6 +855,7 @@ function EntropyDashboardInner() {
           lean={tapeMode === "lean"}
           nowMs={nowMs}
           selectedConsumer={selectedConsumer}
+          selectedConsumerChainName={selectedConsumerChainName}
           onClearConsumer={() => handleSelectConsumer(null)}
         />
       </section>
@@ -919,8 +931,10 @@ function Methodology({
               at the price recorded during the sync tick.
             </p>
             <p>
-              <strong className="font-medium text-[#F3F1EC]">Fulfillment rate</strong> is revealed requests over
-              all tracked requests (pending ones count until revealed); <strong className="font-medium text-[#F3F1EC]">callback ok</strong> is
+              <strong className="font-medium text-[#F3F1EC]">Fulfillment rate</strong> uses the settled fulfillment
+              rate — revealed requests over settled requests (excluding in-flight pending requests under 10 minutes
+              old); where per-chain settled rates are unavailable, it falls back to revealed over all tracked requests.{" "}
+              <strong className="font-medium text-[#F3F1EC]">callback ok</strong> is
               successful callbacks over revealed requests. Failed callbacks still reveal the random number — the
               consumer contract reverted. Fee totals can be cross-verified independently against{" "}
               <a

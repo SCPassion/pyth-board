@@ -22,6 +22,7 @@ import {
   fmtUsd,
   fmtUtcDateTime,
   parseVersion,
+  safeHttpUrl,
   shortHex,
   versionBreakdown,
   type EntropyChainRow,
@@ -181,13 +182,15 @@ export function LiveChainPricingTable({
           const aFee =
             a.currentTotalFeeUsd !== null &&
             a.currentTotalFeeUsd !== undefined &&
-            Number.isFinite(a.currentTotalFeeUsd)
+            Number.isFinite(a.currentTotalFeeUsd) &&
+            a.currentTotalFeeUsd > 0
               ? a.currentTotalFeeUsd
               : null;
           const bFee =
             b.currentTotalFeeUsd !== null &&
             b.currentTotalFeeUsd !== undefined &&
-            Number.isFinite(b.currentTotalFeeUsd)
+            Number.isFinite(b.currentTotalFeeUsd) &&
+            b.currentTotalFeeUsd > 0
               ? b.currentTotalFeeUsd
               : null;
           if (aFee !== null && bFee !== null) return aFee - bFee;
@@ -204,7 +207,7 @@ export function LiveChainPricingTable({
     for (const r of visible) {
       if (!r.active) continue;
       const fee = r.currentTotalFeeUsd;
-      if (fee === null || fee === undefined || !Number.isFinite(fee)) continue;
+      if (fee === null || fee === undefined || !Number.isFinite(fee) || fee <= 0) continue;
       if (fee < bestFee) {
         bestFee = fee;
         bestId = r.chainId;
@@ -248,7 +251,7 @@ export function LiveChainPricingTable({
               <tr
                 key={row.chainId}
                 tabIndex={0}
-                aria-selected={selected}
+                data-selected={selected || undefined}
                 aria-label={`Filter dashboard to ${row.name}`}
                 onClick={() => toggle(row.chainId)}
                 onKeyDown={(e) => onKey(e, row.chainId)}
@@ -398,11 +401,12 @@ export function ChainBreakdownTable({
             ]
               .filter(Boolean)
               .join(" · ");
+            const explorerHref = safeHttpUrl(row.explorerBaseUrl);
             return (
               <tr
                 key={row.chainId}
                 tabIndex={0}
-                aria-selected={selected}
+                data-selected={selected || undefined}
                 aria-label={`Filter dashboard to ${row.name}`}
                 onClick={() => toggle(row.chainId)}
                 onKeyDown={(e) => onKey(e, row.chainId)}
@@ -484,9 +488,9 @@ export function ChainBreakdownTable({
                   {fmtRelative(row.lastSyncedAt, nowMs)}
                 </td>
                 <td className={tdClass}>
-                  {row.explorerBaseUrl ? (
+                  {explorerHref ? (
                     <a
-                      href={row.explorerBaseUrl}
+                      href={explorerHref}
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={(e) => e.stopPropagation()}
@@ -523,8 +527,8 @@ export function TopConsumersTable({
 }: {
   consumers: EntropyConsumer[];
   nowMs: number;
-  selectedConsumer?: string | null;
-  onSelectConsumer?: (consumer: string | null, chainId?: number) => void;
+  selectedConsumer?: { address: string; chainId: number } | null;
+  onSelectConsumer?: (consumer: { address: string; chainId: number } | null) => void;
   totalWindowRequests?: number;
 }) {
   const [search, setSearch] = useState("");
@@ -574,16 +578,19 @@ export function TopConsumersTable({
   const canToggleAll =
     query.length === 0 && filteredConsumers.length > DEFAULT_CONSUMERS_SHOWN;
 
-  const selectedLower = selectedConsumer?.toLowerCase() ?? null;
+  const selectedLower = selectedConsumer?.address.toLowerCase() ?? null;
+  const selectedChain = selectedConsumer?.chainId ?? null;
 
   const handleInspectTxs = (c: EntropyConsumer) => {
     if (!onSelectConsumer) return;
-    const isSame = selectedLower === c.consumer.toLowerCase();
+    const isSame =
+      selectedChain === c.chainId &&
+      selectedLower === c.consumer.toLowerCase();
     if (isSame) {
       onSelectConsumer(null);
       return;
     }
-    onSelectConsumer(c.consumer, c.chainId);
+    onSelectConsumer({ address: c.consumer, chainId: c.chainId });
     const el = document.getElementById("entropy-live-tape");
     el?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
@@ -677,10 +684,19 @@ export function TopConsumersTable({
                       : "rose";
               const avgFee = c.requests > 0 ? c.feesUsd / c.requests : null;
               const entity = lookupConsumerEntity(c.chainId, c.consumer);
-              const isSelected = selectedLower === c.consumer.toLowerCase();
+              const entitySourceHref = entity ? safeHttpUrl(entity.source) : null;
+              const consumerExplorerHref = safeHttpUrl(
+                c.explorerBaseUrl
+                  ? explorerAddressUrl(c.explorerBaseUrl, c.consumer)
+                  : null,
+              );
+              const isSelected =
+                selectedChain === c.chainId &&
+                selectedLower === c.consumer.toLowerCase();
               return (
                 <tr
                   key={`${c.chainId}:${c.consumer}`}
+                  data-selected={isSelected || undefined}
                   className={cn(
                     "transition-colors hover:bg-[#1B202A]/50",
                     isSelected && "bg-[#E6B85C]/8 shadow-[inset_2px_0_0_#E6B85C]",
@@ -696,15 +712,21 @@ export function TopConsumersTable({
                     <div className="flex flex-wrap items-center gap-1.5">
                       {entity ? (
                         <>
-                          <a
-                            href={entity.source}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-xs font-medium text-[#F3F1EC] underline decoration-[rgba(232,236,244,0.25)] underline-offset-2 transition-colors hover:text-[#F5D58E]"
-                            title={`Verified source: ${entity.source}`}
-                          >
-                            {entity.label}
-                          </a>
+                          {entitySourceHref ? (
+                            <a
+                              href={entitySourceHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-xs font-medium text-[#F3F1EC] underline decoration-[rgba(232,236,244,0.25)] underline-offset-2 transition-colors hover:text-[#F5D58E]"
+                              title={`Verified source: ${entitySourceHref}`}
+                            >
+                              {entity.label}
+                            </a>
+                          ) : (
+                            <span className="text-xs font-medium text-[#F3F1EC]">
+                              {entity.label}
+                            </span>
+                          )}
                           <Pill tone={CONSUMER_CATEGORY_TONE[entity.category]}>
                             {entity.category}
                           </Pill>
@@ -714,9 +736,9 @@ export function TopConsumersTable({
                         {shortHex(c.consumer)}
                       </span>
                       <CopyHashButton value={c.consumer} toastMessage="Consumer address copied" />
-                      {c.explorerBaseUrl ? (
+                      {consumerExplorerHref ? (
                         <a
-                          href={explorerAddressUrl(c.explorerBaseUrl, c.consumer)}
+                          href={consumerExplorerHref}
                           target="_blank"
                           rel="noopener noreferrer"
                           aria-label="View consumer on block explorer"
@@ -760,6 +782,7 @@ export function TopConsumersTable({
                     <td className={cn(tdClass, "text-right")}>
                       <button
                         type="button"
+                        aria-pressed={isSelected}
                         onClick={() => handleInspectTxs(c)}
                         title={
                           isSelected
@@ -820,6 +843,7 @@ export function LiveRequestTape({
   lean,
   nowMs,
   selectedConsumer = null,
+  selectedConsumerChainName = null,
   onClearConsumer,
 }: {
   items: EntropyRecentRequestItem[] | undefined;
@@ -828,7 +852,8 @@ export function LiveRequestTape({
   onFilterChange: (value: EntropyTapeStatusFilter) => void;
   lean: boolean;
   nowMs: number;
-  selectedConsumer?: string | null;
+  selectedConsumer?: { address: string; chainId: number } | null;
+  selectedConsumerChainName?: string | null;
   onClearConsumer?: () => void;
 }) {
   return (
@@ -845,10 +870,11 @@ export function LiveRequestTape({
             <button
               type="button"
               onClick={onClearConsumer}
-              title={`Filtering live tape to ${selectedConsumer} — click to clear`}
+              title={`Filtering live tape to ${selectedConsumerChainName ? `${selectedConsumerChainName} · ` : ""}${selectedConsumer.address} — click to clear`}
               className="font-data inline-flex items-center gap-1.5 rounded-full border border-[#E6B85C]/40 bg-[#E6B85C]/12 px-2.5 py-1 text-[11px] text-[#F5D58E] transition-colors hover:bg-[#E6B85C]/20"
             >
-              Consumer: {shortHex(selectedConsumer)}
+              Consumer: {selectedConsumerChainName ? `${selectedConsumerChainName} · ` : ""}
+              {shortHex(selectedConsumer.address)}
               <X className="h-3 w-3" aria-hidden />
             </button>
           ) : null}
@@ -856,9 +882,9 @@ export function LiveRequestTape({
         {lean ? (
           <span
             title="Lean mode keeps storage small: 100% of failed and pending requests are stored, but only the latest 25 fulfilled requests per chain per sync tick. Aggregate charts and tables count 100% of indexed requests."
-            className="font-data inline-flex items-center gap-1.5 rounded-full border border-[rgba(232,236,244,0.12)] bg-[#1B202A] px-2.5 py-1 text-[11px] text-[#A6ADBC]"
+            className="font-data inline-flex max-w-full items-center gap-1.5 rounded-full border border-[rgba(232,236,244,0.12)] bg-[#1B202A] px-2.5 py-1 text-[11px] leading-snug text-[#A6ADBC]"
           >
-            <Info className="h-3 w-3 text-[#E6B85C]" aria-hidden />
+            <Info className="h-3 w-3 shrink-0 text-[#E6B85C]" aria-hidden />
             All failures &amp; pending + latest 25 fulfilled / tick
           </span>
         ) : null}
@@ -910,6 +936,12 @@ export function LiveRequestTape({
                 : gasRatio !== null && gasRatio >= 0.8
                   ? "bg-[#E6B85C]"
                   : "bg-[#4FD1C5]";
+              const txHref = safeHttpUrl(
+                req.explorerBaseUrl
+                  ? explorerTxUrl(req.explorerBaseUrl, req.requestTxHash)
+                  : null,
+              );
+              const entropyHref = safeHttpUrl(req.entropyExplorerUrl);
 
               return (
                 <tr key={req.dedupKey} className="transition-colors hover:bg-[#1B202A]/50">
@@ -973,9 +1005,9 @@ export function LiveRequestTape({
                   </td>
                   <td className={tdClass}>
                     <div className="flex items-center gap-2 whitespace-nowrap text-xs">
-                      {req.explorerBaseUrl ? (
+                      {txHref ? (
                         <a
-                          href={explorerTxUrl(req.explorerBaseUrl, req.requestTxHash)}
+                          href={txHref}
                           target="_blank"
                           rel="noopener noreferrer"
                           className={externalLinkClass}
@@ -986,15 +1018,17 @@ export function LiveRequestTape({
                       ) : (
                         <span className="text-[#6E7687]">—</span>
                       )}
-                      <a
-                        href={req.entropyExplorerUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={externalLinkClass}
-                        title="Open in the Pyth Entropy Explorer"
-                      >
-                        Entropy <ExternalLink className="h-3 w-3" aria-hidden />
-                      </a>
+                      {entropyHref ? (
+                        <a
+                          href={entropyHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={externalLinkClass}
+                          title="Open in the Pyth Entropy Explorer"
+                        >
+                          Entropy <ExternalLink className="h-3 w-3" aria-hidden />
+                        </a>
+                      ) : null}
                     </div>
                   </td>
                 </tr>

@@ -18,7 +18,7 @@ export function SectionRule({
         <span className="font-data shrink-0 text-[11px] tracking-[0.3em] text-[var(--page-accent)]/75">
           {index}
         </span>
-        <h2 className="font-display shrink-0 text-xl text-[#F3F1EC] sm:text-2xl">
+        <h2 className="font-display min-w-0 text-xl text-[#F3F1EC] sm:text-2xl">
           {title}
         </h2>
         <div className="h-px min-w-8 flex-1 bg-gradient-to-r from-[rgba(232,236,244,0.16)] to-transparent" />

@@ -134,7 +134,7 @@ export const SEO_PAGES = {
   "/entropy": {
     title: "Pyth Entropy On-Chain Randomness & Usage | Sightline",
     description:
-      "Track Pyth Entropy on-chain randomness requests, fulfillment rates, callback failures, fees, and active consumers across 13 EVM mainnets on Sightline.",
+      "Track Pyth Entropy on-chain randomness requests, fulfillment rates, callback failures, fees, and active consumers across Pyth Entropy EVM mainnets on Sightline.",
     index: true,
     breadcrumbLabel: "Entropy",
     changeFrequency: "daily" as const,
