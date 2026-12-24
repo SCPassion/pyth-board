@@ -472,7 +472,10 @@ export function planSyncMutationChunks<
   }
 
   const finalReqChunk = reqChunks[reqChunks.length - 1];
-  const roomInFinal = Math.max(0, maxBatchSize - finalReqChunk.items.length);
+  const roomInFinal =
+    reqChunks.length === 1
+      ? Math.max(0, maxBatchSize - finalReqChunk.items.length)
+      : 0;
   const chunks: Array<PlannedSyncChunk<TReq, TOrphan>> = [];
 
   // Emit leading orphan-only chunks first (no cursor advancement).
@@ -1181,6 +1184,7 @@ async function syncOneChain(
     const prevPartialChunkRecovery = Boolean(chain.partialChunkRecovery);
 
     const providers = parseProvidersJson(chain.providersJson);
+    const anchoredProviderKeys = new Set(Object.keys(providers));
     const defaultProvKey = chain.defaultProvider.toLowerCase();
     const seenProviders = new Set<string>([
       defaultProvKey,
@@ -1214,7 +1218,7 @@ async function syncOneChain(
     }
 
     const matchedRevealKeys = new Set<string>();
-    let windowEstimatedProviderFeeWei = 0n;
+    let anchoredWindowEstimatedProviderFeeWei = 0n;
     const decodedCountByProvider = new Map<string, number>();
     const committedProviderFeeWei = new Map<string, bigint>();
     const primaryRequestBatch: Array<{
@@ -1226,6 +1230,7 @@ async function syncOneChain(
       daoFeeUsd: number;
       providerFeeUsd: number;
     }> = [];
+    const anchoredPrimaryRequestBatch: typeof primaryRequestBatch = [];
 
     const requestBatch = dedupedRequestedEvents.map((req) => {
       const provKey = req.provider.toLowerCase();
@@ -1253,8 +1258,8 @@ async function syncOneChain(
         req.logIndex,
       );
       const cachedProviderFeeWei = safeBigInt(providers[provKey]?.feeConfigWei);
-      if (isPrimary) {
-        windowEstimatedProviderFeeWei += cachedProviderFeeWei;
+      if (isPrimary && anchoredProviderKeys.has(provKey)) {
+        anchoredWindowEstimatedProviderFeeWei += cachedProviderFeeWei;
         committedProviderFeeWei.set(dk, cachedProviderFeeWei);
       }
 
@@ -1302,6 +1307,9 @@ async function syncOneChain(
       };
       if (isPrimary) {
         primaryRequestBatch.push(mapped);
+        if (anchoredProviderKeys.has(provKey)) {
+          anchoredPrimaryRequestBatch.push(mapped);
+        }
       }
       return mapped;
     });
@@ -1480,6 +1488,7 @@ async function syncOneChain(
         string,
         { lastAccruedFeesWei: string; lastSequenceNumber: string }
       >();
+      const newlyAnchoredProviders = new Set<string>();
       let anyProviderReconciled = false;
       let allProvidersReadClean = true;
       let anyProviderUsedLatestFallback = false;
@@ -1582,6 +1591,8 @@ async function syncOneChain(
                 tickCheckedCleanGap = true;
               }
             }
+          } else {
+            newlyAnchoredProviders.add(provKey);
           }
 
           providers[provKey] = {
@@ -1636,9 +1647,12 @@ async function syncOneChain(
               };
             }
           }
+          for (const pk of newlyAnchoredProviders) {
+            delete providers[pk];
+          }
         }
         nextPendingReconcileWei =
-          prevPendingReconcileWei + windowEstimatedProviderFeeWei;
+          prevPendingReconcileWei + anchoredWindowEstimatedProviderFeeWei;
       } else if (anyProviderReconciled) {
         if (
           prevPendingReconcileWei === 0n &&
@@ -1660,11 +1674,11 @@ async function syncOneChain(
           const rawReconcileDeltaWei =
             exactTotalProviderDeltaWei -
             prevPendingReconcileWei -
-            windowEstimatedProviderFeeWei;
+            anchoredWindowEstimatedProviderFeeWei;
           const reconcileDeltaWei = absorbNegativeReconcileDelta(
-            primaryRequestBatch,
+            anchoredPrimaryRequestBatch,
             rawReconcileDeltaWei,
-            windowEstimatedProviderFeeWei,
+            anchoredWindowEstimatedProviderFeeWei,
             chain.nativeDecimals,
             nativeUsd,
             committedProviderFeeWei,
@@ -1689,7 +1703,9 @@ async function syncOneChain(
       providerReconciledCleanly =
         callPlan.readProviderInfo &&
         allProvidersReadClean &&
-        (anyProviderReconciled || primaryRequestCount === 0);
+        (anyProviderReconciled ||
+          newlyAnchoredProviders.size > 0 ||
+          primaryRequestCount === 0);
 
       const summedSeq = sumProviderSequenceNumbers(providers);
       if (summedSeq !== null) {
@@ -1698,7 +1714,7 @@ async function syncOneChain(
     } else {
       // Deep catch-up (>100 blocks behind safeHead): accumulate estimated provider fees.
       nextPendingReconcileWei =
-        prevPendingReconcileWei + windowEstimatedProviderFeeWei;
+        prevPendingReconcileWei + anchoredWindowEstimatedProviderFeeWei;
     }
 
     // If primary requests commit DAO fees without a clean getAccruedPythFees reading,

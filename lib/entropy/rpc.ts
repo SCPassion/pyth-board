@@ -35,12 +35,9 @@ export function redactRpcSecrets(text: string): string {
     )
     .replace(/(\bdkey=)[^&\s"'<>]+/gi, "$1[REDACTED]")
     .replace(/(Bearer\s+)[A-Za-z0-9._-]+/gi, "$1[REDACTED]");
-  if (
-    typeof process !== "undefined" &&
-    process.env?.DRPC_API_KEY &&
-    process.env.DRPC_API_KEY.length >= 8
-  ) {
-    const rawKey = process.env.DRPC_API_KEY;
+  const rawKey =
+    typeof process !== "undefined" ? process.env?.DRPC_API_KEY?.trim() : "";
+  if (rawKey && rawKey.length >= 8) {
     redacted = redacted.split(rawKey).join("[REDACTED]");
     const encodedKey = encodeURIComponent(rawKey);
     if (encodedKey !== rawKey) {

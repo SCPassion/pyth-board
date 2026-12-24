@@ -4732,4 +4732,528 @@ describe("pythEntropy backend", () => {
       else process.env.DRPC_API_KEY = prevKey;
     }
   });
+
+  it("isolates unanchored provider baselines after reorg and during catch-up reconciliation", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    const wordUint = (v: bigint | number): string =>
+      BigInt(v).toString(16).padStart(64, "0");
+    const wordAddr = (addr: string): string =>
+      addr.toLowerCase().replace(/^0x/, "").padStart(64, "0");
+    const encodeProviderInfoV2 = (opts: {
+      feeInWei: bigint;
+      accruedFeesInWei: bigint;
+      sequenceNumber: bigint;
+      defaultGasLimit: number;
+    }): string => {
+      const meta = wordUint(0);
+      const uri = wordUint(0);
+      const metaOffset = 13 * 32;
+      const uriOffset = metaOffset + 32;
+      const structBody =
+        wordUint(opts.feeInWei) +
+        wordUint(opts.accruedFeesInWei) +
+        wordUint(1) +
+        wordUint(1) +
+        wordUint(metaOffset) +
+        wordUint(uriOffset) +
+        wordUint(10_000) +
+        wordUint(opts.sequenceNumber) +
+        wordUint(2) +
+        wordUint(opts.sequenceNumber) +
+        wordAddr(CONSUMER_A) +
+        wordUint(1024) +
+        wordUint(opts.defaultGasLimit) +
+        meta +
+        uri;
+      return "0x" + wordUint(32) + structBody;
+    };
+
+    const provA = PROVIDER_LOWER;
+    const provB = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const primaryContract = "0x6e7d74fa7d5c90fef9f0512987605a6d546181bb";
+    const provAFeeWei = 100_000_000_000_000n; // 0.0001 ETH ($0.20 at $2000)
+    const provBFeeWei = 500_000_000_000_000n; // 0.0005 ETH ($1.00 at $2000)
+    const pythFeeWei = 10_000_000_000_000n;
+
+    await t.run(async (ctx) => {
+      const state = await ctx.db
+        .query("pythEntropySyncState")
+        .withIndex("by_key", (q) => q.eq("key", "main"))
+        .unique();
+      const prices = Object.fromEntries(
+        ["ETH", "APE", "BERA", "HYPE", "MON", "S"].map((s) => [
+          s,
+          { usd: 2000, source: "hermes", updatedAt: BASE_NOW },
+        ]),
+      );
+      await ctx.db.patch(state!._id, {
+        nativePricesUsdJson: JSON.stringify(prices),
+      });
+      const chain = await ctx.db
+        .query("pythEntropyChains")
+        .withIndex("by_chainId", (q) => q.eq("chainId", BASE_CHAIN_ID))
+        .unique();
+      await ctx.db.patch(chain!._id, {
+        contractAddresses: [primaryContract],
+        lastSyncedBlock: 100,
+        lastSyncedBlockHash: "0x" + "a".repeat(64),
+        lastSyncedBlockTimestamp: Math.floor(BASE_NOW / 1000) - 60,
+        trackedSince: BASE_NOW - HOUR_MS,
+        lastPythFeeWei: pythFeeWei.toString(),
+        lastAccruedPythFeesWei: "0",
+        onChainSequenceNumber: 0,
+        pendingReconcileFeeWei: "0",
+        partialChunkRecovery: false,
+        lastFeeConfigSyncAt: BASE_NOW,
+        lastProviderCheckAt: BASE_NOW,
+        // Post-reorg empty baseline.
+        providersJson: "{}",
+      });
+    });
+
+    const getProvASel = encodeGetProviderInfoV2Call(provA).slice(2).toLowerCase();
+    const getProvBSel = encodeGetProviderInfoV2Call(provB).slice(2).toLowerCase();
+    const getAccruedSel = encodeGetAccruedPythFeesCall().slice(0, 10);
+    const getPythFeeSel = encodeGetPythFeeCall().slice(0, 10);
+
+    let phase:
+      | "reorg-anchor"
+      | "quiet-after-anchor"
+      | "catchup-with-provB"
+      | "failed-read-with-provB" = "reorg-anchor";
+    let provAInfoCalls = 0;
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (_url, init) => {
+        const body = JSON.parse(String(init?.body)) as {
+          method: string;
+          params: unknown[];
+        };
+        if (body.method === "eth_blockNumber") {
+          const head =
+            phase === "reorg-anchor"
+              ? 125
+              : phase === "quiet-after-anchor"
+                ? 126
+                : phase === "catchup-with-provB"
+                  ? 127
+                  : 128;
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              result: "0x" + head.toString(16),
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (body.method === "eth_getBlockByNumber") {
+          const tag = String(body.params[0]);
+          const hashChar =
+            tag === "0x64"
+              ? "a"
+              : tag === "0x69"
+                ? "b"
+                : tag === "0x6a"
+                  ? "c"
+                  : tag === "0x6b"
+                    ? "d"
+                    : "e";
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              result: {
+                number: tag,
+                hash: "0x" + hashChar.repeat(64),
+                parentHash: "0x" + "a".repeat(64),
+                timestamp: "0x" + Math.floor(BASE_NOW / 1000).toString(16),
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (body.method === "eth_getLogs") {
+          if (phase === "reorg-anchor") {
+            return new Response(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                result: [
+                  {
+                    address: primaryContract,
+                    topics: [
+                      ENTROPY_TOPICS.V2_REQUESTED,
+                      "0x" + wordAddr(provA),
+                      "0x" + wordAddr(CONSUMER_A),
+                      "0x" + wordUint(1),
+                    ],
+                    data:
+                      "0x" +
+                      wordUint(1) +
+                      wordUint(100_000) +
+                      wordUint(96) +
+                      wordUint(0),
+                    blockNumber: "0x66",
+                    transactionHash: "0x" + "1".repeat(64),
+                    logIndex: "0x0",
+                  },
+                ],
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          if (phase === "quiet-after-anchor") {
+            return new Response(
+              JSON.stringify({ jsonrpc: "2.0", id: 1, result: [] }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          // catchup-with-provB / failed-read-with-provB: 1 req for provA + 1 req for unanchored provB
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              result: [
+                {
+                  address: primaryContract,
+                  topics: [
+                    ENTROPY_TOPICS.V2_REQUESTED,
+                    "0x" + wordAddr(provA),
+                    "0x" + wordAddr(CONSUMER_A),
+                    "0x" + wordUint(phase === "catchup-with-provB" ? 11 : 12),
+                  ],
+                  data:
+                    "0x" +
+                    wordUint(1) +
+                    wordUint(100_000) +
+                    wordUint(96) +
+                    wordUint(0),
+                  blockNumber: phase === "catchup-with-provB" ? "0x6b" : "0x6c",
+                  transactionHash:
+                    "0x" +
+                    (phase === "catchup-with-provB" ? "2" : "4").repeat(64),
+                  logIndex: "0x0",
+                },
+                {
+                  address: primaryContract,
+                  topics: [
+                    ENTROPY_TOPICS.V2_REQUESTED,
+                    "0x" + wordAddr(provB),
+                    "0x" + wordAddr(CONSUMER_B),
+                    "0x" + wordUint(phase === "catchup-with-provB" ? 1 : 2),
+                  ],
+                  data:
+                    "0x" +
+                    wordUint(1) +
+                    wordUint(100_000) +
+                    wordUint(96) +
+                    wordUint(0),
+                  blockNumber: phase === "catchup-with-provB" ? "0x6b" : "0x6c",
+                  transactionHash:
+                    "0x" +
+                    (phase === "catchup-with-provB" ? "3" : "5").repeat(64),
+                  logIndex: "0x1",
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (body.method === "eth_call") {
+          const call = body.params[0] as { data: string };
+          const dataLower = call.data.toLowerCase();
+          if (dataLower.slice(2) === getProvASel) {
+            provAInfoCalls += 1;
+            if (phase === "failed-read-with-provB") {
+              return new Response(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: 1,
+                  error: { code: -32000, message: "execution reverted" },
+                }),
+                { status: 200, headers: { "Content-Type": "application/json" } },
+              );
+            }
+            if (phase === "reorg-anchor" || phase === "quiet-after-anchor") {
+              return new Response(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: 1,
+                  result: encodeProviderInfoV2({
+                    feeInWei: provAFeeWei,
+                    accruedFeesInWei: provAFeeWei,
+                    sequenceNumber: 1n,
+                    defaultGasLimit: 100_000,
+                  }),
+                }),
+                { status: 200, headers: { "Content-Type": "application/json" } },
+              );
+            }
+            // catchup-with-provB: prevAccrued=5*provAFeeWei, prevPending=1*provAFeeWei,
+            // current req=1*provAFeeWei -> accrued=7*provAFeeWei (exact delta = 2*provAFeeWei, 0 adjustment)
+            return new Response(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                result: encodeProviderInfoV2({
+                  feeInWei: provAFeeWei,
+                  accruedFeesInWei: 7n * provAFeeWei,
+                  sequenceNumber: 11n,
+                  defaultGasLimit: 100_000,
+                }),
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          if (dataLower.slice(2) === getProvBSel) {
+            return new Response(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                result: encodeProviderInfoV2({
+                  feeInWei: provBFeeWei,
+                  accruedFeesInWei: provBFeeWei,
+                  sequenceNumber: 1n,
+                  defaultGasLimit: 100_000,
+                }),
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          if (call.data.startsWith(getAccruedSel)) {
+            return new Response(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                result: "0x" + wordUint(pythFeeWei),
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          if (call.data.startsWith(getPythFeeSel)) {
+            return new Response(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                result: "0x" + wordUint(pythFeeWei),
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          // getFeeV2 calls
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              result:
+                "0x" +
+                wordUint(
+                  (dataLower.includes(provB.slice(2))
+                    ? provBFeeWei
+                    : provAFeeWei) + pythFeeWei,
+                ),
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        throw new Error(`Unexpected RPC call: ${body.method}`);
+      });
+
+    try {
+      // Scenario A: post-reorg empty providersJson anchors provA with pendingReconcileFeeWei === "0".
+      const r1 = await t.action(internal.pythEntropySync.syncSingleChain, {
+        chainId: BASE_CHAIN_ID,
+        force: true,
+      });
+      expect(r1.ok).toBe(true);
+      const c1 = await t.query(internal.pythEntropy.getChainByChainId, {
+        chainId: BASE_CHAIN_ID,
+      });
+      expect(c1!.pendingReconcileFeeWei).toBe("0");
+      expect(c1!.partialChunkRecovery).toBe(false);
+      expect(JSON.parse(c1!.providersJson)[provA]).toEqual({
+        lastAccruedFeesWei: provAFeeWei.toString(),
+        lastSequenceNumber: "1",
+        feeConfigWei: provAFeeWei.toString(),
+      });
+
+      // Quiet follow-up tick with forced provider check emits zero negative delta.
+      await t.run(async (ctx) => {
+        const chain = await ctx.db
+          .query("pythEntropyChains")
+          .withIndex("by_chainId", (q) => q.eq("chainId", BASE_CHAIN_ID))
+          .unique();
+        await ctx.db.patch(chain!._id, { lastProviderCheckAt: 0 });
+      });
+      phase = "quiet-after-anchor";
+      const callsBeforeQuiet = provAInfoCalls;
+      const r2 = await t.action(internal.pythEntropySync.syncSingleChain, {
+        chainId: BASE_CHAIN_ID,
+        force: true,
+      });
+      expect(r2.ok).toBe(true);
+      expect(provAInfoCalls).toBeGreaterThan(callsBeforeQuiet);
+      const c2 = await t.query(internal.pythEntropy.getChainByChainId, {
+        chainId: BASE_CHAIN_ID,
+      });
+      expect(c2!.pendingReconcileFeeWei).toBe("0");
+      await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+        now: BASE_NOW,
+        windows: ["24h"],
+      });
+      const quietSummary = await t.query(api.pythEntropy.getSummary, {
+        window: "24h",
+      });
+      // provA's initial anchored fee was already in lastAccruedFeesWei -> no phantom negative delta.
+      expect(quietSummary!.totals.providerFeesUsd).toBe(0);
+
+      // Scenario B: unanchored provB alongside anchored provA during catch-up (prevPendingReconcileWei > 0n).
+      await t.run(async (ctx) => {
+        const chain = await ctx.db
+          .query("pythEntropyChains")
+          .withIndex("by_chainId", (q) => q.eq("chainId", BASE_CHAIN_ID))
+          .unique();
+        await ctx.db.patch(chain!._id, {
+          lastSyncedBlock: 106,
+          lastSyncedBlockHash: "0x" + "c".repeat(64),
+          pendingReconcileFeeWei: provAFeeWei.toString(),
+          partialChunkRecovery: true,
+          providersJson: JSON.stringify({
+            [provA]: {
+              lastAccruedFeesWei: (5n * provAFeeWei).toString(),
+              lastSequenceNumber: "10",
+              feeConfigWei: provAFeeWei.toString(),
+            },
+          }),
+        });
+      });
+      phase = "catchup-with-provB";
+      const r3 = await t.action(internal.pythEntropySync.syncSingleChain, {
+        chainId: BASE_CHAIN_ID,
+        force: true,
+      });
+      expect(r3.ok).toBe(true);
+      const c3 = await t.query(internal.pythEntropy.getChainByChainId, {
+        chainId: BASE_CHAIN_ID,
+      });
+      expect(c3!.pendingReconcileFeeWei).toBe("0");
+      expect(c3!.partialChunkRecovery).toBe(false);
+      const providers3 = JSON.parse(c3!.providersJson);
+      expect(providers3[provA].lastAccruedFeesWei).toBe(
+        (7n * provAFeeWei).toString(),
+      );
+      expect(providers3[provB].lastAccruedFeesWei).toBe(provBFeeWei.toString());
+      expect(providers3[provB].lastSequenceNumber).toBe("1");
+      await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+        now: BASE_NOW,
+        windows: ["24h"],
+      });
+      const catchupSummary = await t.query(api.pythEntropy.getSummary, {
+        window: "24h",
+      });
+      // provA's request fee ($0.20) is intact (zero phantom negative adjustment from provB).
+      expect(catchupSummary!.totals.providerFeesUsd).toBeCloseTo(0.2, 6);
+
+      // Scenario C: failed tick reading provA deletes newly anchored provB so no partial baseline leaks.
+      await t.run(async (ctx) => {
+        const chain = await ctx.db
+          .query("pythEntropyChains")
+          .withIndex("by_chainId", (q) => q.eq("chainId", BASE_CHAIN_ID))
+          .unique();
+        await ctx.db.patch(chain!._id, {
+          providersJson: JSON.stringify({
+            [provA]: {
+              lastAccruedFeesWei: (7n * provAFeeWei).toString(),
+              lastSequenceNumber: "11",
+              feeConfigWei: provAFeeWei.toString(),
+            },
+          }),
+          pendingReconcileFeeWei: "0",
+        });
+      });
+      phase = "failed-read-with-provB";
+      const r4 = await t.action(internal.pythEntropySync.syncSingleChain, {
+        chainId: BASE_CHAIN_ID,
+        force: true,
+      });
+      expect(r4.ok).toBe(true);
+      const c4 = await t.query(internal.pythEntropy.getChainByChainId, {
+        chainId: BASE_CHAIN_ID,
+      });
+      expect(JSON.parse(c4!.providersJson)[provB]).toBeUndefined();
+      expect(c4!.pendingReconcileFeeWei).toBe(provAFeeWei.toString());
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("emits all orphanReveals in leading orphan-only chunks when reqChunks.length > 1", () => {
+    const multiBlockReqs = [
+      ...Array.from({ length: 150 }, (_, i) =>
+        makeRequest({
+          seq: String(i + 1),
+          requestBlock: 101,
+          requestTime: BASE_NOW - 20_000 + i,
+        }),
+      ),
+      ...Array.from({ length: 10 }, (_, i) =>
+        makeRequest({
+          seq: String(151 + i),
+          requestBlock: 102,
+          requestTime: BASE_NOW - 10_000 + i,
+        }),
+      ),
+    ];
+    const orphan = { dedupKey: "orphan:101" };
+
+    const multiPlanned = planSyncMutationChunks(multiBlockReqs, [orphan]);
+    expect(multiPlanned).toHaveLength(3);
+    expect(multiPlanned[0]).toMatchObject({
+      requests: [],
+      orphanReveals: [orphan],
+      isFinal: false,
+    });
+    expect(multiPlanned[0].chunkMaxBlock).toBeUndefined();
+    expect(multiPlanned[1].isFinal).toBe(false);
+    expect(multiPlanned[1].requests).toHaveLength(150);
+    expect(multiPlanned[1].orphanReveals).toEqual([]);
+    expect(multiPlanned[1].chunkMaxBlock).toBe(101);
+    expect(multiPlanned[2].isFinal).toBe(true);
+    expect(multiPlanned[2].requests).toHaveLength(10);
+    expect(multiPlanned[2].orphanReveals).toEqual([]);
+
+    // Single chunk (<=150 requests) still packs the orphan reveal into the final chunk.
+    const singleChunkReqs = Array.from({ length: 10 }, (_, i) =>
+      makeRequest({
+        seq: String(i + 1),
+        requestBlock: 101,
+        requestTime: BASE_NOW - 10_000 + i,
+      }),
+    );
+    const singlePlanned = planSyncMutationChunks(singleChunkReqs, [orphan]);
+    expect(singlePlanned).toHaveLength(1);
+    expect(singlePlanned[0].isFinal).toBe(true);
+    expect(singlePlanned[0].requests).toHaveLength(10);
+    expect(singlePlanned[0].orphanReveals).toEqual([orphan]);
+  });
+
+  it("trims whitespace around DRPC_API_KEY in redactRpcSecrets", async () => {
+    const { redactRpcSecrets } = await import("../lib/entropy/rpc");
+    const prevKey = process.env.DRPC_API_KEY;
+    process.env.DRPC_API_KEY = "  spaced-secret-key-123  ";
+    try {
+      expect(redactRpcSecrets("oops spaced-secret-key-123 leaked")).toBe(
+        "oops [REDACTED] leaked",
+      );
+    } finally {
+      if (prevKey === undefined) delete process.env.DRPC_API_KEY;
+      else process.env.DRPC_API_KEY = prevKey;
+    }
+  });
 });
