@@ -486,6 +486,31 @@ describe("decodeEntropyLog", () => {
       decodeEntropyLog(makeLog(["0x" + "0".repeat(64)], "")),
     ).toBeNull();
   });
+
+  it("returns null safely for malformed non-hex or short topics and corrupt log fields", () => {
+    const validData = "0x" + "0".repeat(512);
+    expect(
+      decodeEntropyLog(
+        makeLog([ENTROPY_TOPICS.V2_REQUESTED, "0x1234", "0x5678", "0x9"], validData),
+      ),
+    ).toBeNull();
+    expect(
+      decodeEntropyLog(
+        makeLog([ENTROPY_TOPICS.V2_REQUESTED, "0xzz", "0x" + "0".repeat(64), "0xzz"], validData),
+      ),
+    ).toBeNull();
+    expect(
+      decodeEntropyLog(
+        makeLog([ENTROPY_TOPICS.V2_REQUESTED, "0x" + wordAddr(PROVIDER), "0x" + wordAddr(CALLER), "0x1"], "0x12"),
+      ),
+    ).toBeNull();
+    expect(
+      decodeEntropyLog({
+        ...makeLog([ENTROPY_TOPICS.V1_REQUESTED], validData),
+        address: "not-an-address",
+      }),
+    ).toBeNull();
+  });
 });
 
 describe("eth_call encoders and decoders", () => {

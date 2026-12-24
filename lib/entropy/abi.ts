@@ -704,21 +704,25 @@ const ENTROPY_EVENT_MIN_TOPICS = new Map<string, number>([
 ]);
 
 export function decodeEntropyLog(log: EntropyRawLog): EntropyLogEvent | null {
-  const topic0 = log.topics?.[0]?.toLowerCase();
-  if (!topic0) return null;
-  const decoder = ENTROPY_EVENT_DECODERS.get(topic0);
-  if (!decoder) return null;
-  const minTopics = ENTROPY_EVENT_MIN_TOPICS.get(topic0) ?? 1;
-  if (!Array.isArray(log.topics) || log.topics.length < minTopics) {
-    return null;
-  }
-  for (let i = 1; i < minTopics; i++) {
-    const topic = log.topics[i];
-    if (typeof topic !== "string" || strip0x(topic).length === 0) {
+  try {
+    const topic0 = log.topics?.[0]?.toLowerCase();
+    if (!topic0) return null;
+    const decoder = ENTROPY_EVENT_DECODERS.get(topic0);
+    if (!decoder) return null;
+    const minTopics = ENTROPY_EVENT_MIN_TOPICS.get(topic0) ?? 1;
+    if (!Array.isArray(log.topics) || log.topics.length < minTopics) {
       return null;
     }
+    for (let i = 1; i < minTopics; i++) {
+      const topic = log.topics[i];
+      if (typeof topic !== "string" || strip0x(topic).length === 0) {
+        return null;
+      }
+    }
+    return decoder(log);
+  } catch {
+    return null;
   }
-  return decoder(log);
 }
 
 // ---------------------------------------------------------------------------

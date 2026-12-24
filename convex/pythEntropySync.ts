@@ -27,6 +27,7 @@ import {
   type PriceFeedSpec,
 } from "../lib/entropy";
 import {
+  LEAN_FULFILLED_CAP_PER_TICK,
   entropyProtocolVersionRank,
   getEntropyTapeMode,
   isEntropySyncEnabledEnv,
@@ -38,7 +39,7 @@ import {
 } from "./pythEntropy";
 
 const SYNC_LOCK_TTL_MS = 480_000;
-const MAX_MUTATION_BATCH = 200;
+export const MAX_MUTATION_BATCH = 150;
 const CHAIN_CONCURRENCY = 3;
 const MAX_CONTINUATION_DEPTH = 3;
 const ARCHIVE_FREE_LAG_THRESHOLD = 100;
@@ -300,6 +301,121 @@ export interface RollupAdjustmentInput {
   providerFeesUsdDelta?: number;
 }
 
+export interface PlannedSyncChunk<TReq, TOrphan> {
+  requests: TReq[];
+  orphanReveals: TOrphan[];
+  chunkMaxBlock?: number;
+  chunkMaxBlockTs?: number;
+  isFinal: boolean;
+}
+
+/**
+ * Sorts requests ascending by `requestBlock` and splits them strictly at block
+ * boundaries so all requests in a block stay in the same chunk (if one block
+ * exceeds `maxBatchSize`, that entire block stays in one chunk). Any leading
+ * `orphanReveals` beyond what fits in the final chunk are emitted first in
+ * orphan-only chunks without advancing the block cursor.
+ */
+export function planSyncMutationChunks<
+  TReq extends { requestBlock: number; requestTime: number },
+  TOrphan,
+>(
+  requests: TReq[],
+  orphanReveals: TOrphan[],
+  maxBatchSize = MAX_MUTATION_BATCH,
+): Array<PlannedSyncChunk<TReq, TOrphan>> {
+  const sortedRequests = [...requests].sort(
+    (a, b) => a.requestBlock - b.requestBlock || a.requestTime - b.requestTime,
+  );
+
+  // Group requests by block so a single block is never split across chunks.
+  const blockGroups: Array<{ block: number; maxTimeMs: number; items: TReq[] }> =
+    [];
+  for (const req of sortedRequests) {
+    const lastGroup = blockGroups[blockGroups.length - 1];
+    if (lastGroup && lastGroup.block === req.requestBlock) {
+      lastGroup.items.push(req);
+      if (req.requestTime > lastGroup.maxTimeMs) {
+        lastGroup.maxTimeMs = req.requestTime;
+      }
+    } else {
+      blockGroups.push({
+        block: req.requestBlock,
+        maxTimeMs: req.requestTime,
+        items: [req],
+      });
+    }
+  }
+
+  // Pack contiguous block groups into chunks up to maxBatchSize.
+  const reqChunks: Array<{
+    items: TReq[];
+    maxBlock?: number;
+    maxTimeMs?: number;
+  }> = [];
+  for (const group of blockGroups) {
+    const lastChunk = reqChunks[reqChunks.length - 1];
+    if (
+      lastChunk &&
+      lastChunk.items.length > 0 &&
+      lastChunk.items.length + group.items.length <= maxBatchSize
+    ) {
+      lastChunk.items.push(...group.items);
+      lastChunk.maxBlock = group.block;
+      lastChunk.maxTimeMs = Math.max(
+        lastChunk.maxTimeMs ?? group.maxTimeMs,
+        group.maxTimeMs,
+      );
+    } else {
+      reqChunks.push({
+        items: [...group.items],
+        maxBlock: group.block,
+        maxTimeMs: group.maxTimeMs,
+      });
+    }
+  }
+  if (reqChunks.length === 0) {
+    reqChunks.push({ items: [] });
+  }
+
+  const finalReqChunk = reqChunks[reqChunks.length - 1];
+  const roomInFinal = Math.max(0, maxBatchSize - finalReqChunk.items.length);
+  const chunks: Array<PlannedSyncChunk<TReq, TOrphan>> = [];
+
+  // Emit leading orphan-only chunks first (no cursor advancement).
+  let orphanIdx = 0;
+  while (orphanReveals.length - orphanIdx > roomInFinal) {
+    const slice = orphanReveals.slice(orphanIdx, orphanIdx + maxBatchSize);
+    orphanIdx += slice.length;
+    chunks.push({
+      requests: [],
+      orphanReveals: slice,
+      isFinal: false,
+    });
+  }
+  const finalOrphans = orphanReveals.slice(orphanIdx);
+
+  // Emit intermediate request chunks (block-boundary cursors, maxFulfilledTape: 0).
+  for (let i = 0; i < reqChunks.length - 1; i++) {
+    const rc = reqChunks[i];
+    chunks.push({
+      requests: rc.items,
+      orphanReveals: [],
+      chunkMaxBlock: rc.maxBlock,
+      chunkMaxBlockTs:
+        rc.maxTimeMs !== undefined ? Math.floor(rc.maxTimeMs / 1000) : undefined,
+      isFinal: false,
+    });
+  }
+
+  chunks.push({
+    requests: finalReqChunk.items,
+    orphanReveals: finalOrphans,
+    isFinal: true,
+  });
+  return chunks;
+}
+
 /**
  * Splits request and orphan reveal arrays into slices of at most `maxBatchSize`
  * total rows so each `applyChainSyncBatch` mutation stays well below Convex's
@@ -505,18 +621,25 @@ async function readProviderInfo(
   provider: string,
   blockTag: number | "latest",
   onLatestFallback?: () => void,
-): Promise<EntropyProviderInfo | null> {
+): Promise<{
+  info: EntropyProviderInfo | null;
+  usedLatestFallback: boolean;
+}> {
+  let usedLatestFallback = false;
   try {
     const raw = await ethCallWithLatestFallback(
       endpoints,
       contractAddress,
       encodeGetProviderInfoV2Call(provider),
       blockTag,
-      onLatestFallback,
+      () => {
+        usedLatestFallback = true;
+        onLatestFallback?.();
+      },
     );
-    return decodeProviderInfoV2Result(raw);
+    return { info: decodeProviderInfoV2Result(raw), usedLatestFallback };
   } catch {
-    return null;
+    return { info: null, usedLatestFallback };
   }
 }
 
@@ -679,7 +802,7 @@ async function syncOneChain(
       if (!header) {
         throw new Error(`Could not fetch safeHead header ${safeHead}`);
       }
-      const [accruedRaw, pythFeeRaw, providerInfo] = await Promise.all([
+      const [accruedRaw, pythFeeRaw, providerInfoRes] = await Promise.all([
         ethCallWithLatestFallback(
           endpoints,
           primaryContract,
@@ -699,6 +822,7 @@ async function syncOneChain(
           safeHead,
         ),
       ]);
+      const providerInfo = providerInfoRes.info;
       const feeConfig = providerInfo
         ? await readFeeV2(
             endpoints,
@@ -1142,7 +1266,7 @@ async function syncOneChain(
         { lastAccruedFeesWei: string; lastSequenceNumber: string }
       >();
       let anyProviderReconciled = false;
-      let allProvidersRead = true;
+      let allProvidersReadClean = true;
       let anyProviderUsedLatestFallback = false;
       let tickSawSequenceGap = false;
       let tickCheckedCleanGap = false;
@@ -1152,24 +1276,24 @@ async function syncOneChain(
           const prevState: EntropyProviderState | undefined = providers[provKey];
           const shouldCallProviderInfo =
             callPlan.readProviderInfo || !prevState;
-          let provUsedLatestFallback = false;
-          const info = shouldCallProviderInfo
+          const providerReadRes = shouldCallProviderInfo
             ? await readProviderInfo(
                 endpoints,
                 primaryContract,
                 provKey,
                 scanResult.lastScannedBlock,
-                () => {
-                  provUsedLatestFallback = true;
-                  anyProviderUsedLatestFallback = true;
-                },
               )
-            : null;
-          if (shouldCallProviderInfo && !info) {
-            allProvidersRead = false;
+            : { info: null, usedLatestFallback: false };
+          const info = providerReadRes.info;
+          const providerUsedLatestFallback = providerReadRes.usedLatestFallback;
+          if (providerUsedLatestFallback) {
+            anyProviderUsedLatestFallback = true;
+          }
+          if (shouldCallProviderInfo && (!info || providerUsedLatestFallback)) {
+            allProvidersReadClean = false;
           }
 
-          if (info) {
+          if (info && !providerUsedLatestFallback) {
             nextProviderCheckAt = now;
           }
 
@@ -1188,7 +1312,8 @@ async function syncOneChain(
             nextFeeConfigSyncAt = now;
           }
 
-          if (!info) {
+          if (!info || providerUsedLatestFallback) {
+            // Do not advance lastAccruedFeesWei/lastSequenceNumber or trigger sequenceGapDetected.
             if (feeConfig !== null && prevState) {
               providers[provKey] = {
                 ...prevState,
@@ -1221,7 +1346,6 @@ async function syncOneChain(
 
             // Sequence-Number Gap Canary (skip when recovering from deep catch-up or "latest" fallback)
             if (
-              !provUsedLatestFallback &&
               shouldCheckSequenceGap({
                 isCaughtUp,
                 prevPendingReconcileWei,
@@ -1259,6 +1383,7 @@ async function syncOneChain(
         }
 
         if (
+          allProvidersReadClean &&
           !anyProviderUsedLatestFallback &&
           shouldCheckSequenceGap({
             isCaughtUp,
@@ -1268,13 +1393,32 @@ async function syncOneChain(
         ) {
           if (tickSawSequenceGap) {
             sequenceGapDetected = true;
-          } else if (tickCheckedCleanGap && allProvidersRead) {
+          } else if (tickCheckedCleanGap) {
             sequenceGapDetected = false;
           }
         }
       }
 
-      if (anyProviderReconciled) {
+      if (
+        !allProvidersReadClean ||
+        (requestBatch.length > 0 && !anyProviderReconciled)
+      ) {
+        // Skip accrued-fee reconciliation for this tick; roll back any partial
+        // accrued/sequence baselines so the next clean tick computes exact deltas.
+        if (!allProvidersReadClean) {
+          for (const [pk, baseline] of prevProviderBaselines.entries()) {
+            if (providers[pk]) {
+              providers[pk] = {
+                ...providers[pk],
+                lastAccruedFeesWei: baseline.lastAccruedFeesWei,
+                lastSequenceNumber: baseline.lastSequenceNumber,
+              };
+            }
+          }
+        }
+        nextPendingReconcileWei =
+          prevPendingReconcileWei + windowEstimatedProviderFeeWei;
+      } else if (anyProviderReconciled) {
         if (prevPendingReconcileWei === 0n && requestBatch.length > 0) {
           // Exact single-tick per-provider reconciliation directly onto requests & consumers.
           const unmatchedAdjustments = reconcileRequestBatchByProvider(
@@ -1286,20 +1430,6 @@ async function syncOneChain(
           );
           rollupAdjustments.push(...unmatchedAdjustments);
           nextPendingReconcileWei = 0n;
-        } else if (prevPendingReconcileWei > 0n && !allProvidersRead) {
-          // Partial provider read during catch-up reconciliation: carry estimates forward
-          // and keep previous accrued/seq baselines so the next full read computes exact deltas.
-          for (const [pk, baseline] of prevProviderBaselines.entries()) {
-            if (providers[pk]) {
-              providers[pk] = {
-                ...providers[pk],
-                lastAccruedFeesWei: baseline.lastAccruedFeesWei,
-                lastSequenceNumber: baseline.lastSequenceNumber,
-              };
-            }
-          }
-          nextPendingReconcileWei =
-            prevPendingReconcileWei + windowEstimatedProviderFeeWei;
         } else {
           const rawReconcileDeltaWei =
             exactTotalProviderDeltaWei -
@@ -1370,11 +1500,14 @@ async function syncOneChain(
         | "active",
     };
 
-    const chunks = chunkSyncBatch(requestBatch, orphanReveals);
+    const chunks = planSyncMutationChunks(requestBatch, orphanReveals);
     let totalNewRequests = 0;
     let totalResolvedPending = 0;
+    let runningExpectedPrevBlock = chain.lastSyncedBlock;
     for (let i = 0; i < chunks.length; i++) {
-      const isFinalChunk = i === chunks.length - 1;
+      const chunk = chunks[i];
+      const hasIntermediateCursor =
+        !chunk.isFinal && chunk.chunkMaxBlock !== undefined;
       const chunkRes = await ctx.runMutation(
         internal.pythEntropy.applyChainSyncBatch,
         {
@@ -1382,8 +1515,9 @@ async function syncOneChain(
           syncedAt: now,
           nextSyncAt,
           tapeMode: getEntropyTapeMode(),
-          expectedPrevBlock: chain.lastSyncedBlock,
-          ...(isFinalChunk
+          expectedPrevBlock: runningExpectedPrevBlock,
+          maxFulfilledTape: chunk.isFinal ? LEAN_FULFILLED_CAP_PER_TICK : 0,
+          ...(chunk.isFinal
             ? {
                 cursor: {
                   lastSyncedBlock: scanResult.lastScannedBlock,
@@ -1394,11 +1528,23 @@ async function syncOneChain(
                 rollupAdjustments:
                   rollupAdjustments.length > 0 ? rollupAdjustments : undefined,
               }
-            : {}),
-          requests: chunks[i].requests,
-          orphanReveals: chunks[i].orphanReveals,
+            : hasIntermediateCursor
+              ? {
+                  cursor: {
+                    lastSyncedBlock: chunk.chunkMaxBlock!,
+                    lastSyncedBlockHash: "",
+                    lastSyncedBlockTimestamp:
+                      chunk.chunkMaxBlockTs ?? endBlockTimestamp,
+                  },
+                }
+              : {}),
+          requests: chunk.requests,
+          orphanReveals: chunk.orphanReveals,
         },
       );
+      if (hasIntermediateCursor) {
+        runningExpectedPrevBlock = chunk.chunkMaxBlock!;
+      }
       totalNewRequests += chunkRes.newRequests;
       totalResolvedPending += chunkRes.resolvedPending;
     }
@@ -1464,48 +1610,67 @@ export const syncSingleChain = internalAction({
     if (!isEntropySyncEnabled(args.force)) {
       return { ok: false, newRequests: 0, error: "Entropy sync disabled" };
     }
-    const chain: SyncChainDoc | null = await ctx.runQuery(
-      internal.pythEntropy.getChainByChainId,
-      { chainId: args.chainId },
-    );
-    if (!chain || !chain.active) {
-      return { ok: false, newRequests: 0, error: "Chain missing or paused" };
+    const now = Date.now();
+    const runId = `entropy-chain-${args.chainId}-${now}-${Math.random().toString(36).slice(2, 10)}`;
+    const lock: {
+      acquired: boolean;
+      nativePricesUsdJson?: string;
+    } = await ctx.runMutation(internal.pythEntropy.acquireSyncLock, {
+      runId,
+      now,
+      ttlMs: SYNC_LOCK_TTL_MS,
+    });
+    if (!lock.acquired) {
+      return { ok: false, newRequests: 0, error: "Entropy sync lock busy" };
     }
 
-    const syncCtx: {
-      syncState: { nativePricesUsdJson?: string } | null;
-      chains: SyncChainDoc[];
-    } = await ctx.runQuery(internal.pythEntropy.getSyncContext, {});
-    const now = Date.now();
-    const cached = parseNativePricesJson(
-      syncCtx.syncState?.nativePricesUsdJson,
-    ) as EntropyPriceMap;
-    const activeSymbols = syncCtx.chains
-      .filter((c) => c.active)
-      .map((c) => c.nativeSymbol.trim())
-      .filter(Boolean);
-    const cachedValues = Object.values(cached);
-    const cacheIsFresh =
-      cachedValues.length > 0 &&
-      cachedValues.every((p) => now - p.updatedAt < PRICE_CACHE_FRESH_MS) &&
-      activeSymbols.every((sym) => sym in cached);
-    const prices = cacheIsFresh
-      ? cached
-      : (
-          await fetchEntropyPrices({
-            feeds: buildPriceFeedsFromChains(syncCtx.chains),
-            cachedPrices: cached,
-            now,
-          })
-        ).prices;
-    return await syncOneChain(
-      ctx,
-      chain,
-      prices,
-      now,
-      args.continuationDepth ?? 0,
-      args.force,
-    );
+    try {
+      const chain: SyncChainDoc | null = await ctx.runQuery(
+        internal.pythEntropy.getChainByChainId,
+        { chainId: args.chainId },
+      );
+      if (!chain || !chain.active) {
+        return { ok: false, newRequests: 0, error: "Chain missing or paused" };
+      }
+
+      const syncCtx: {
+        syncState: { nativePricesUsdJson?: string } | null;
+        chains: SyncChainDoc[];
+      } = await ctx.runQuery(internal.pythEntropy.getSyncContext, {});
+      const cached = parseNativePricesJson(
+        lock.nativePricesUsdJson ?? syncCtx.syncState?.nativePricesUsdJson,
+      ) as EntropyPriceMap;
+      const activeSymbols = syncCtx.chains
+        .filter((c) => c.active)
+        .map((c) => c.nativeSymbol.trim())
+        .filter(Boolean);
+      const cachedValues = Object.values(cached);
+      const cacheIsFresh =
+        cachedValues.length > 0 &&
+        cachedValues.every((p) => now - p.updatedAt < PRICE_CACHE_FRESH_MS) &&
+        activeSymbols.every((sym) => sym in cached);
+      const prices = cacheIsFresh
+        ? cached
+        : (
+            await fetchEntropyPrices({
+              feeds: buildPriceFeedsFromChains(syncCtx.chains),
+              cachedPrices: cached,
+              now,
+            })
+          ).prices;
+      return await syncOneChain(
+        ctx,
+        chain,
+        prices,
+        now,
+        args.continuationDepth ?? 0,
+        args.force,
+      );
+    } finally {
+      await ctx
+        .runMutation(internal.pythEntropy.releaseSyncLock, { runId })
+        .catch(() => {});
+    }
   },
 });
 

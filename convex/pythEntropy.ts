@@ -1180,6 +1180,7 @@ export const applyChainSyncBatch = internalMutation({
     syncedAt: v.number(),
     nextSyncAt: v.number(),
     tapeMode: v.optional(v.union(v.literal("lean"), v.literal("full"))),
+    maxFulfilledTape: v.optional(v.number()),
     slaUnfulfilledMs: v.optional(v.number()),
     expectedPrevBlock: v.optional(v.number()),
     allowReorgReset: v.optional(v.boolean()),
@@ -1259,6 +1260,10 @@ export const applyChainSyncBatch = internalMutation({
     }
 
     const tapeMode: EntropyTapeMode = args.tapeMode ?? getEntropyTapeMode();
+    const fulfilledTapeCap =
+      args.maxFulfilledTape !== undefined
+        ? Math.max(0, Math.floor(args.maxFulfilledTape))
+        : LEAN_FULFILLED_CAP_PER_TICK;
     const slaMs = args.slaUnfulfilledMs ?? SLA_UNFULFILLED_MS;
     const chainKey = String(args.chainId);
 
@@ -1302,16 +1307,13 @@ export const applyChainSyncBatch = internalMutation({
     }
     const uniqueRequests = [...dedupedRequestsMap.values()];
 
-    // Pre-select latest 25 fulfilled requests for Lean Mode tape retention.
+    // Pre-select latest fulfilled requests for Lean Mode tape retention.
     const keepFulfilledKeys = new Set<string>();
-    if (tapeMode === "lean") {
+    if (tapeMode === "lean" && fulfilledTapeCap > 0) {
       const fulfilledCandidates = uniqueRequests
         .filter((r) => r.reveal && !r.reveal.callbackFailed)
         .sort((a, b) => b.requestTime - a.requestTime || b.requestBlock - a.requestBlock);
-      for (const candidate of fulfilledCandidates.slice(
-        0,
-        LEAN_FULFILLED_CAP_PER_TICK,
-      )) {
+      for (const candidate of fulfilledCandidates.slice(0, fulfilledTapeCap)) {
         keepFulfilledKeys.add(candidate.dedupKey);
       }
     }
@@ -1424,7 +1426,7 @@ export const applyChainSyncBatch = internalMutation({
           newStatus === "callback_failed" ||
           tapeMode === "full" ||
           (keepFulfilledKeys.has(req.dedupKey) &&
-            fulfilledTapeWritten < LEAN_FULFILLED_CAP_PER_TICK)
+            fulfilledTapeWritten < fulfilledTapeCap)
         ) {
           await ctx.db.insert("pythEntropyRecentRequests", {
             dedupKey: req.dedupKey,
@@ -1533,7 +1535,7 @@ export const applyChainSyncBatch = internalMutation({
         status !== "fulfilled" ||
         tapeMode === "full" ||
         (keepFulfilledKeys.has(req.dedupKey) &&
-          fulfilledTapeWritten < LEAN_FULFILLED_CAP_PER_TICK);
+          fulfilledTapeWritten < fulfilledTapeCap);
 
       if (shouldWriteTape) {
         if (existingRecent) {
@@ -1667,7 +1669,7 @@ export const applyChainSyncBatch = internalMutation({
       } else if (
         newStatus === "callback_failed" ||
         tapeMode === "full" ||
-        fulfilledTapeWritten < LEAN_FULFILLED_CAP_PER_TICK
+        fulfilledTapeWritten < fulfilledTapeCap
       ) {
         await ctx.db.insert("pythEntropyRecentRequests", {
           dedupKey: orphan.dedupKey,
@@ -1832,12 +1834,31 @@ export const rebuildSummaryCache = internalMutation({
     const chainById = new Map(chains.map((c) => [c.chainId, c]));
 
     // Sweep bounded pending requests oldest-first to count pending per chain and flag >10m SLA unfulfilled.
-    const pendingRows = await ctx.db
+    // When saturated, also include the newest 200 pending rows so fresh in-flight rows are not starved.
+    const oldestPendingRows = await ctx.db
       .query("pythEntropyPendingRequests")
       .withIndex("by_requestTime")
       .order("asc")
       .take(MAX_PENDING_SCAN);
+    let pendingRows = oldestPendingRows;
+    if (oldestPendingRows.length >= MAX_PENDING_SCAN) {
+      const newestPendingRows = await ctx.db
+        .query("pythEntropyPendingRequests")
+        .withIndex("by_requestTime")
+        .order("desc")
+        .take(200);
+      const seenPendingIds = new Set(oldestPendingRows.map((r) => String(r._id)));
+      pendingRows = [...oldestPendingRows];
+      for (const row of newestPendingRows) {
+        const idStr = String(row._id);
+        if (!seenPendingIds.has(idStr)) {
+          seenPendingIds.add(idStr);
+          pendingRows.push(row);
+        }
+      }
+    }
     const pendingByChain = new Map<string, number>();
+    const markedUnfulfilledIds = new Set<string>();
     const slaHourlyDeltas = new Map<number, Record<string, EntropyRollupBucket>>();
     const slaDailyDeltas = new Map<number, Record<string, EntropyRollupBucket>>();
     const slaMonthlyDeltas = new Map<number, Record<string, EntropyRollupBucket>>();
@@ -1845,7 +1866,10 @@ export const rebuildSummaryCache = internalMutation({
     for (const row of pendingRows) {
       const ck = String(row.chainId);
       pendingByChain.set(ck, (pendingByChain.get(ck) ?? 0) + 1);
-      if (!row.markedUnfulfilled && now - row.requestTime >= SLA_UNFULFILLED_MS) {
+      if (row.markedUnfulfilled) {
+        markedUnfulfilledIds.add(String(row._id));
+      } else if (now - row.requestTime >= SLA_UNFULFILLED_MS) {
+        markedUnfulfilledIds.add(String(row._id));
         await ctx.db.patch(row._id, { markedUnfulfilled: true });
         addRollupDelta(slaHourlyDeltas, hourStart(row.requestTime), ck, {
           unfulfilled: 1,
@@ -1983,33 +2007,34 @@ export const rebuildSummaryCache = internalMutation({
       }
 
       if (window === "all") {
-        const docs = await ctx.db
+        const allTimeRows = await ctx.db
           .query("pythEntropyConsumerAllTime")
           .withIndex("by_requestCount")
           .order("desc")
           .take(2000);
+        const capped = allTimeRows.length >= 2000;
+        const uniqueAddresses = new Set<string>();
         const uniqueSetsByChain = new Map<string, Set<string>>();
-        for (const d of docs) {
+        for (const d of allTimeRows) {
+          const normalized = d.consumer.toLowerCase();
+          uniqueAddresses.add(normalized);
           const ck = String(d.chainId);
           let set = uniqueSetsByChain.get(ck);
           if (!set) {
             set = new Set();
             uniqueSetsByChain.set(ck, set);
           }
-          set.add(d.consumer);
+          set.add(normalized);
         }
         const uniqueConsumersByChain = new Map<string, number>();
         for (const [ck, set] of uniqueSetsByChain.entries()) {
           uniqueConsumersByChain.set(ck, set.size);
         }
-        const topDocs = docs.slice(0, MAX_TOP_CONSUMERS);
+        const topDocs = allTimeRows.slice(0, MAX_TOP_CONSUMERS);
         return {
-          uniqueConsumers: Math.max(
-            syncState.totalConsumersAllTime ?? 0,
-            docs.length,
-          ),
+          uniqueConsumers: uniqueAddresses.size,
           uniqueConsumersByChain,
-          uniqueConsumersCapped: false,
+          uniqueConsumersCapped: capped,
           topConsumers: topDocs.map((d) => {
             const chain = chainById.get(d.chainId);
             return {
@@ -2029,12 +2054,13 @@ export const rebuildSummaryCache = internalMutation({
       }
 
       const daysBack = window === "24h" ? 1 : window === "7d" ? 7 : 30;
+      const takeLimit = window === "30d" ? 2500 : 1500;
       const startDay = dayStart(now - daysBack * DAY_MS);
       const rows = await ctx.db
         .query("pythEntropyConsumerDailyBuckets")
         .withIndex("by_dayStart", (q) => q.gte("dayStart", startDay))
         .order("desc")
-        .take(1500);
+        .take(takeLimit);
       const filteredRows =
         window === "24h"
           ? rows.filter((r) => r.lastSeenAt >= now - 24 * HOUR_MS)
@@ -2088,7 +2114,7 @@ export const rebuildSummaryCache = internalMutation({
         uniqueConsumers: new Set([...aggMap.values()].map((v) => v.consumer))
           .size,
         uniqueConsumersByChain,
-        uniqueConsumersCapped: rows.length >= 1500,
+        uniqueConsumersCapped: rows.length >= takeLimit,
         topConsumers: sorted.map((d) => {
           const chain = chainById.get(d.chainId);
           return {
@@ -2219,13 +2245,15 @@ export const rebuildSummaryCache = internalMutation({
             : window === "30d"
               ? dayStart(now - 30 * DAY_MS)
               : null;
-      const windowPendingByChain = new Map<string, number>();
-      let windowPendingTotal = 0;
+      const windowInFlightByChain = new Map<string, number>();
+      let windowInFlightTotal = 0;
       for (const row of pendingRows) {
         if (windowStart === null || row.requestTime >= windowStart) {
-          const ck = String(row.chainId);
-          windowPendingByChain.set(ck, (windowPendingByChain.get(ck) ?? 0) + 1);
-          windowPendingTotal += 1;
+          if (!markedUnfulfilledIds.has(String(row._id))) {
+            const ck = String(row.chainId);
+            windowInFlightByChain.set(ck, (windowInFlightByChain.get(ck) ?? 0) + 1);
+            windowInFlightTotal += 1;
+          }
         }
       }
 
@@ -2236,10 +2264,7 @@ export const rebuildSummaryCache = internalMutation({
       const totalMetrics = bucketToMetrics(totalsBucket);
       const resolvedCount =
         totalMetrics.fulfilled + totalMetrics.callbackFailed;
-      const inFlightPending = Math.max(
-        0,
-        windowPendingTotal - totalMetrics.unfulfilled,
-      );
+      const inFlightPending = windowInFlightTotal;
       const settledDenom = Math.max(
         resolvedCount,
         totalMetrics.requests - inFlightPending,
@@ -2333,12 +2358,8 @@ export const rebuildSummaryCache = internalMutation({
               ? accruedProviderFeesNative * nativePriceUsd
               : null;
 
-          const chainWindowPending = windowPendingByChain.get(ck) ?? 0;
+          const chainInFlight = windowInFlightByChain.get(ck) ?? 0;
           const chainResolved = metrics.fulfilled + metrics.callbackFailed;
-          const chainInFlight = Math.max(
-            0,
-            chainWindowPending - metrics.unfulfilled,
-          );
           const chainSettledDenom = Math.max(
             chainResolved,
             metrics.requests - chainInFlight,

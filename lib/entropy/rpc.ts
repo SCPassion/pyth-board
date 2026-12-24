@@ -48,8 +48,13 @@ function isRateLimitJsonRpcError(error: unknown): boolean {
   return isRateLimitMessage(String(err.message ?? ""));
 }
 
+const RATE_LIMIT_MESSAGE_RE =
+  /rate.?limit|compute units|too many requests|quota|throttl/i;
+
+const NON_RETRYABLE_REVERT_RE = /execution reverted|invalid opcode|revert/i;
+
 const CHUNK_LIMIT_MESSAGE_RE =
-  /block range|range is too large|too many results|more than \d+ blocks|ranges? over \d+ blocks|not supported on free plan|exceed maximum block|exceeds max|maximum allowed is \d+|query returned more than|max.*range|limit exceeded|upgrade your subscription|413|payload too large|timed out|timeout|aborted|invalid params|response size/i;
+  /block range|range is too large|too many results|more than \d+ blocks|ranges? over \d+ blocks|not supported on free plan|exceed maximum block|exceeds max|maximum allowed is \d+|query returned more than|max.*range|upgrade your subscription|payload too large|timed out|timeout|aborted|invalid params|response size/i;
 
 const MAX_ERROR_BODY_SNIPPET = 200;
 
@@ -93,8 +98,11 @@ async function parseHttpErrorResponse(
 function isRetryableJsonRpcError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const err = error as JsonRpcErrorLike;
+  const message = String(err.message ?? "");
+  // Never retry deterministic EVM reverts.
+  if (NON_RETRYABLE_REVERT_RE.test(message)) return false;
   // Never retry block-range/chunk limit errors — let fetchLogsAdaptive halve or fail over immediately.
-  if (CHUNK_LIMIT_MESSAGE_RE.test(String(err.message ?? ""))) return false;
+  if (CHUNK_LIMIT_MESSAGE_RE.test(message)) return false;
   if (isRateLimitJsonRpcError(error)) return true;
   const code = err.code;
   return (
@@ -106,7 +114,11 @@ function isRetryableJsonRpcError(error: unknown): boolean {
 function isChunkLimitError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof EvmRpcError) {
+    if (error.status === 429) return false;
     if (error.status === 413) return true;
+  }
+  if (RATE_LIMIT_MESSAGE_RE.test(message)) return false;
+  if (error instanceof EvmRpcError) {
     // HTTP 403 auth/archive errors (e.g. PublicNode "-32602 Archive requests require a personal token")
     // must fail over unless the message explicitly reports a chunk/range limit.
     if (error.status === 403) return CHUNK_LIMIT_MESSAGE_RE.test(message);
@@ -164,9 +176,12 @@ export async function postEvmRpcJson<T = unknown>(
       if (!response.ok) {
         const parsed = await parseHttpErrorResponse(response);
         const rpcError = parsed.rpcError;
+        const rpcErrMessage = String(rpcError?.message ?? "");
         const isChunkLimitBody =
           rpcError !== undefined &&
-          CHUNK_LIMIT_MESSAGE_RE.test(String(rpcError.message ?? ""));
+          response.status !== 429 &&
+          !RATE_LIMIT_MESSAGE_RE.test(rpcErrMessage) &&
+          CHUNK_LIMIT_MESSAGE_RE.test(rpcErrMessage);
         if (
           !isChunkLimitBody &&
           isRetryableStatus(response.status) &&

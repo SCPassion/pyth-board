@@ -514,6 +514,137 @@ describe("fetchLogsAdaptive", () => {
       "https://rpc-qnd.inkonchain.com",
     );
   });
+
+  it("retries HTTP 429 and -32005 rate limits without halving chunks, halves on status 413, and skips bare 413 or reverts", async () => {
+    // 1. HTTP 429 with "Rate limit exceeded" retries with backoff and does NOT halve chunks.
+    const rate429Fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse(
+          { jsonrpc: "2.0", id: 1, error: { code: -32005, message: "Rate limit exceeded" } },
+          429,
+          { "retry-after": "0" },
+        ),
+      )
+      .mockResolvedValueOnce(jsonResponse({ jsonrpc: "2.0", id: 1, result: "0x1" }));
+    expect(
+      await postEvmRpcJson<string>(
+        "https://rpc.example",
+        { jsonrpc: "2.0", id: 1, method: "eth_blockNumber", params: [] },
+        rate429Fetcher,
+        { maxRetries: 2, baseDelayMs: 1 },
+      ),
+    ).toBe("0x1");
+    expect(rate429Fetcher).toHaveBeenCalledTimes(2);
+
+    // 2. HTTP 200 -32005 "Compute units limit exceeded" retries then fails over WITHOUT halving.
+    const cuUrls: string[] = [];
+    const cuFetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      cuUrls.push(String(url));
+      if (String(url).includes("throttled")) {
+        return jsonResponse({
+          jsonrpc: "2.0",
+          id: 1,
+          error: { code: -32005, message: "Compute units limit exceeded" },
+        });
+      }
+      return jsonResponse({ jsonrpc: "2.0", id: 1, result: [sampleLog(100)] });
+    });
+    const cuRes = await fetchLogsAdaptive({
+      address: ["0x6E7D74FA7d5c90FEF9F0512987605a6d546181Bb"],
+      fromBlock: 100,
+      toBlock: 2099,
+      endpoints: ["https://throttled.rpc", "https://healthy.rpc"],
+      defaultChunkSize: 2000,
+      minChunkSize: 100,
+      maxChunksPerTick: 10,
+      fetcher: cuFetcher,
+      rpcOptions: { maxRetries: 1, baseDelayMs: 1 },
+    });
+    expect(cuRes.reachedTarget).toBe(true);
+    expect(cuRes.rpcUsed).toBe("https://healthy.rpc");
+    // 1 initial + 1 retry on throttled.rpc, then immediate failover (zero halving).
+    expect(cuUrls).toEqual([
+      "https://throttled.rpc",
+      "https://throttled.rpc",
+      "https://healthy.rpc",
+    ]);
+
+    // 3. Bare "413" in message does NOT halve; explicit HTTP status 413 DOES halve.
+    const bare413Urls: string[] = [];
+    const bare413Fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      bare413Urls.push(String(url));
+      if (String(url).includes("bad")) {
+        return jsonResponse({
+          jsonrpc: "2.0",
+          id: 1,
+          error: { code: -32000, message: "Block 0x413 not found" },
+        });
+      }
+      return jsonResponse({ jsonrpc: "2.0", id: 1, result: [] });
+    });
+    await fetchLogsAdaptive({
+      address: ["0x6E7D74FA7d5c90FEF9F0512987605a6d546181Bb"],
+      fromBlock: 100,
+      toBlock: 1099,
+      endpoints: ["https://bad.rpc", "https://good.rpc"],
+      defaultChunkSize: 1000,
+      minChunkSize: 100,
+      fetcher: bare413Fetcher,
+      rpcOptions: { maxRetries: 0, baseDelayMs: 1 },
+    });
+    expect(bare413Urls).toEqual(["https://bad.rpc", "https://good.rpc"]);
+
+    const status413Ranges: Array<[number, number]> = [];
+    const status413Fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        params: [{ fromBlock: string; toBlock: string }];
+      };
+      const from = parseInt(body.params[0].fromBlock, 16);
+      const to = parseInt(body.params[0].toBlock, 16);
+      status413Ranges.push([from, to]);
+      if (to - from + 1 > 500) {
+        return jsonResponse({ error: "Request Entity Too Large" }, 413);
+      }
+      return jsonResponse({ jsonrpc: "2.0", id: 1, result: [] });
+    });
+    const res413 = await fetchLogsAdaptive({
+      address: ["0x6E7D74FA7d5c90FEF9F0512987605a6d546181Bb"],
+      fromBlock: 1000,
+      toBlock: 1999,
+      endpoints: ["https://rpc.example"],
+      defaultChunkSize: 1000,
+      minChunkSize: 100,
+      fetcher: status413Fetcher,
+      rpcOptions: { maxRetries: 0, baseDelayMs: 1 },
+    });
+    expect(res413.reachedTarget).toBe(true);
+    expect(status413Ranges).toEqual([
+      [1000, 1999],
+      [1000, 1499],
+      [1500, 1999],
+    ]);
+
+    // 4. Deterministic reverts are NOT retried.
+    for (const revertMsg of ["execution reverted", "invalid opcode"]) {
+      const revertFetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(
+        jsonResponse({
+          jsonrpc: "2.0",
+          id: 1,
+          error: { code: -32000, message: revertMsg },
+        }),
+      );
+      await expect(
+        postEvmRpcJson(
+          "https://rpc.example",
+          { jsonrpc: "2.0", id: 1, method: "eth_call", params: [] },
+          revertFetcher,
+          { maxRetries: 3, baseDelayMs: 1 },
+        ),
+      ).rejects.toThrow(revertMsg);
+      expect(revertFetcher).toHaveBeenCalledTimes(1);
+    }
+  });
 });
 
 describe("fetchEntropyPrices", () => {
