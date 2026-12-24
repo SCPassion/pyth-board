@@ -209,7 +209,9 @@ describe("benchmark script parity with TypeScript sources", () => {
       expect(b.hermesPriceId).toBe(src.hermesPriceId);
       expect(b.llamaCoinId).toBe(src.llamaCoinId);
       expect(b.explorerName).toBe(src.entropyExplorerChainName);
-      expect(Boolean(b.deprecated)).toBe(Boolean(src.deprecated));
+      expect("deprecated" in b && Boolean(b.deprecated)).toBe(
+        Boolean(src.deprecated),
+      );
     }
   });
 
@@ -449,6 +451,16 @@ describe("benchmark script helper unit tests", () => {
         address: "0x5a4a369F4db5df2054994AF031b7b23949b98c0e",
         deprecated: true,
       },
+      abstractActive: {
+        chain: "abstract",
+        address: "0x5a4a369F4db5df2054994AF031b7b23949b98c0e",
+        deprecated: false,
+      },
+      optimismOld: {
+        chain: "optimism",
+        address: "0xdF21D137Aadc95588205586636710ca2890538d5",
+        deprecated: true,
+      },
       b3: {
         chain: "b3",
         address: "0x2000000000000000000000000000000000000003",
@@ -463,14 +475,15 @@ describe("benchmark script helper unit tests", () => {
       kaia: { networkId: 8217, mainnet: true },
       base: { networkId: 8453, mainnet: true },
       abstract: { networkId: 2741, mainnet: true },
+      optimism: { networkId: 10, mainnet: true },
       b3: { networkId: 8333, mainnet: true },
       base_sepolia: { networkId: 84532, mainnet: false },
     };
 
     const parity = computeRegistryParity(contractsMap, evmChainsMap, BENCH_CHAINS);
-    expect(parity.totalEntries).toBe(7);
+    expect(parity.totalEntries).toBe(9);
     expect(parity.discovered).toEqual(["b3 (8333)"]);
-    expect(parity.deprecatedIds).toEqual([2741]);
+    expect(parity.deprecatedIds).toEqual([10]);
   });
 
   it("redactErrorText strips API keys, tokens, secrets, and Bearer headers", () => {
@@ -696,15 +709,15 @@ describe("entropy fee, withdrawal, and price feed helpers", () => {
           deprecated: false,
         },
         {
-          chain: "abstract",
-          address: "0x5a4a369F4db5df2054994AF031b7b23949b98c0e",
+          chain: "optimism",
+          address: "0xdF21D137Aadc95588205586636710ca2890538d5",
           deprecated: true,
         },
       ],
       known,
     );
 
-    expect(res.deprecatedChainIds).toEqual([2741]);
+    expect(res.deprecatedChainIds).toEqual([10]);
     expect(res.deprecatedChainIds).not.toContain(BASE_CHAIN_ID);
   });
 });

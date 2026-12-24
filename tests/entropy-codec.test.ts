@@ -138,8 +138,8 @@ describe("keccak256 and address helpers", () => {
 });
 
 describe("DEFAULT_ENTROPY_CHAINS registry", () => {
-  it("contains all 11 default mainnets with valid checksummed 42-char addresses", () => {
-    expect(DEFAULT_ENTROPY_CHAINS).toHaveLength(11);
+  it("contains all 10 default mainnets with valid checksummed 42-char addresses", () => {
+    expect(DEFAULT_ENTROPY_CHAINS).toHaveLength(10);
     const ids = new Set<number>();
     const slugs = new Set<string>();
 

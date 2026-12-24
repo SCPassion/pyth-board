@@ -124,15 +124,15 @@ describe("pythEntropy backend", () => {
     vi.useRealTimers();
   });
 
-  it("seeds all 11 default chains idempotently with Abstract deprecated and inactive", async () => {
+  it("seeds all 10 default chains idempotently with Abstract excluded", async () => {
     const t = convexTest(schema, modules);
 
     const first = await t.mutation(
       internal.pythEntropyAdmin.seedDefaultChains,
       { now: BASE_NOW },
     );
-    expect(first.total).toBe(11);
-    expect(first.inserted).toBe(11);
+    expect(first.total).toBe(10);
+    expect(first.inserted).toBe(10);
     expect(first.updated).toBe(0);
 
     // Set cursor on Base and verify second seed preserves it.
@@ -158,10 +158,10 @@ describe("pythEntropy backend", () => {
       { now: BASE_NOW + 1000 },
     );
     expect(second.inserted).toBe(0);
-    expect(second.updated).toBe(11);
+    expect(second.updated).toBe(10);
 
     const status = await t.query(api.pythEntropy.getChainsStatus, {});
-    expect(status.chains).toHaveLength(11);
+    expect(status.chains).toHaveLength(10);
 
     const base = status.chains.find((c) => c.chainId === BASE_CHAIN_ID)!;
     expect(base.lastSyncedBlock).toBe(99_999);
@@ -169,10 +169,7 @@ describe("pythEntropy backend", () => {
     expect(base.active).toBe(true);
     expect(base.status).toBe("active");
 
-    const abstractChain = status.chains.find((c) => c.chainId === 2741)!;
-    expect(abstractChain.deprecated).toBe(true);
-    expect(abstractChain.active).toBe(false);
-    expect(abstractChain.status).toBe("deprecated_upstream");
+    expect(status.chains.find((c) => c.chainId === 2741)).toBeUndefined();
   });
 
   it("supports upsertChain (no backfill start), setChainActive, and removeChain (soft & purge)", async () => {
@@ -779,7 +776,7 @@ describe("pythEntropy backend", () => {
       known,
     );
     expect(fromLiveArray.deprecatedChainIds.sort((a, b) => a - b)).toEqual([
-      146, 2741, 33139, 57073,
+      146, 33139, 57073,
     ]);
     expect(fromLiveArray.discovered).toEqual([
       {
@@ -1522,12 +1519,15 @@ describe("pythEntropy backend", () => {
         }),
       });
 
-      // Deprecated chain (Abstract 2741) with historical sequence number.
-      const abstractChain = await ctx.db
+      // Deprecated chain (Optimism 10) with historical sequence number.
+      const opChain = await ctx.db
         .query("pythEntropyChains")
-        .withIndex("by_chainId", (q) => q.eq("chainId", 2741))
+        .withIndex("by_chainId", (q) => q.eq("chainId", 10))
         .unique();
-      await ctx.db.patch(abstractChain!._id, {
+      await ctx.db.patch(opChain!._id, {
+        active: false,
+        deprecated: true,
+        status: "deprecated_upstream",
         onChainSequenceNumber: 250,
       });
 

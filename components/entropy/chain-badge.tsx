@@ -19,7 +19,6 @@ const KNOWN_CHAINS: Readonly<Record<number, ChainVisual>> = {
   146: { initials: "S", color: "#F59E0B" },
   999: { initials: "HYP", color: "#4FD1C5" },
   1868: { initials: "SON", color: "#818CF8" },
-  2741: { initials: "ABS", color: "#4ADE80" },
   8217: { initials: "KAI", color: "#A3E635" },
   8453: { initials: "BAS", color: "#3B82F6" },
   33139: { initials: "APE", color: "#60A5FA" },

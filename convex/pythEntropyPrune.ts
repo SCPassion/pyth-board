@@ -125,7 +125,7 @@ const SLUG_ALIASES: Record<string, string> = {
 };
 
 // Intentionally excluded from default tracking / auto-discovery (still addable via upsertChain).
-export const IGNORED_UPSTREAM_CHAIN_IDS = new Set([42793, 8217]);
+export const IGNORED_UPSTREAM_CHAIN_IDS = new Set([42793, 8217, 2741]);
 
 export function canonicalizeChainSlug(raw: string): string {
   const cleaned = raw.toLowerCase().replace(/[-_]/g, "").replace(/mainnet$/, "");

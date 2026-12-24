@@ -19,7 +19,7 @@ export const EVM_CHAINS_URL =
 export const DEFILLAMA_CURRENT_URL = "https://coins.llama.fi/prices/current";
 
 // Intentionally excluded from default tracking / auto-discovery (matches convex/pythEntropyPrune.ts)
-export const IGNORED_UPSTREAM_CHAIN_IDS = new Set([42793, 8217]);
+export const IGNORED_UPSTREAM_CHAIN_IDS = new Set([42793, 8217, 2741]);
 
 // Mirrors DEFAULT_ENTROPY_CHAINS in lib/entropy/chains.ts
 export const CHAINS = [
@@ -131,22 +131,6 @@ export const CHAINS = [
       "0xf490b178d0c85683b7a0f2388b40af2e6f7c90cbe0f96b31f315f08d0e5a2d6d",
     llamaCoinId: "coingecko:sonic-3",
     explorerName: "sonic-mainnet",
-  },
-  {
-    chainId: 2741,
-    slug: "abstract",
-    name: "Abstract",
-    tier: 2,
-    contractAddresses: ["0x5a4a369F4db5df2054994AF031b7b23949b98c0e"],
-    finalityLagBlocks: 20,
-    defaultChunkSize: 2000,
-    publicRpcUrls: ["https://api.mainnet.abs.xyz"],
-    nativeSymbol: "ETH",
-    hermesPriceId:
-      "0xff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace",
-    llamaCoinId: "coingecko:ethereum",
-    explorerName: "abstract",
-    deprecated: true,
   },
   {
     chainId: 80094,
