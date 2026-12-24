@@ -181,7 +181,7 @@ function InitializingCard({
   const body = unreachable
     ? "The Convex backend has not exposed the Entropy queries yet. Deploy the latest Convex functions and reload."
     : variant === "paused"
-      ? "Showing the last indexed data. No new requests are being ingested until the sync is re-enabled."
+      ? "Live sync is paused — no new requests are being ingested until sync is re-enabled."
       : "The first sync tick has not produced a summary yet. Charts, fees, and consumers fill in live as soon as requests are indexed — history is not backfilled.";
   const active = rows.filter((r) => r.active);
 
@@ -387,7 +387,9 @@ function EntropyDashboardInner() {
           variant={
             chainsStatus !== undefined && rows.length === 0
               ? "no-chains"
-              : "initializing"
+              : chainsStatus?.syncEnabled === false && rows.length > 0
+                ? "paused"
+                : "initializing"
           }
           rows={rows}
         />
@@ -460,7 +462,10 @@ function EntropyDashboardInner() {
   const elapsedTrackedDays = hasValidTrackedSince
     ? Math.max(1, Math.min(windowDays, (nowMs - trackedSince) / 86_400_000))
     : windowDays;
-  const hasReliableRunRate = elapsedTrackedDays >= 7 && view.requests >= 100;
+  const hasReliableRunRate =
+    !(windowSel === "all" && !hasValidTrackedSince) &&
+    elapsedTrackedDays >= 7 &&
+    view.requests >= 100;
   const daoAnnualizedUsd =
     view.daoRevenueUsd > 0 && elapsedTrackedDays > 0
       ? (view.daoRevenueUsd / elapsedTrackedDays) * 365
@@ -469,9 +474,19 @@ function EntropyDashboardInner() {
     view.requests > 0 ? (view.totalFeesUsd / view.requests) * 1000 : null;
   const hasExactChainConsumers =
     selectedRow !== null && selectedRow.uniqueConsumers !== undefined;
+  const chainConsumersCapped =
+    Boolean(summary.totals.uniqueConsumersCapped) && view.requests > 0;
+  const consumersCapped = selectedRow
+    ? hasExactChainConsumers && chainConsumersCapped
+    : Boolean(summary.totals.uniqueConsumersCapped);
+  const consumersTitle = consumersCapped
+    ? selectedRow
+      ? "Lower bound: derived from a capped consumer scan across the selected window"
+      : "Lower bound: unique consumer count hit the scan cap for the selected window"
+    : undefined;
   const consumersLabel = selectedRow
     ? hasExactChainConsumers
-      ? fmtInt(selectedRow.uniqueConsumers!)
+      ? `${fmtInt(selectedRow.uniqueConsumers!)}${chainConsumersCapped ? "+" : ""}`
       : fmtInt(filteredConsumerCount)
     : `${fmtInt(summary.totals.uniqueConsumers)}${summary.totals.uniqueConsumersCapped ? "+" : ""}`;
   const showInTop50Qualifier =
@@ -507,7 +522,9 @@ function EntropyDashboardInner() {
     : (summary.totals.totalAccruedPythFeesUsd ?? null);
   const daoContext = summary.daoContext;
   const pythPriceUsd =
-    daoContext?.pythPriceUsd != null && daoContext.pythPriceUsd > 0
+    daoContext?.pythPriceUsd != null &&
+    Number.isFinite(daoContext.pythPriceUsd) &&
+    daoContext.pythPriceUsd > 0
       ? daoContext.pythPriceUsd
       : null;
   const equivalentPyth =
@@ -760,6 +777,7 @@ function EntropyDashboardInner() {
           <KpiCard
             label={selectedRow ? "Active dApps" : "Active chains · dApps"}
             tone="teal"
+            title={consumersTitle}
             value={
               selectedRow
                 ? consumersLabel
@@ -984,8 +1002,8 @@ function Methodology({
             </h3>
             <p>
               {tapeMode === "full"
-                ? "Full-mode retention is active: every indexed request (fulfilled, failed, and pending) is stored on the live request tape alongside full aggregate counts, fees, and consumer metrics."
-                : "To keep storage small, the live tape stores 100% of failed and pending requests plus only the latest 25 fulfilled requests per chain per sync tick. Aggregate counts, fees, and consumers are computed from every indexed request before trimming."}
+                ? "Full-mode retention is active: every indexed request (fulfilled, failed, and pending) is stored on the live request tape alongside full aggregate counts, fees, and consumer metrics. Recent request rows on the live tape are pruned after a 3-day TTL."
+                : "To keep storage small, the live tape stores 100% of failed and pending requests plus only the latest 25 fulfilled requests per chain per sync tick, and recent request rows are pruned after a 3-day TTL. Aggregate counts, fees, and consumers are computed from every indexed request before trimming."}
             </p>
           </section>
           <section className="space-y-2" aria-labelledby="entropy-prices">

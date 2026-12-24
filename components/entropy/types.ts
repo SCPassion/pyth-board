@@ -327,7 +327,7 @@ export function fmtLatency(seconds: number | null): string {
   if (seconds === null || !Number.isFinite(seconds)) return "—";
   const clamped = Math.max(0, seconds);
   if (clamped < 59.95) return `${clamped.toFixed(1)}s`;
-  if (clamped < 3600) return `${(clamped / 60).toFixed(1)}m`;
+  if (clamped < 3597) return `${(clamped / 60).toFixed(1)}m`;
   return `${(clamped / 3600).toFixed(1)}h`;
 }
 
