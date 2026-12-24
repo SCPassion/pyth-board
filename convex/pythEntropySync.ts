@@ -59,6 +59,7 @@ export function planCaughtUpEthCalls(params: {
   hasLastPythFee: boolean;
   hasLastAccruedPyth: boolean;
   hasProviderFeeConfigCache: boolean;
+  needsReconcile?: boolean;
   lastFeeConfigSyncAt?: number;
   lastProviderCheckAt?: number;
   now: number;
@@ -80,7 +81,10 @@ export function planCaughtUpEthCalls(params: {
     readAccruedPyth:
       params.hasRequests || params.hasWithdrawals || !params.hasLastAccruedPyth,
     readProviderInfo:
-      params.hasRequests || params.hasWithdrawals || providerCheckStale,
+      params.hasRequests ||
+      params.hasWithdrawals ||
+      Boolean(params.needsReconcile) ||
+      providerCheckStale,
     readFeeV2:
       params.hasProviderFeeConfig ||
       !params.hasProviderFeeConfigCache ||
@@ -211,10 +215,17 @@ function distributeWeiShares(
 export function dedupeEntropyRequestedEvents(
   chainId: number,
   events: EntropyRequestedEvent[],
+  primaryContractAddress?: string,
 ): EntropyRequestedEvent[] {
   const byKey = new Map<string, EntropyRequestedEvent>();
   for (const ev of events) {
-    const key = makeEntropyDedupKey(chainId, ev.provider, ev.sequenceNumber);
+    const key = makeEntropyDedupKey(
+      chainId,
+      ev.provider,
+      ev.sequenceNumber,
+      ev.contractAddress,
+      primaryContractAddress,
+    );
     const prev = byKey.get(key);
     if (!prev) {
       byKey.set(key, ev);
@@ -248,10 +259,17 @@ export function dedupeEntropyRequestedEvents(
 export function dedupeEntropyRevealedEvents(
   chainId: number,
   events: EntropyRevealedEvent[],
+  primaryContractAddress?: string,
 ): EntropyRevealedEvent[] {
   const byKey = new Map<string, EntropyRevealedEvent>();
   for (const ev of events) {
-    const key = makeEntropyDedupKey(chainId, ev.provider, ev.sequenceNumber);
+    const key = makeEntropyDedupKey(
+      chainId,
+      ev.provider,
+      ev.sequenceNumber,
+      ev.contractAddress,
+      primaryContractAddress,
+    );
     const prev = byKey.get(key);
     if (!prev) {
       byKey.set(key, ev);
@@ -1146,10 +1164,12 @@ async function syncOneChain(
     const dedupedRequestedEvents = dedupeEntropyRequestedEvents(
       chain.chainId,
       requestedEvents,
+      primaryContractLower,
     );
     const dedupedRevealedEvents = dedupeEntropyRevealedEvents(
       chain.chainId,
       revealedEvents,
+      primaryContractLower,
     );
 
     const prevPendingProviderWithdrawals = parseWeiMap(
@@ -1180,13 +1200,15 @@ async function syncOneChain(
 
     const fallbackPythFeeWei = safeBigInt(chain.lastPythFeeWei);
 
-    // Join Requested <-> Revealed in memory by (chainId, provider, sequenceNumber).
+    // Join Requested <-> Revealed in memory by (chainId, [secondaryContract], provider, sequenceNumber).
     const revealsByKey = new Map<string, EntropyRevealedEvent>();
     for (const rev of dedupedRevealedEvents) {
       const dk = makeEntropyDedupKey(
         chain.chainId,
         rev.provider,
         rev.sequenceNumber,
+        rev.contractAddress,
+        primaryContractLower,
       );
       revealsByKey.set(dk, rev);
     }
@@ -1211,6 +1233,8 @@ async function syncOneChain(
         chain.chainId,
         provKey,
         req.sequenceNumber,
+        req.contractAddress,
+        primaryContractLower,
       );
       const isPrimary = req.contractAddress === primaryContractLower;
       if (isPrimary) {
@@ -1289,6 +1313,8 @@ async function syncOneChain(
           chain.chainId,
           rev.provider,
           rev.sequenceNumber,
+          rev.contractAddress,
+          primaryContractLower,
         );
         return !matchedRevealKeys.has(dk);
       })
@@ -1297,6 +1323,8 @@ async function syncOneChain(
           chain.chainId,
           rev.provider,
           rev.sequenceNumber,
+          rev.contractAddress,
+          primaryContractLower,
         );
         return {
           dedupKey: dk,
@@ -1370,6 +1398,7 @@ async function syncOneChain(
 
     let nextFeeConfigSyncAt = chain.lastFeeConfigSyncAt;
     let nextProviderCheckAt = chain.lastProviderCheckAt;
+    let providerReconciledCleanly = false;
 
     if (isCaughtUp) {
       const hasAnyFeeCache = [...seenProviders].every((pk) =>
@@ -1383,6 +1412,8 @@ async function syncOneChain(
         hasLastPythFee: Boolean(chain.lastPythFeeWei),
         hasLastAccruedPyth: Boolean(chain.lastAccruedPythFeesWei),
         hasProviderFeeConfigCache: hasAnyFeeCache,
+        needsReconcile:
+          prevPendingReconcileWei > 0n || prevPartialChunkRecovery,
         lastFeeConfigSyncAt: chain.lastFeeConfigSyncAt,
         lastProviderCheckAt: chain.lastProviderCheckAt,
         now,
@@ -1655,6 +1686,11 @@ async function syncOneChain(
         }
       }
 
+      providerReconciledCleanly =
+        callPlan.readProviderInfo &&
+        allProvidersReadClean &&
+        (anyProviderReconciled || primaryRequestCount === 0);
+
       const summedSeq = sumProviderSequenceNumbers(providers);
       if (summedSeq !== null) {
         nextOnChainSeq = summedSeq;
@@ -1688,7 +1724,9 @@ async function syncOneChain(
       ),
       pendingReconcileDaoWithdrawalsWei:
         nextPendingDaoWithdrawalsWei.toString(),
-      partialChunkRecovery: false,
+      partialChunkRecovery: providerReconciledCleanly
+        ? false
+        : prevPartialChunkRecovery,
       sequenceGapDetected,
       ...(nextFeeConfigSyncAt !== undefined
         ? { lastFeeConfigSyncAt: nextFeeConfigSyncAt }

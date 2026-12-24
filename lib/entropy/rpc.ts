@@ -40,7 +40,12 @@ export function redactRpcSecrets(text: string): string {
     process.env?.DRPC_API_KEY &&
     process.env.DRPC_API_KEY.length >= 8
   ) {
-    redacted = redacted.split(process.env.DRPC_API_KEY).join("[REDACTED]");
+    const rawKey = process.env.DRPC_API_KEY;
+    redacted = redacted.split(rawKey).join("[REDACTED]");
+    const encodedKey = encodeURIComponent(rawKey);
+    if (encodedKey !== rawKey) {
+      redacted = redacted.split(encodedKey).join("[REDACTED]");
+    }
   }
   return redacted;
 }

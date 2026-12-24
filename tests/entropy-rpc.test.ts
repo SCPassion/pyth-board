@@ -816,6 +816,16 @@ describe("redactRpcSecrets", () => {
       expect(
         redactRpcSecrets("raw leak: super-secret-drpc-env-value-1234 in body"),
       ).toBe("raw leak: [REDACTED] in body");
+
+      process.env.DRPC_API_KEY = "abc+def/ghi=123";
+      expect(
+        redactRpcSecrets(
+          `encoded leak: ${encodeURIComponent("abc+def/ghi=123")} in body`,
+        ),
+      ).toBe("encoded leak: [REDACTED] in body");
+      expect(redactRpcSecrets("raw leak: abc+def/ghi=123 in body")).toBe(
+        "raw leak: [REDACTED] in body",
+      );
     } finally {
       if (prevKey === undefined) delete process.env.DRPC_API_KEY;
       else process.env.DRPC_API_KEY = prevKey;

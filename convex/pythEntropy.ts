@@ -304,7 +304,14 @@ export function makeEntropyDedupKey(
   chainId: number,
   provider: string,
   sequenceNumber: string,
+  contractAddress?: string,
+  primaryContractAddress?: string,
 ): string {
+  const normContract = contractAddress?.toLowerCase();
+  const normPrimary = primaryContractAddress?.toLowerCase();
+  if (normContract && (!normPrimary || normContract !== normPrimary)) {
+    return `${chainId}:${normContract}:${provider.toLowerCase()}:${sequenceNumber}`;
+  }
   return `${chainId}:${provider.toLowerCase()}:${sequenceNumber}`;
 }
 
@@ -1799,7 +1806,7 @@ export const applyChainSyncBatch = internalMutation({
         chainPatch.lastError =
           args.onChainState.lastError === null
             ? undefined
-            : args.onChainState.lastError;
+            : redactRpcSecrets(args.onChainState.lastError).slice(0, 500);
       }
       if (args.onChainState.status !== undefined) {
         chainPatch.status = args.onChainState.status;
