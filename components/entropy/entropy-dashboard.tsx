@@ -494,6 +494,10 @@ function EntropyDashboardInner() {
     !hasExactChainConsumers &&
     filteredConsumerCount === 0 &&
     view.requests > 0;
+  const noChainConsumersInGlobalTop50 =
+    selectedRow !== null &&
+    filteredConsumerCount === 0 &&
+    view.requests > 0;
   const activeChainCount = rows.filter((r) => r.active).length;
 
   const settledFulfillmentRate = selectedRow
@@ -860,8 +864,8 @@ function EntropyDashboardInner() {
           index="05"
           title="Top consumer dApps"
           description={
-            showInTop50Qualifier
-              ? "No consumers in the global top 50 for this chain in the selected window."
+            noChainConsumersInGlobalTop50
+              ? "No consumers on this chain rank in the global top 50 for the selected window."
               : filteredConsumerCount > 0
                 ? `${fmtInt(filteredConsumerCount)} consumer dApps ranked by request count in the selected window.`
                 : "Contracts requesting the most randomness in the selected window."
@@ -873,6 +877,11 @@ function EntropyDashboardInner() {
           selectedConsumer={selectedConsumer}
           onSelectConsumer={handleSelectConsumer}
           totalWindowRequests={view.requests}
+          emptyMessage={
+            noChainConsumersInGlobalTop50
+              ? "No consumers on this chain rank in the global top 50 for this window."
+              : undefined
+          }
         />
       </section>
 

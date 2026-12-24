@@ -524,12 +524,14 @@ export function TopConsumersTable({
   selectedConsumer = null,
   onSelectConsumer,
   totalWindowRequests,
+  emptyMessage = "No consumer activity tracked for this selection yet.",
 }: {
   consumers: EntropyConsumer[];
   nowMs: number;
   selectedConsumer?: { address: string; chainId: number } | null;
   onSelectConsumer?: (consumer: { address: string; chainId: number } | null) => void;
   totalWindowRequests?: number;
+  emptyMessage?: string;
 }) {
   const [search, setSearch] = useState("");
   const [showAll, setShowAll] = useState(false);
@@ -668,7 +670,7 @@ export function TopConsumersTable({
             <EmptyRow colSpan={onSelectConsumer ? 9 : 8}>
               {query
                 ? "No consumers match your search filter."
-                : "No consumer activity tracked for this selection yet."}
+                : emptyMessage}
             </EmptyRow>
           ) : (
             displayedConsumers.map((c, index) => {

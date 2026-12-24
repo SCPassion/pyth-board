@@ -57,8 +57,8 @@ export interface EntropySummaryResponse {
     uniqueConsumersCapped?: boolean;
     allTimeOnChainRequests: number;
     allTimeOnChainRequestsAllChains?: number;
-    totalAccruedPythFeesUsd?: number;
-    totalAccruedProviderFeesUsd?: number;
+    totalAccruedPythFeesUsd?: number | null;
+    totalAccruedProviderFeesUsd?: number | null;
   };
   daoContext?: {
     latestReportPeriodLabel: string | null;
