@@ -1184,7 +1184,9 @@ async function syncOneChain(
     const prevPartialChunkRecovery = Boolean(chain.partialChunkRecovery);
 
     const providers = parseProvidersJson(chain.providersJson);
-    const anchoredProviderKeys = new Set(Object.keys(providers));
+    const anchoredProviderKeys = new Set(
+      Object.keys(providers).map((k) => k.toLowerCase()),
+    );
     const defaultProvKey = chain.defaultProvider.toLowerCase();
     const seenProviders = new Set<string>([
       defaultProvKey,
@@ -1629,6 +1631,11 @@ async function syncOneChain(
 
       if (allProvidersReadClean && anyProviderReconciled) {
         nextPendingProviderWithdrawals = new Map();
+      } else if (allProvidersReadClean && newlyAnchoredProviders.size > 0) {
+        nextPendingProviderWithdrawals = new Map(effectiveProviderWithdrawals);
+        for (const pk of newlyAnchoredProviders) {
+          nextPendingProviderWithdrawals.delete(pk);
+        }
       }
 
       if (
