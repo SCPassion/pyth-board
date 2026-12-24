@@ -404,7 +404,11 @@ export function parseProvidersJson(
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return {};
     }
-    return parsed as Record<string, EntropyProviderState>;
+    const normalized: Record<string, EntropyProviderState> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, EntropyProviderState>)) {
+      normalized[k.toLowerCase()] = v;
+    }
+    return normalized;
   } catch {
     return {};
   }

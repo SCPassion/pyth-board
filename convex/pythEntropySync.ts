@@ -60,6 +60,7 @@ export function planCaughtUpEthCalls(params: {
   hasLastAccruedPyth: boolean;
   hasProviderFeeConfigCache: boolean;
   needsReconcile?: boolean;
+  needsDaoReconcile?: boolean;
   lastFeeConfigSyncAt?: number;
   lastProviderCheckAt?: number;
   now: number;
@@ -79,7 +80,10 @@ export function planCaughtUpEthCalls(params: {
   return {
     readPythFee: !params.hasLastPythFee || params.hasPythFeeSet || feeConfigStale,
     readAccruedPyth:
-      params.hasRequests || params.hasWithdrawals || !params.hasLastAccruedPyth,
+      params.hasRequests ||
+      params.hasWithdrawals ||
+      Boolean(params.needsDaoReconcile) ||
+      !params.hasLastAccruedPyth,
     readProviderInfo:
       params.hasRequests ||
       params.hasWithdrawals ||
@@ -90,6 +94,15 @@ export function planCaughtUpEthCalls(params: {
       !params.hasProviderFeeConfigCache ||
       feeConfigStale,
   };
+}
+
+function tryDecodeUint128Result(hex: string | null): string | null {
+  if (!hex || hex === "0x") return null;
+  try {
+    return decodeUint128Result(hex);
+  } catch {
+    return null;
+  }
 }
 
 export function isEntropySyncEnabled(force?: boolean): boolean {
@@ -955,9 +968,11 @@ async function syncOneChain(
 
       const providers = parseProvidersJson(chain.providersJson);
       const defaultProvKey = chain.defaultProvider.toLowerCase();
-      const baselinePythFeeWei = pythFeeRaw
-        ? decodeUint128Result(pythFeeRaw)
-        : undefined;
+      const baselinePythFeeWei = tryDecodeUint128Result(pythFeeRaw) ?? undefined;
+      const baselineAccruedPythFeeWei =
+        accruedRaw && !accruedUsedLatestFallback
+          ? (tryDecodeUint128Result(accruedRaw) ?? undefined)
+          : undefined;
       if (providerInfo) {
         providers[defaultProvKey] = {
           lastAccruedFeesWei: providerInfo.accruedFeesInWei,
@@ -989,10 +1004,7 @@ async function syncOneChain(
             ? Number(providerInfo.sequenceNumber)
             : chain.onChainSequenceNumber,
           lastPythFeeWei: baselinePythFeeWei,
-          lastAccruedPythFeesWei:
-            accruedRaw && !accruedUsedLatestFallback
-              ? decodeUint128Result(accruedRaw)
-              : undefined,
+          lastAccruedPythFeesWei: baselineAccruedPythFeeWei,
           providersJson: JSON.stringify(providers),
           pendingReconcileFeeWei: "0",
           pendingReconcileProviderWithdrawalsJson: "{}",
@@ -1423,7 +1435,10 @@ async function syncOneChain(
         hasLastAccruedPyth: Boolean(chain.lastAccruedPythFeesWei),
         hasProviderFeeConfigCache: hasAnyFeeCache,
         needsReconcile:
-          prevPendingReconcileWei > 0n || prevPartialChunkRecovery,
+          prevPendingReconcileWei > 0n ||
+          prevPartialChunkRecovery ||
+          prevPendingProviderWithdrawals.size > 0,
+        needsDaoReconcile: prevPendingDaoWithdrawalsWei > 0n,
         lastFeeConfigSyncAt: chain.lastFeeConfigSyncAt,
         lastProviderCheckAt: chain.lastProviderCheckAt,
         now,
@@ -1451,9 +1466,13 @@ async function syncOneChain(
             ).catch(() => null)
           : Promise.resolve(null),
       ]);
-      if (accruedRaw && !accruedUsedLatestFallback) {
+      const decodedAccrued =
+        accruedRaw && !accruedUsedLatestFallback
+          ? tryDecodeUint128Result(accruedRaw)
+          : null;
+      if (decodedAccrued !== null) {
         accruedReadClean = true;
-        nextLastAccruedPythFeesWei = decodeUint128Result(accruedRaw);
+        nextLastAccruedPythFeesWei = decodedAccrued;
         nextPendingDaoWithdrawalsWei = 0n;
         const quietDaoDeltaWei = prevPartialChunkRecovery
           ? 0n
@@ -1479,8 +1498,9 @@ async function syncOneChain(
           });
         }
       }
-      if (pythFeeRaw) {
-        nextLastPythFeeWei = decodeUint128Result(pythFeeRaw);
+      const decodedPythFee = tryDecodeUint128Result(pythFeeRaw);
+      if (decodedPythFee !== null) {
+        nextLastPythFeeWei = decodedPythFee;
         nextFeeConfigSyncAt = now;
       }
 
