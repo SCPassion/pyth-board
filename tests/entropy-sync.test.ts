@@ -17,6 +17,8 @@ import {
 } from "../convex/pythEntropyPrune";
 import {
   computeQuietDaoReconcileDeltaWei,
+  dedupeEntropyRequestedEvents,
+  dedupeEntropyRevealedEvents,
   planCaughtUpEthCalls,
   reconcileRequestBatchByProvider,
   resolveEventTimestamps,
@@ -24,7 +26,12 @@ import {
   shouldCheckSequenceGap,
   sumProviderSequenceNumbers,
 } from "../convex/pythEntropySync";
-import { DEFAULT_ENTROPY_CHAINS, DEFAULT_ENTROPY_PROVIDER } from "../lib/entropy";
+import {
+  DEFAULT_ENTROPY_CHAINS,
+  DEFAULT_ENTROPY_PROVIDER,
+  type EntropyRequestedEvent,
+  type EntropyRevealedEvent,
+} from "../lib/entropy";
 
 const modules = import.meta.glob("../convex/**/*.ts");
 
@@ -84,7 +91,10 @@ function makeRequest(opts: {
             revealTime: opts.reveal.revealTime ?? requestTime + 2_000,
             latencySeconds: opts.reveal.latencySeconds ?? 2,
             callbackFailed: opts.reveal.callbackFailed ?? false,
-            callbackGasUsed: opts.reveal.callbackGasUsed ?? 42_000,
+            callbackGasUsed:
+              opts.reveal.callbackGasUsed !== undefined
+                ? opts.reveal.callbackGasUsed
+                : 42_000,
           },
         }
       : {}),
@@ -1597,5 +1607,425 @@ describe("pythEntropy backend", () => {
     expect(ape.accruedProviderFeesNative).toBeNull();
     expect(ape.accruedProviderFeesUsd).toBeNull();
     expect(ape.currentTotalFeeUsd).toBeNull();
+  });
+
+  it("deduplicates dual V1+V2 Requested and Revealed logs preferring V2 and preserves un-halved provider fees", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    const v1Req: EntropyRequestedEvent = {
+      kind: "requested",
+      eventName: "RequestedWithCallback",
+      protocolVersion: "v1",
+      contractAddress: DEFAULT_ENTROPY_CHAINS[0].contractAddresses[0],
+      blockNumber: 64573858,
+      transactionHash: "0xreqtx1",
+      logIndex: 1,
+      removed: false,
+      topic0: "0xa4c85ab6",
+      provider: DEFAULT_ENTROPY_PROVIDER,
+      caller: CONSUMER_A,
+      sequenceNumber: "101339",
+      userContribution: "0x" + "1".repeat(64),
+      gasLimit: null,
+      useBlockhash: false,
+      isRequestWithCallback: true,
+      extraArgs: null,
+    };
+    const v2Req: EntropyRequestedEvent = {
+      ...v1Req,
+      eventName: "Requested",
+      protocolVersion: "v2",
+      logIndex: 2,
+      topic0: "0x209bbfee",
+      provider: PROVIDER_LOWER,
+      gasLimit: 500_000,
+    };
+    const v1Rev: EntropyRevealedEvent = {
+      kind: "revealed",
+      eventName: "RevealedWithCallback",
+      protocolVersion: "v1",
+      contractAddress: DEFAULT_ENTROPY_CHAINS[0].contractAddresses[0],
+      blockNumber: 64573860,
+      transactionHash: "0xrevtx1",
+      logIndex: 3,
+      removed: false,
+      topic0: "0x40be225f",
+      provider: DEFAULT_ENTROPY_PROVIDER,
+      caller: CONSUMER_A,
+      sequenceNumber: "101339",
+      randomNumber: "0x" + "2".repeat(64),
+      userContribution: "0x" + "1".repeat(64),
+      providerContribution: "0x" + "3".repeat(64),
+      callbackFailed: false,
+      callbackReturnValue: null,
+      callbackGasUsed: null,
+      extraArgs: null,
+    };
+    const v2Rev: EntropyRevealedEvent = {
+      ...v1Rev,
+      eventName: "Revealed",
+      protocolVersion: "v2",
+      logIndex: 4,
+      topic0: "0x2231996c",
+      provider: PROVIDER_LOWER,
+      callbackGasUsed: 75_266,
+    };
+
+    // V1 before V2 -> single V2 request & reveal with gasLimit + callbackGasUsed.
+    const dedupedReqs = dedupeEntropyRequestedEvents(BASE_CHAIN_ID, [
+      v1Req,
+      v2Req,
+    ]);
+    const dedupedRevs = dedupeEntropyRevealedEvents(BASE_CHAIN_ID, [
+      v1Rev,
+      v2Rev,
+    ]);
+    expect(dedupedReqs).toHaveLength(1);
+    expect(dedupedReqs[0].protocolVersion).toBe("v2");
+    expect(dedupedReqs[0].gasLimit).toBe(500_000);
+    expect(dedupedRevs).toHaveLength(1);
+    expect(dedupedRevs[0].protocolVersion).toBe("v2");
+    expect(dedupedRevs[0].callbackGasUsed).toBe(75_266);
+
+    // Future V3 beats V2; same-version tie-breaks prefer non-null gas, callbackFailed, higher logIndex.
+    const v3Req: EntropyRequestedEvent = {
+      ...v2Req,
+      protocolVersion: "v3",
+      gasLimit: null,
+      logIndex: 0,
+    };
+    expect(
+      dedupeEntropyRequestedEvents(BASE_CHAIN_ID, [v2Req, v3Req])[0]
+        .protocolVersion,
+    ).toBe("v3");
+    expect(
+      dedupeEntropyRequestedEvents(BASE_CHAIN_ID, [
+        { ...v1Req, gasLimit: 120_000, logIndex: 1 },
+        { ...v1Req, gasLimit: null, logIndex: 9 },
+      ])[0].gasLimit,
+    ).toBe(120_000);
+    expect(
+      dedupeEntropyRequestedEvents(BASE_CHAIN_ID, [
+        { ...v2Req, logIndex: 1 },
+        { ...v2Req, logIndex: 5 },
+      ])[0].logIndex,
+    ).toBe(5);
+    expect(
+      dedupeEntropyRevealedEvents(BASE_CHAIN_ID, [
+        { ...v1Rev, callbackFailed: true, logIndex: 1 },
+        { ...v1Rev, callbackFailed: false, logIndex: 9 },
+      ])[0].callbackFailed,
+    ).toBe(true);
+    expect(
+      dedupeEntropyRevealedEvents(BASE_CHAIN_ID, [
+        { ...v1Rev, callbackGasUsed: 42_000, callbackFailed: false, logIndex: 1 },
+        { ...v1Rev, callbackGasUsed: null, callbackFailed: true, logIndex: 9 },
+      ])[0].callbackGasUsed,
+    ).toBe(42_000);
+
+    // Build single deduped batch and verify decodedCountByProvider === 1 & un-halved provider fee.
+    const decodedCountByProvider = new Map<string, number>();
+    const revealsByKey = new Map(
+      dedupedRevs.map((r) => [
+        makeEntropyDedupKey(BASE_CHAIN_ID, r.provider, r.sequenceNumber),
+        r,
+      ]),
+    );
+    const requestBatch = dedupedReqs.map((req) => {
+      const provKey = req.provider.toLowerCase();
+      decodedCountByProvider.set(
+        provKey,
+        (decodedCountByProvider.get(provKey) ?? 0) + 1,
+      );
+      const rev = revealsByKey.get(
+        makeEntropyDedupKey(BASE_CHAIN_ID, provKey, req.sequenceNumber),
+      )!;
+      return makeRequest({
+        chainId: BASE_CHAIN_ID,
+        seq: req.sequenceNumber,
+        provider: provKey,
+        consumer: req.caller,
+        protocolVersion: req.protocolVersion,
+        gasLimit: req.gasLimit,
+        daoFeeNative: 0.00001,
+        daoFeeUsd: 0.02,
+        providerFeeUsd: 0.015,
+        feeNative: 0.0000175,
+        feeUsd: 0.035,
+        reveal: { callbackGasUsed: rev.callbackGasUsed, callbackFailed: rev.callbackFailed },
+      });
+    });
+
+    expect(decodedCountByProvider.get(PROVIDER_LOWER)).toBe(1);
+    const exactProviderWei = 10_000_000_000_000n; // 0.00001 ETH * $2000 = $0.02 exact
+    reconcileRequestBatchByProvider(
+      requestBatch,
+      new Map([[PROVIDER_LOWER, exactProviderWei]]),
+      18,
+      2_000,
+    );
+    expect(requestBatch[0].providerFeeUsd).toBeCloseTo(0.02, 10);
+    expect(requestBatch[0].feeUsd).toBeCloseTo(0.04, 10);
+
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: BASE_CHAIN_ID,
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + HOUR_MS,
+      requests: requestBatch,
+      orphanReveals: [],
+    });
+    await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+      now: BASE_NOW,
+      windows: ["24h"],
+    });
+
+    const summary = await t.query(api.pythEntropy.getSummary, { window: "24h" });
+    expect(summary!.totals.requests).toBe(1);
+    expect(summary!.totals.byVersion).toEqual({ v2: 1 });
+    expect(summary!.totals.providerFeesUsd).toBeCloseTo(0.02, 10);
+    expect(summary!.totals.avgCallbackGasUsed).toBeCloseTo(75_266, 4);
+    expect(summary!.totals.avgCallbackGasEfficiency).toBeCloseTo(
+      75_266 / 500_000,
+      8,
+    );
+
+    const recent = await t.query(api.pythEntropy.getRecentRequests, {
+      chainId: BASE_CHAIN_ID,
+    });
+    expect(recent).toHaveLength(1);
+    expect(recent[0].protocolVersion).toBe("v2");
+    expect(recent[0].gasLimit).toBe(500_000);
+    expect(recent[0].callbackGasUsed).toBe(75_266);
+  });
+
+  it("prefers V2 over V1 when logs arrive in reversed order and merges reveals in applyChainSyncBatch", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    const v2Req: EntropyRequestedEvent = {
+      kind: "requested",
+      eventName: "Requested",
+      protocolVersion: "v2",
+      contractAddress: DEFAULT_ENTROPY_CHAINS[0].contractAddresses[0],
+      blockNumber: 64573858,
+      transactionHash: "0xreqtx2",
+      logIndex: 1,
+      removed: false,
+      topic0: "0x209bbfee",
+      provider: PROVIDER_LOWER,
+      caller: CONSUMER_A,
+      sequenceNumber: "101340",
+      userContribution: "0x" + "1".repeat(64),
+      gasLimit: 500_000,
+      useBlockhash: null,
+      isRequestWithCallback: true,
+      extraArgs: null,
+    };
+    const v1Req: EntropyRequestedEvent = {
+      ...v2Req,
+      eventName: "RequestedWithCallback",
+      protocolVersion: "v1",
+      logIndex: 2,
+      topic0: "0xa4c85ab6",
+      gasLimit: null,
+    };
+    const v2Rev: EntropyRevealedEvent = {
+      kind: "revealed",
+      eventName: "Revealed",
+      protocolVersion: "v2",
+      contractAddress: DEFAULT_ENTROPY_CHAINS[0].contractAddresses[0],
+      blockNumber: 64573860,
+      transactionHash: "0xrevtx2",
+      logIndex: 1,
+      removed: false,
+      topic0: "0x2231996c",
+      provider: PROVIDER_LOWER,
+      caller: CONSUMER_A,
+      sequenceNumber: "101340",
+      randomNumber: "0x" + "2".repeat(64),
+      userContribution: "0x" + "1".repeat(64),
+      providerContribution: "0x" + "3".repeat(64),
+      callbackFailed: false,
+      callbackReturnValue: null,
+      callbackGasUsed: 75_266,
+      extraArgs: null,
+    };
+    const v1Rev: EntropyRevealedEvent = {
+      ...v2Rev,
+      eventName: "RevealedWithCallback",
+      protocolVersion: "v1",
+      logIndex: 2,
+      topic0: "0x40be225f",
+      callbackGasUsed: null,
+    };
+
+    const dedupedReqs = dedupeEntropyRequestedEvents(BASE_CHAIN_ID, [
+      v2Req,
+      v1Req,
+    ]);
+    const dedupedRevs = dedupeEntropyRevealedEvents(BASE_CHAIN_ID, [
+      v2Rev,
+      v1Rev,
+    ]);
+    expect(dedupedReqs[0].protocolVersion).toBe("v2");
+    expect(dedupedReqs[0].gasLimit).toBe(500_000);
+    expect(dedupedRevs[0].protocolVersion).toBe("v2");
+    expect(dedupedRevs[0].callbackGasUsed).toBe(75_266);
+
+    // applyChainSyncBatch also handles direct V2+V1 duplicate inputs and merges reveals.
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: BASE_CHAIN_ID,
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + HOUR_MS,
+      requests: [
+        makeRequest({
+          seq: "101340",
+          protocolVersion: "v2",
+          gasLimit: 500_000,
+          reveal: { callbackGasUsed: 75_266 },
+        }),
+        makeRequest({
+          seq: "101340",
+          protocolVersion: "v1",
+          gasLimit: null,
+          reveal: { callbackGasUsed: null },
+        }),
+        // Split case: V1 arrives first with reveal, V2 arrives second without reveal.
+        makeRequest({
+          seq: "101341",
+          protocolVersion: "v1",
+          gasLimit: null,
+          reveal: { callbackGasUsed: null, latencySeconds: 3 },
+        }),
+        makeRequest({
+          seq: "101341",
+          protocolVersion: "v2",
+          gasLimit: 400_000,
+        }),
+      ],
+      orphanReveals: [],
+    });
+
+    await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+      now: BASE_NOW,
+      windows: ["24h"],
+    });
+    const summary = await t.query(api.pythEntropy.getSummary, { window: "24h" });
+    expect(summary!.totals.requests).toBe(2);
+    expect(summary!.totals.fulfilled).toBe(2);
+    expect(summary!.totals.byVersion).toEqual({ v2: 2 });
+    expect(summary!.totals.avgCallbackGasUsed).toBe(75_266);
+    expect(summary!.totals.avgCallbackGasEfficiency).toBeCloseTo(
+      75_266 / 500_000,
+      8,
+    );
+
+    const recent = await t.query(api.pythEntropy.getRecentRequests, {
+      chainId: BASE_CHAIN_ID,
+    });
+    const r40 = recent.find((r) => r.sequenceNumber === "101340")!;
+    const r41 = recent.find((r) => r.sequenceNumber === "101341")!;
+    expect(r40.protocolVersion).toBe("v2");
+    expect(r40.gasLimit).toBe(500_000);
+    expect(r40.callbackGasUsed).toBe(75_266);
+    expect(r41.protocolVersion).toBe("v2");
+    expect(r41.gasLimit).toBe(400_000);
+    expect(r41.callbackGasUsed).toBeNull();
+    expect(r41.status).toBe("fulfilled");
+    expect(r41.latencySeconds).toBe(3);
+  });
+
+  it("never clamps totalFeesUsd below daoRevenueUsd + providerFeesUsd on negative provider-fee rollupAdjustments", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    const bucketTime = BASE_NOW - 5 * 60_000;
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: BASE_CHAIN_ID,
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + HOUR_MS,
+      requests: [
+        makeRequest({
+          seq: "1",
+          requestTime: bucketTime,
+          daoFeeNative: 0.00061,
+          daoFeeUsd: 0.9337026,
+          providerFeeUsd: 0.4,
+          feeNative: 0.000871,
+          feeUsd: 1.3337026,
+          reveal: { callbackFailed: false },
+        }),
+      ],
+      orphanReveals: [],
+      rollupAdjustments: [
+        {
+          bucketTime,
+          totalFeesNativeDelta: -0.002,
+          totalFeesUsdDelta: -3.0,
+          providerFeesUsdDelta: -3.0,
+        },
+      ],
+    });
+
+    await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+      now: BASE_NOW,
+      windows: ["24h"],
+    });
+
+    const summary = await t.query(api.pythEntropy.getSummary, { window: "24h" });
+    expect(summary!.totals.daoRevenueUsd).toBeCloseTo(0.9337026, 7);
+    expect(summary!.totals.providerFeesUsd).toBe(0);
+    expect(summary!.totals.totalFeesUsd).toBeCloseTo(0.9337026, 7);
+    const base = summary!.chains.find((c) => c.chainId === BASE_CHAIN_ID)!;
+    expect(base.daoRevenueNative).toBeCloseTo(0.00061, 10);
+    expect(base.totalFeesNative).toBeCloseTo(0.00061, 10);
+
+    // Partial negative provider adjustment keeps totalFeesUsd === daoRevenueUsd + providerFeesUsd.
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: APE_CHAIN_ID,
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + HOUR_MS,
+      requests: [
+        makeRequest({
+          chainId: APE_CHAIN_ID,
+          seq: "1",
+          requestTime: bucketTime,
+          daoFeeNative: 0.1,
+          daoFeeUsd: 0.5,
+          providerFeeUsd: 0.4,
+          feeNative: 0.18,
+          feeUsd: 0.9,
+          reveal: { callbackFailed: false },
+        }),
+      ],
+      orphanReveals: [],
+      rollupAdjustments: [
+        {
+          bucketTime,
+          totalFeesNativeDelta: -0.03,
+          totalFeesUsdDelta: -0.15,
+          providerFeesUsdDelta: -0.15,
+        },
+      ],
+    });
+    await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+      now: BASE_NOW,
+      windows: ["24h"],
+    });
+    const afterPartial = await t.query(api.pythEntropy.getSummary, {
+      window: "24h",
+    });
+    const ape = afterPartial!.chains.find((c) => c.chainId === APE_CHAIN_ID)!;
+    expect(ape.daoRevenueUsd).toBeCloseTo(0.5, 7);
+    expect(ape.providerFeesUsd).toBeCloseTo(0.25, 7);
+    expect(ape.totalFeesUsd).toBeCloseTo(0.75, 7);
+    expect(ape.totalFeesNative).toBeCloseTo(0.15, 7);
   });
 });

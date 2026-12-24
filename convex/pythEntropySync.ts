@@ -27,6 +27,7 @@ import {
   type PriceFeedSpec,
 } from "../lib/entropy";
 import {
+  entropyProtocolVersionRank,
   getEntropyTapeMode,
   isEntropySyncEnabledEnv,
   makeEntropyDedupKey,
@@ -131,6 +132,84 @@ function safeBigInt(raw: string | undefined): bigint {
   } catch {
     return 0n;
   }
+}
+
+/**
+ * Deduplicates dual-emitted Entropy Requested logs (e.g. V1 RequestedWithCallback
+ * + V2 Requested in the same tx) by (chainId, provider, sequenceNumber).
+ * Prefers higher protocolVersion rank (V3 > V2 > V1), then non-null gasLimit,
+ * then higher logIndex.
+ */
+export function dedupeEntropyRequestedEvents(
+  chainId: number,
+  events: EntropyRequestedEvent[],
+): EntropyRequestedEvent[] {
+  const byKey = new Map<string, EntropyRequestedEvent>();
+  for (const ev of events) {
+    const key = makeEntropyDedupKey(chainId, ev.provider, ev.sequenceNumber);
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, ev);
+      continue;
+    }
+    const evRank = entropyProtocolVersionRank(ev.protocolVersion);
+    const prevRank = entropyProtocolVersionRank(prev.protocolVersion);
+    if (evRank !== prevRank) {
+      if (evRank > prevRank) byKey.set(key, ev);
+      continue;
+    }
+    const evHasGas = ev.gasLimit !== null;
+    const prevHasGas = prev.gasLimit !== null;
+    if (evHasGas !== prevHasGas) {
+      if (evHasGas) byKey.set(key, ev);
+      continue;
+    }
+    if (ev.logIndex > prev.logIndex) {
+      byKey.set(key, ev);
+    }
+  }
+  return [...byKey.values()];
+}
+
+/**
+ * Deduplicates dual-emitted Entropy Revealed logs (e.g. V1 RevealedWithCallback
+ * + V2 Revealed in the same tx) by (chainId, provider, sequenceNumber).
+ * Prefers higher protocolVersion rank (V3 > V2 > V1), then non-null
+ * callbackGasUsed, then callbackFailed === true, then higher logIndex.
+ */
+export function dedupeEntropyRevealedEvents(
+  chainId: number,
+  events: EntropyRevealedEvent[],
+): EntropyRevealedEvent[] {
+  const byKey = new Map<string, EntropyRevealedEvent>();
+  for (const ev of events) {
+    const key = makeEntropyDedupKey(chainId, ev.provider, ev.sequenceNumber);
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, ev);
+      continue;
+    }
+    const evRank = entropyProtocolVersionRank(ev.protocolVersion);
+    const prevRank = entropyProtocolVersionRank(prev.protocolVersion);
+    if (evRank !== prevRank) {
+      if (evRank > prevRank) byKey.set(key, ev);
+      continue;
+    }
+    const evHasGas = ev.callbackGasUsed !== null;
+    const prevHasGas = prev.callbackGasUsed !== null;
+    if (evHasGas !== prevHasGas) {
+      if (evHasGas) byKey.set(key, ev);
+      continue;
+    }
+    if (ev.callbackFailed !== prev.callbackFailed) {
+      if (ev.callbackFailed) byKey.set(key, ev);
+      continue;
+    }
+    if (ev.logIndex > prev.logIndex) {
+      byKey.set(key, ev);
+    }
+  }
+  return [...byKey.values()];
 }
 
 /**
@@ -716,13 +795,22 @@ async function syncOneChain(
       endBlockTimestamp,
     );
 
+    const dedupedRequestedEvents = dedupeEntropyRequestedEvents(
+      chain.chainId,
+      requestedEvents,
+    );
+    const dedupedRevealedEvents = dedupeEntropyRevealedEvents(
+      chain.chainId,
+      revealedEvents,
+    );
+
     const providers = parseProvidersJson(chain.providersJson);
     const defaultProvKey = chain.defaultProvider.toLowerCase();
     const seenProviders = new Set<string>([defaultProvKey]);
-    for (const req of requestedEvents) {
+    for (const req of dedupedRequestedEvents) {
       seenProviders.add(req.provider.toLowerCase());
     }
-    for (const rev of revealedEvents) {
+    for (const rev of dedupedRevealedEvents) {
       seenProviders.add(rev.provider.toLowerCase());
     }
 
@@ -730,7 +818,7 @@ async function syncOneChain(
 
     // Join Requested <-> Revealed in memory by (chainId, provider, sequenceNumber).
     const revealsByKey = new Map<string, EntropyRevealedEvent>();
-    for (const rev of revealedEvents) {
+    for (const rev of dedupedRevealedEvents) {
       const dk = makeEntropyDedupKey(
         chain.chainId,
         rev.provider,
@@ -743,7 +831,7 @@ async function syncOneChain(
     let windowEstimatedProviderFeeWei = 0n;
     const decodedCountByProvider = new Map<string, number>();
 
-    const requestBatch = requestedEvents.map((req) => {
+    const requestBatch = dedupedRequestedEvents.map((req) => {
       const provKey = req.provider.toLowerCase();
       const dk = makeEntropyDedupKey(
         chain.chainId,
@@ -810,7 +898,7 @@ async function syncOneChain(
       };
     });
 
-    const orphanReveals = revealedEvents
+    const orphanReveals = dedupedRevealedEvents
       .filter((rev) => {
         const dk = makeEntropyDedupKey(
           chain.chainId,
@@ -885,7 +973,7 @@ async function syncOneChain(
         Boolean(providers[pk]?.feeConfigWei),
       );
       const callPlan = planCaughtUpEthCalls({
-        hasRequests: requestedEvents.length > 0,
+        hasRequests: dedupedRequestedEvents.length > 0,
         hasWithdrawals: withdrawalEvents.length > 0,
         hasPythFeeSet: pythFeeSetEvents.length > 0,
         hasProviderFeeConfig: hasProviderFeeConfigEvents,

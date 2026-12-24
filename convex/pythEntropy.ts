@@ -306,6 +306,11 @@ export function makeEntropyDedupKey(
   return `${chainId}:${provider.toLowerCase()}:${sequenceNumber}`;
 }
 
+export function entropyProtocolVersionRank(version: string): number {
+  const parsed = parseInt(version.replace(/[^0-9]/g, ""), 10);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 export function hourStart(timestampMs: number): number {
   return Math.floor(timestampMs / HOUR_MS) * HOUR_MS;
 }
@@ -449,12 +454,6 @@ function mergeRollupBucket(
     0,
     target.unfulfilled + (delta.unfulfilled ?? 0),
   );
-  target.totalFeesNative = cleanZero(
-    Math.max(0, target.totalFeesNative + (delta.totalFeesNative ?? 0)),
-  );
-  target.totalFeesUsd = cleanZero(
-    Math.max(0, target.totalFeesUsd + (delta.totalFeesUsd ?? 0)),
-  );
   // Never clamp DAO revenue to 0 on withdrawal events; only zero floating-point dust.
   target.daoRevenueNative = cleanZero(
     target.daoRevenueNative + (delta.daoRevenueNative ?? 0),
@@ -464,6 +463,15 @@ function mergeRollupBucket(
   );
   target.providerFeesUsd = cleanZero(
     Math.max(0, target.providerFeesUsd + (delta.providerFeesUsd ?? 0)),
+  );
+  target.totalFeesNative = cleanZero(
+    Math.max(
+      Math.max(0, target.daoRevenueNative),
+      target.totalFeesNative + (delta.totalFeesNative ?? 0),
+    ),
+  );
+  target.totalFeesUsd = cleanZero(
+    Math.max(0, target.daoRevenueUsd) + target.providerFeesUsd,
   );
   target.latencySum = Math.max(0, target.latencySum + (delta.latencySum ?? 0));
   target.latencyCount = Math.max(
@@ -1220,13 +1228,43 @@ export const applyChainSyncBatch = internalMutation({
     const slaMs = args.slaUnfulfilledMs ?? SLA_UNFULFILLED_MS;
     const chainKey = String(args.chainId);
 
-    // Deduplicate requests inside the same batch, preferring entries that include a reveal.
+    // Deduplicate requests inside the same batch, preferring higher protocol version
+    // rank (then non-null gasLimit) and merging reveals (preferring non-null callbackGasUsed).
     const dedupedRequestsMap = new Map<string, (typeof args.requests)[number]>();
     for (const req of args.requests) {
       const prev = dedupedRequestsMap.get(req.dedupKey);
-      if (!prev || (!prev.reveal && req.reveal)) {
+      if (!prev) {
         dedupedRequestsMap.set(req.dedupKey, req);
+        continue;
       }
+      const reqRank = entropyProtocolVersionRank(req.protocolVersion);
+      const prevRank = entropyProtocolVersionRank(prev.protocolVersion);
+      const reqWins =
+        reqRank !== prevRank
+          ? reqRank > prevRank
+          : req.gasLimit !== null && prev.gasLimit === null;
+      const winner = reqWins ? req : prev;
+      const loser = reqWins ? prev : req;
+      let mergedReveal = winner.reveal;
+      if (!mergedReveal) {
+        mergedReveal = loser.reveal;
+      } else if (loser.reveal) {
+        const winnerHasGas = mergedReveal.callbackGasUsed !== null;
+        const loserHasGas = loser.reveal.callbackGasUsed !== null;
+        if (!winnerHasGas && loserHasGas) {
+          mergedReveal = loser.reveal;
+        } else if (
+          winnerHasGas === loserHasGas &&
+          !mergedReveal.callbackFailed &&
+          loser.reveal.callbackFailed
+        ) {
+          mergedReveal = loser.reveal;
+        }
+      }
+      dedupedRequestsMap.set(req.dedupKey, {
+        ...winner,
+        ...(mergedReveal ? { reveal: mergedReveal } : {}),
+      });
     }
     const uniqueRequests = [...dedupedRequestsMap.values()];
 
