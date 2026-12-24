@@ -22,11 +22,13 @@ import {
   computeQuietDaoReconcileDeltaWei,
   dedupeEntropyRequestedEvents,
   dedupeEntropyRevealedEvents,
+  parseWeiMap,
   planCaughtUpEthCalls,
   planSyncMutationChunks,
   reconcileRequestBatchByProvider,
   resolveEventTimestamps,
   scaleRequestBatchProviderFees,
+  serializeWeiMap,
   shouldCheckSequenceGap,
   sumProviderSequenceNumbers,
 } from "../convex/pythEntropySync";
@@ -35,6 +37,9 @@ import {
   DEFAULT_ENTROPY_PROVIDER,
   ENTROPY_TOPICS,
   decodeEntropyLog,
+  encodeGetAccruedPythFeesCall,
+  encodeGetProviderInfoV2Call,
+  encodeGetPythFeeCall,
   fetchLogsAdaptive,
   type EntropyRequestedEvent,
   type EntropyRevealedEvent,
@@ -3101,5 +3106,1032 @@ describe("pythEntropy backend", () => {
     const s30 = await t.query(api.pythEntropy.getSummary, { window: "30d" });
     expect(s30!.totals.uniqueConsumersCapped).toBe(false);
     expect(s30!.totals.uniqueConsumers).toBe(1801); // 1800 inserted + CONSUMER_A
+  });
+
+  it("redacts secrets in recordChainSyncError and releaseSyncLock", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    await t.mutation(internal.pythEntropy.recordChainSyncError, {
+      chainId: BASE_CHAIN_ID,
+      error:
+        "HTTP 403 at https://lb.drpc.org/ogrpc?network=base&dkey=liveKey12345 Bearer jwt.token.val",
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + HOUR_MS,
+    });
+    const chain = await t.query(internal.pythEntropy.getChainByChainId, {
+      chainId: BASE_CHAIN_ID,
+    });
+    expect(chain!.lastError).not.toContain("liveKey12345");
+    expect(chain!.lastError).not.toContain("jwt.token.val");
+    expect(chain!.lastError).toContain("dkey=[REDACTED]");
+    expect(chain!.lastError).toContain("Bearer [REDACTED]");
+
+    await t.mutation(internal.pythEntropy.acquireSyncLock, {
+      runId: "redact-run",
+      now: BASE_NOW,
+      ttlMs: 60_000,
+    });
+    await t.mutation(internal.pythEntropy.releaseSyncLock, {
+      runId: "redact-run",
+      lastError: "dkey=truncSecret777 ?api_key=abc999",
+    });
+    const syncCtx = await t.query(internal.pythEntropy.getSyncContext, {});
+    expect(syncCtx.syncState!.lastError).not.toContain("truncSecret777");
+    expect(syncCtx.syncState!.lastError).not.toContain("abc999");
+    expect(syncCtx.syncState!.lastError).toContain("dkey=[REDACTED]");
+    expect(syncCtx.syncState!.lastError).toContain("api_key=[REDACTED]");
+  });
+
+  it("returns null for totalAccrued*FeesUsd when all chains are null and preserves lastConsumerRefreshAt on partial rebuilds", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+      now: BASE_NOW,
+      windows: ["24h", "7d", "30d", "all"],
+      refreshConsumers: true,
+    });
+    const summary = await t.query(api.pythEntropy.getSummary, { window: "24h" });
+    expect(summary!.totals.totalAccruedPythFeesUsd).toBeNull();
+    expect(summary!.totals.totalAccruedProviderFeesUsd).toBeNull();
+
+    const stateAfterFull = await t.query(internal.pythEntropy.getSyncContext, {});
+    expect(stateAfterFull.syncState!.lastConsumerRefreshAt).toBe(BASE_NOW);
+
+    // Partial ["24h", "7d"] rebuild must NOT bump lastConsumerRefreshAt.
+    await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+      now: BASE_NOW + 60_000,
+      windows: ["24h", "7d"],
+      refreshConsumers: true,
+    });
+    const stateAfterPartial = await t.query(
+      internal.pythEntropy.getSyncContext,
+      {},
+    );
+    expect(stateAfterPartial.syncState!.lastConsumerRefreshAt).toBe(BASE_NOW);
+
+    // Rebuilding ["30d", "all"] DOES bump lastConsumerRefreshAt.
+    await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+      now: BASE_NOW + 120_000,
+      windows: ["30d", "all"],
+      refreshConsumers: true,
+    });
+    const stateAfterLong = await t.query(
+      internal.pythEntropy.getSyncContext,
+      {},
+    );
+    expect(stateAfterLong.syncState!.lastConsumerRefreshAt).toBe(
+      BASE_NOW + 120_000,
+    );
+  });
+
+  it("handles parseWeiMap/serializeWeiMap round-trip and partialChunkRecovery in shouldCheckSequenceGap", () => {
+    const map = new Map<string, bigint>([
+      ["0xAbCd", 12345678901234567890n],
+      ["0x0000", 0n],
+    ]);
+    const serialized = serializeWeiMap(map);
+    const parsed = parseWeiMap(serialized);
+    expect(parsed.get("0xabcd")).toBe(12345678901234567890n);
+    expect(parsed.has("0x0000")).toBe(false);
+    expect(parseWeiMap("not-json").size).toBe(0);
+
+    expect(
+      shouldCheckSequenceGap({
+        isCaughtUp: true,
+        prevPendingReconcileWei: 0n,
+        continuationDepth: 0,
+        partialChunkRecovery: true,
+      }),
+    ).toBe(false);
+  });
+
+  it("recovers cleanly from partial chunk 0 commit + chunk 1 failure without double-counting or false sequence gaps", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    const wordUint = (v: bigint | number): string =>
+      BigInt(v).toString(16).padStart(64, "0");
+    const wordAddr = (addr: string): string =>
+      addr.toLowerCase().replace(/^0x/, "").padStart(64, "0");
+    const encodeProviderInfoV2 = (opts: {
+      feeInWei: bigint;
+      accruedFeesInWei: bigint;
+      sequenceNumber: bigint;
+      defaultGasLimit: number;
+    }): string => {
+      const meta = wordUint(0);
+      const uri = wordUint(0);
+      const metaOffset = 13 * 32;
+      const uriOffset = metaOffset + 32;
+      const structBody =
+        wordUint(opts.feeInWei) +
+        wordUint(opts.accruedFeesInWei) +
+        wordUint(1) +
+        wordUint(1) +
+        wordUint(metaOffset) +
+        wordUint(uriOffset) +
+        wordUint(10_000) +
+        wordUint(opts.sequenceNumber) +
+        wordUint(2) +
+        wordUint(opts.sequenceNumber) +
+        wordAddr(CONSUMER_A) +
+        wordUint(1024) +
+        wordUint(opts.defaultGasLimit) +
+        meta +
+        uri;
+      return "0x" + wordUint(32) + structBody;
+    };
+
+    const provA = PROVIDER_LOWER;
+    const provFeeWei = 100_000_000_000_000n; // 0.0001 ETH
+    const pythFeeWei = 10_000_000_000_000n; // 0.00001 ETH
+    const wdWei = 50_000_000_000_000n;
+    const newImpl = "0x9999999999999999999999999999999999999999";
+
+    const baseChain = await t.query(internal.pythEntropy.getChainByChainId, {
+      chainId: BASE_CHAIN_ID,
+    });
+    const primaryContract = baseChain!.contractAddresses[0].toLowerCase();
+
+    const makeV2ReqLog = (seq: bigint, block: number) => ({
+      address: primaryContract,
+      topics: [
+        ENTROPY_TOPICS.V2_REQUESTED,
+        "0x" + wordAddr(provA),
+        "0x" + wordAddr(CONSUMER_A),
+        "0x" + wordUint(seq),
+      ],
+      data: "0x" + wordUint(1) + wordUint(100_000) + wordUint(96) + wordUint(0),
+      blockNumber: "0x" + block.toString(16),
+      transactionHash: "0x" + seq.toString(16).padStart(64, "0"),
+      logIndex: "0x" + (seq % 100n).toString(16),
+    });
+    const makeWdLog = (block: number, amountWei: bigint) => ({
+      address: primaryContract,
+      topics: [
+        ENTROPY_TOPICS.V2_WITHDRAWAL,
+        "0x" + wordAddr(provA),
+        "0x" + wordAddr(CONSUMER_B),
+      ],
+      data: "0x" + wordUint(amountWei) + wordUint(64) + wordUint(0),
+      blockNumber: "0x" + block.toString(16),
+      transactionHash: "0x" + "d".repeat(64),
+      logIndex: "0xff",
+    });
+    const makeUpgradeLog = (block: number, impl: string) => ({
+      address: primaryContract,
+      topics: [ENTROPY_TOPICS.ERC1967_UPGRADED, "0x" + wordAddr(impl)],
+      data: "0x",
+      blockNumber: "0x" + block.toString(16),
+      transactionHash: "0x" + "e".repeat(64),
+      logIndex: "0xfe",
+    });
+
+    await t.run(async (ctx) => {
+      const state = await ctx.db
+        .query("pythEntropySyncState")
+        .withIndex("by_key", (q) => q.eq("key", "main"))
+        .unique();
+      const prices = Object.fromEntries(
+        ["ETH", "APE", "BERA", "HYPE", "MON", "S"].map((s) => [
+          s,
+          { usd: 2000, source: "hermes", updatedAt: BASE_NOW },
+        ]),
+      );
+      await ctx.db.patch(state!._id, {
+        nativePricesUsdJson: JSON.stringify(prices),
+      });
+      const chain = await ctx.db
+        .query("pythEntropyChains")
+        .withIndex("by_chainId", (q) => q.eq("chainId", BASE_CHAIN_ID))
+        .unique();
+      await ctx.db.patch(chain!._id, {
+        lastSyncedBlock: 100,
+        lastSyncedBlockHash: "0x" + "a".repeat(64),
+        lastSyncedBlockTimestamp: Math.floor(BASE_NOW / 1000) - 60,
+        trackedSince: BASE_NOW - HOUR_MS,
+        lastPythFeeWei: pythFeeWei.toString(),
+        lastAccruedPythFeesWei: "50000000000000",
+        onChainSequenceNumber: 0,
+        lastFeeConfigSyncAt: BASE_NOW,
+        lastProviderCheckAt: BASE_NOW,
+        providersJson: JSON.stringify({
+          [provA]: {
+            lastAccruedFeesWei: "1000000000000000",
+            lastSequenceNumber: "0",
+            feeConfigWei: provFeeWei.toString(),
+          },
+        }),
+      });
+    });
+
+    // Simulate tick 1 where chunk 0 (120 reqs in block 101 + withdrawal + upgrade) committed
+    // and chunk 1 (80 reqs in block 102) failed -> next tick starts at block 102!
+    const chunk0Logs = [
+      ...Array.from({ length: 120 }, (_, i) => makeV2ReqLog(BigInt(i + 1), 101)),
+      makeWdLog(101, wdWei),
+      makeUpgradeLog(101, newImpl),
+    ];
+    const chunk1Logs = Array.from({ length: 80 }, (_, i) =>
+      makeV2ReqLog(BigInt(i + 121), 102),
+    );
+    expect(chunk0Logs.length).toBeGreaterThan(0);
+
+    // Pre-commit chunk 0 directly with intermediateOnChainState semantics:
+    const chunk0Batch = Array.from({ length: 120 }, (_, i) =>
+      makeRequest({
+        seq: String(i + 1),
+        requestBlock: 101,
+        requestTime: BASE_NOW - 30_000,
+        feeNative: 0.00011,
+        feeUsd: 0.22,
+        daoFeeNative: 0.00001,
+        daoFeeUsd: 0.02,
+        providerFeeUsd: 0.2,
+      }),
+    );
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: BASE_CHAIN_ID,
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + HOUR_MS,
+      expectedPrevBlock: 100,
+      maxFulfilledTape: 0,
+      cursor: {
+        lastSyncedBlock: 101,
+        lastSyncedBlockHash: "",
+        lastSyncedBlockTimestamp: Math.floor(BASE_NOW / 1000) - 30,
+      },
+      onChainState: {
+        pendingReconcileFeeWei: (provFeeWei * 120n).toString(),
+        pendingReconcileProviderWithdrawalsJson: JSON.stringify({
+          [provA]: wdWei.toString(),
+        }),
+        pendingReconcileDaoWithdrawalsWei: "0",
+        lastAccruedPythFeesWei: null,
+        partialChunkRecovery: true,
+        upgradeDetectedAt: BASE_NOW,
+        latestImplementation: newImpl,
+      },
+      requests: chunk0Batch,
+      orphanReveals: [],
+    });
+
+    const midChain = await t.query(internal.pythEntropy.getChainByChainId, {
+      chainId: BASE_CHAIN_ID,
+    });
+    expect(midChain!.partialChunkRecovery).toBe(true);
+    expect(midChain!.lastAccruedPythFeesWei).toBeUndefined();
+    expect(midChain!.latestImplementation).toBe(newImpl);
+
+    const getProvSel = encodeGetProviderInfoV2Call(provA).slice(0, 10);
+    const getAccruedSel = encodeGetAccruedPythFeesCall().slice(0, 10);
+    const getPythFeeSel = encodeGetPythFeeCall().slice(0, 10);
+    const totalAccruedAfter200 =
+      1_000_000_000_000_000n + provFeeWei * 200n - wdWei;
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        method: string;
+        params: unknown[];
+      };
+      if (body.method === "eth_blockNumber") {
+        // safeHead = 105
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x7d" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (body.method === "eth_getBlockByNumber") {
+        const tag = String(body.params[0]);
+        const isAnchor = tag === "0x64";
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: {
+              number: tag,
+              hash: "0x" + (isAnchor ? "a" : "b").repeat(64),
+              parentHash: "0x" + "a".repeat(64),
+              timestamp: "0x" + Math.floor(BASE_NOW / 1000).toString(16),
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (body.method === "eth_getLogs") {
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: 1, result: chunk1Logs }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (body.method === "eth_call") {
+        const call = body.params[0] as { data: string };
+        if (call.data.startsWith(getProvSel)) {
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              result: encodeProviderInfoV2({
+                feeInWei: provFeeWei,
+                accruedFeesInWei: totalAccruedAfter200,
+                sequenceNumber: 200n,
+                defaultGasLimit: 100_000,
+              }),
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (call.data.startsWith(getAccruedSel)) {
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              result: "0x" + wordUint(50_000_000_000_000n + pythFeeWei * 200n),
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (call.data.startsWith(getPythFeeSel)) {
+          return new Response(
+            JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x" + wordUint(pythFeeWei) }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+      }
+      throw new Error(`Unexpected RPC call: ${body.method}`);
+    });
+
+    try {
+      const res = await t.action(internal.pythEntropySync.syncSingleChain, {
+        chainId: BASE_CHAIN_ID,
+        force: true,
+      });
+      expect(res.ok).toBe(true);
+      expect(res.newRequests).toBe(80);
+
+      const afterChain = await t.query(internal.pythEntropy.getChainByChainId, {
+        chainId: BASE_CHAIN_ID,
+      });
+      expect(afterChain!.partialChunkRecovery).toBe(false);
+      expect(afterChain!.pendingReconcileFeeWei).toBe("0");
+      expect(afterChain!.pendingReconcileProviderWithdrawalsJson).toBe("{}");
+      expect(afterChain!.pendingReconcileDaoWithdrawalsWei).toBe("0");
+      expect(afterChain!.sequenceGapDetected).toBe(false);
+      expect(afterChain!.latestImplementation).toBe(newImpl);
+      expect(afterChain!.lastAccruedPythFeesWei).toBe(
+        (50_000_000_000_000n + pythFeeWei * 200n).toString(),
+      );
+
+      // Total provider fees = 200 * $0.20 = $40, DAO = 200 * $0.02 = $4 (zero double-count!).
+      await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+        now: BASE_NOW,
+        windows: ["24h"],
+      });
+      const summary = await t.query(api.pythEntropy.getSummary, { window: "24h" });
+      expect(summary!.totals.requests).toBe(200);
+      expect(summary!.totals.providerFeesUsd).toBeCloseTo(40, 4);
+      expect(summary!.totals.daoRevenueUsd).toBeCloseTo(4, 4);
+      expect(summary!.totals.totalFeesUsd).toBeCloseTo(44, 4);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("persists provider and DAO withdrawals across failed readProviderInfo and clears stale lastAccruedPythFeesWei", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    const wordUint = (v: bigint | number): string =>
+      BigInt(v).toString(16).padStart(64, "0");
+    const wordAddr = (addr: string): string =>
+      addr.toLowerCase().replace(/^0x/, "").padStart(64, "0");
+    const encodeProviderInfoV2 = (opts: {
+      feeInWei: bigint;
+      accruedFeesInWei: bigint;
+      sequenceNumber: bigint;
+      defaultGasLimit: number;
+    }): string => {
+      const meta = wordUint(0);
+      const uri = wordUint(0);
+      const metaOffset = 13 * 32;
+      const uriOffset = metaOffset + 32;
+      const structBody =
+        wordUint(opts.feeInWei) +
+        wordUint(opts.accruedFeesInWei) +
+        wordUint(1) +
+        wordUint(1) +
+        wordUint(metaOffset) +
+        wordUint(uriOffset) +
+        wordUint(10_000) +
+        wordUint(opts.sequenceNumber) +
+        wordUint(2) +
+        wordUint(opts.sequenceNumber) +
+        wordAddr(CONSUMER_A) +
+        wordUint(1024) +
+        wordUint(opts.defaultGasLimit) +
+        meta +
+        uri;
+      return "0x" + wordUint(32) + structBody;
+    };
+
+    const provA = PROVIDER_LOWER;
+    const provFeeWei = 100_000_000_000_000n;
+    const pythFeeWei = 10_000_000_000_000n;
+    const provWdWei = 500_000_000_000_000n;
+    const daoWdWei = 20_000_000_000_000n;
+
+    const baseChain = await t.query(internal.pythEntropy.getChainByChainId, {
+      chainId: BASE_CHAIN_ID,
+    });
+    const primaryContract = baseChain!.contractAddresses[0].toLowerCase();
+
+    await t.run(async (ctx) => {
+      const state = await ctx.db
+        .query("pythEntropySyncState")
+        .withIndex("by_key", (q) => q.eq("key", "main"))
+        .unique();
+      const prices = Object.fromEntries(
+        ["ETH", "APE", "BERA", "HYPE", "MON", "S"].map((s) => [
+          s,
+          { usd: 2000, source: "hermes", updatedAt: BASE_NOW },
+        ]),
+      );
+      await ctx.db.patch(state!._id, {
+        nativePricesUsdJson: JSON.stringify(prices),
+      });
+      const chain = await ctx.db
+        .query("pythEntropyChains")
+        .withIndex("by_chainId", (q) => q.eq("chainId", BASE_CHAIN_ID))
+        .unique();
+      await ctx.db.patch(chain!._id, {
+        lastSyncedBlock: 100,
+        lastSyncedBlockHash: "0x" + "a".repeat(64),
+        lastSyncedBlockTimestamp: Math.floor(BASE_NOW / 1000) - 60,
+        trackedSince: BASE_NOW - HOUR_MS,
+        lastPythFeeWei: pythFeeWei.toString(),
+        lastAccruedPythFeesWei: "100000000000000",
+        onChainSequenceNumber: 0,
+        lastFeeConfigSyncAt: BASE_NOW,
+        lastProviderCheckAt: BASE_NOW,
+        providersJson: JSON.stringify({
+          [provA]: {
+            lastAccruedFeesWei: "1000000000000000",
+            lastSequenceNumber: "0",
+            feeConfigWei: provFeeWei.toString(),
+          },
+        }),
+      });
+    });
+
+    const getProvSel = encodeGetProviderInfoV2Call(provA).slice(0, 10);
+    const getAccruedSel = encodeGetAccruedPythFeesCall().slice(0, 10);
+    const getPythFeeSel = encodeGetPythFeeCall().slice(0, 10);
+    let tick = 1;
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        method: string;
+        params: unknown[];
+      };
+      if (body.method === "eth_blockNumber") {
+        const head = tick === 1 ? 125 : 130;
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x" + head.toString(16) }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (body.method === "eth_getBlockByNumber") {
+        const tag = String(body.params[0]);
+        const hashChar =
+          tag === "0x64" ? "a" : tag === "0x69" ? "b" : tick === 1 ? "b" : "c";
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: {
+              number: tag,
+              hash: "0x" + hashChar.repeat(64),
+              parentHash: "0x" + "a".repeat(64),
+              timestamp: "0x" + Math.floor(BASE_NOW / 1000).toString(16),
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (body.method === "eth_getLogs") {
+        if (tick === 1) {
+          // 1 request + 1 provider withdrawal + 1 DAO withdrawal
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              result: [
+                {
+                  address: primaryContract,
+                  topics: [
+                    ENTROPY_TOPICS.V2_REQUESTED,
+                    "0x" + wordAddr(provA),
+                    "0x" + wordAddr(CONSUMER_A),
+                    "0x" + wordUint(1),
+                  ],
+                  data: "0x" + wordUint(1) + wordUint(100_000) + wordUint(96) + wordUint(0),
+                  blockNumber: "0x66",
+                  transactionHash: "0x" + "1".repeat(64),
+                  logIndex: "0x0",
+                },
+                {
+                  address: primaryContract,
+                  topics: [
+                    ENTROPY_TOPICS.V2_WITHDRAWAL,
+                    "0x" + wordAddr(provA),
+                    "0x" + wordAddr(CONSUMER_B),
+                  ],
+                  data: "0x" + wordUint(provWdWei) + wordUint(64) + wordUint(0),
+                  blockNumber: "0x67",
+                  transactionHash: "0x" + "2".repeat(64),
+                  logIndex: "0x1",
+                },
+                {
+                  address: primaryContract,
+                  topics: [ENTROPY_TOPICS.FEE_WITHDRAWN],
+                  data: "0x" + wordAddr(CONSUMER_B) + wordUint(daoWdWei),
+                  blockNumber: "0x68",
+                  transactionHash: "0x" + "3".repeat(64),
+                  logIndex: "0x2",
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        // Tick 2: quiet tick with only a DAO withdrawal
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: [
+              {
+                address: primaryContract,
+                topics: [ENTROPY_TOPICS.FEE_WITHDRAWN],
+                data: "0x" + wordAddr(CONSUMER_B) + wordUint(1n),
+                blockNumber: "0x6b",
+                transactionHash: "0x" + "4".repeat(64),
+                logIndex: "0x0",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (body.method === "eth_call") {
+        const call = body.params[0] as { data: string };
+        if (tick === 1) {
+          // Both getProviderInfoV2 and getAccruedPythFees fail on tick 1.
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              error: { code: -32000, message: "execution reverted" },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (call.data.startsWith(getProvSel)) {
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              result: encodeProviderInfoV2({
+                feeInWei: provFeeWei,
+                accruedFeesInWei:
+                  1_000_000_000_000_000n + provFeeWei - provWdWei,
+                sequenceNumber: 1n,
+                defaultGasLimit: 100_000,
+              }),
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (call.data.startsWith(getAccruedSel)) {
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              result:
+                "0x" + wordUint(100_000_000_000_000n + pythFeeWei - daoWdWei),
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (call.data.startsWith(getPythFeeSel)) {
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              result: "0x" + wordUint(pythFeeWei),
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        throw new Error(`Unexpected eth_call selector: ${call.data.slice(0, 10)}`);
+      }
+      throw new Error(`Unexpected RPC method: ${body.method}`);
+    });
+
+    try {
+      // Tick 1: provider withdrawal persisted, stale lastAccruedPythFeesWei cleared!
+      const r1 = await t.action(internal.pythEntropySync.syncSingleChain, {
+        chainId: BASE_CHAIN_ID,
+        force: true,
+      });
+      expect(r1.ok).toBe(true);
+      const c1 = await t.query(internal.pythEntropy.getChainByChainId, {
+        chainId: BASE_CHAIN_ID,
+      });
+      expect(c1!.pendingReconcileFeeWei).toBe(provFeeWei.toString());
+      expect(JSON.parse(c1!.pendingReconcileProviderWithdrawalsJson!)).toEqual({
+        [provA]: provWdWei.toString(),
+      });
+      expect(c1!.lastAccruedPythFeesWei).toBeUndefined();
+      expect(c1!.pendingReconcileDaoWithdrawalsWei).toBe("0");
+
+      // Tick 2: clean read reconciles withdrawal with ZERO understated/negative provider adjustment
+      // and ZERO phantom quiet DAO double-count!
+      tick = 2;
+      const r2 = await t.action(internal.pythEntropySync.syncSingleChain, {
+        chainId: BASE_CHAIN_ID,
+        force: true,
+      });
+      expect(r2.ok).toBe(true);
+      const c2 = await t.query(internal.pythEntropy.getChainByChainId, {
+        chainId: BASE_CHAIN_ID,
+      });
+      expect(c2!.pendingReconcileFeeWei).toBe("0");
+      expect(c2!.pendingReconcileProviderWithdrawalsJson).toBe("{}");
+      expect(c2!.pendingReconcileDaoWithdrawalsWei).toBe("0");
+      expect(c2!.lastAccruedPythFeesWei).toBe(
+        (100_000_000_000_000n + pythFeeWei - daoWdWei).toString(),
+      );
+
+      await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+        now: BASE_NOW,
+        windows: ["24h"],
+      });
+      const summary = await t.query(api.pythEntropy.getSummary, { window: "24h" });
+      expect(summary!.totals.providerFeesUsd).toBeCloseTo(0.2, 6);
+      expect(summary!.totals.daoRevenueUsd).toBeCloseTo(0.02, 6);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("excludes secondary V3 proxy requests from primaryContract accrued-fee scaling", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    const wordUint = (v: bigint | number): string =>
+      BigInt(v).toString(16).padStart(64, "0");
+    const wordAddr = (addr: string): string =>
+      addr.toLowerCase().replace(/^0x/, "").padStart(64, "0");
+    const encodeProviderInfoV2 = (opts: {
+      feeInWei: bigint;
+      accruedFeesInWei: bigint;
+      sequenceNumber: bigint;
+      defaultGasLimit: number;
+    }): string => {
+      const meta = wordUint(0);
+      const uri = wordUint(0);
+      const metaOffset = 13 * 32;
+      const uriOffset = metaOffset + 32;
+      const structBody =
+        wordUint(opts.feeInWei) +
+        wordUint(opts.accruedFeesInWei) +
+        wordUint(1) +
+        wordUint(1) +
+        wordUint(metaOffset) +
+        wordUint(uriOffset) +
+        wordUint(10_000) +
+        wordUint(opts.sequenceNumber) +
+        wordUint(2) +
+        wordUint(opts.sequenceNumber) +
+        wordAddr(CONSUMER_A) +
+        wordUint(1024) +
+        wordUint(opts.defaultGasLimit) +
+        meta +
+        uri;
+      return "0x" + wordUint(32) + structBody;
+    };
+
+    const provA = PROVIDER_LOWER;
+    const secondaryContract = "0x3333333333333333333333333333333333333333";
+    const provFeeWei = 100_000_000_000_000n; // 0.0001 ETH ($0.20 at $2000)
+    const pythFeeWei = 10_000_000_000_000n; // 0.00001 ETH ($0.02 at $2000)
+
+    const baseChain = await t.query(internal.pythEntropy.getChainByChainId, {
+      chainId: BASE_CHAIN_ID,
+    });
+    const primaryContract = baseChain!.contractAddresses[0].toLowerCase();
+
+    await t.run(async (ctx) => {
+      const state = await ctx.db
+        .query("pythEntropySyncState")
+        .withIndex("by_key", (q) => q.eq("key", "main"))
+        .unique();
+      const prices = Object.fromEntries(
+        ["ETH", "APE", "BERA", "HYPE", "MON", "S"].map((s) => [
+          s,
+          { usd: 2000, source: "hermes", updatedAt: BASE_NOW },
+        ]),
+      );
+      await ctx.db.patch(state!._id, {
+        nativePricesUsdJson: JSON.stringify(prices),
+      });
+      const chain = await ctx.db
+        .query("pythEntropyChains")
+        .withIndex("by_chainId", (q) => q.eq("chainId", BASE_CHAIN_ID))
+        .unique();
+      await ctx.db.patch(chain!._id, {
+        contractAddresses: [primaryContract, secondaryContract],
+        lastSyncedBlock: 100,
+        lastSyncedBlockHash: "0x" + "a".repeat(64),
+        lastSyncedBlockTimestamp: Math.floor(BASE_NOW / 1000) - 60,
+        trackedSince: BASE_NOW - HOUR_MS,
+        lastPythFeeWei: pythFeeWei.toString(),
+        lastAccruedPythFeesWei: "0",
+        onChainSequenceNumber: 0,
+        lastFeeConfigSyncAt: BASE_NOW,
+        lastProviderCheckAt: BASE_NOW,
+        providersJson: JSON.stringify({
+          [provA]: {
+            lastAccruedFeesWei: "0",
+            lastSequenceNumber: "0",
+            feeConfigWei: provFeeWei.toString(),
+          },
+        }),
+      });
+    });
+
+    const getProvSel = encodeGetProviderInfoV2Call(provA).slice(0, 10);
+    const getAccruedSel = encodeGetAccruedPythFeesCall().slice(0, 10);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        method: string;
+        params: unknown[];
+      };
+      if (body.method === "eth_blockNumber") {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x7d" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (body.method === "eth_getBlockByNumber") {
+        const tag = String(body.params[0]);
+        const isAnchor = tag === "0x64";
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: {
+              number: tag,
+              hash: "0x" + (isAnchor ? "a" : "b").repeat(64),
+              parentHash: "0x" + "a".repeat(64),
+              timestamp: "0x" + Math.floor(BASE_NOW / 1000).toString(16),
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (body.method === "eth_getLogs") {
+        // 1 request on primaryContract (seq 1) + 1 request on secondaryContract (seq 99)
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: [
+              {
+                address: primaryContract,
+                topics: [
+                  ENTROPY_TOPICS.V2_REQUESTED,
+                  "0x" + wordAddr(provA),
+                  "0x" + wordAddr(CONSUMER_A),
+                  "0x" + wordUint(1),
+                ],
+                data: "0x" + wordUint(1) + wordUint(100_000) + wordUint(96) + wordUint(0),
+                blockNumber: "0x66",
+                transactionHash: "0x" + "1".repeat(64),
+                logIndex: "0x0",
+              },
+              {
+                address: secondaryContract,
+                topics: [
+                  ENTROPY_TOPICS.V2_REQUESTED,
+                  "0x" + wordAddr(provA),
+                  "0x" + wordAddr(CONSUMER_B),
+                  "0x" + wordUint(99),
+                ],
+                data: "0x" + wordUint(1) + wordUint(100_000) + wordUint(96) + wordUint(0),
+                blockNumber: "0x66",
+                transactionHash: "0x" + "2".repeat(64),
+                logIndex: "0x1",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (body.method === "eth_call") {
+        const call = body.params[0] as { data: string };
+        if (call.data.startsWith(getProvSel)) {
+          // Primary contract accrued 2x provider fee for its 1 request (e.g. gas-scaled).
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              result: encodeProviderInfoV2({
+                feeInWei: provFeeWei,
+                accruedFeesInWei: provFeeWei * 2n,
+                sequenceNumber: 1n,
+                defaultGasLimit: 100_000,
+              }),
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (call.data.startsWith(getAccruedSel)) {
+          return new Response(
+            JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x" + wordUint(pythFeeWei) }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+      }
+      throw new Error(`Unexpected RPC method: ${body.method}`);
+    });
+
+    try {
+      const res = await t.action(internal.pythEntropySync.syncSingleChain, {
+        chainId: BASE_CHAIN_ID,
+        force: true,
+      });
+      expect(res.ok).toBe(true);
+      expect(res.newRequests).toBe(2);
+
+      // Primary seq 1 reconciled to $0.40 provider + $0.02 DAO = $0.42
+      // Secondary seq 99 kept at estimated $0.20 provider + $0.02 DAO = $0.22
+      const recent = await t.query(api.pythEntropy.getRecentRequests, {
+        chainId: BASE_CHAIN_ID,
+        limit: 10,
+      });
+      const rPrimary = recent.find((r) => r.sequenceNumber === "1")!;
+      const rSecondary = recent.find((r) => r.sequenceNumber === "99")!;
+      expect(rPrimary.feeUsd).toBeCloseTo(0.42, 6);
+      expect(rSecondary.feeUsd).toBeCloseTo(0.22, 6);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("defers continuation scheduling in syncEntropyChains until after lock release and reschedules busy syncSingleChain", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    // 1. Busy syncSingleChain reschedules itself with retryAttempt + 1 (does not drop).
+    await t.mutation(internal.pythEntropy.acquireSyncLock, {
+      runId: "holder",
+      now: BASE_NOW,
+      ttlMs: 480_000,
+    });
+    vi.useFakeTimers();
+    try {
+      const busy = await t.action(internal.pythEntropySync.syncSingleChain, {
+        chainId: BASE_CHAIN_ID,
+        continuationDepth: 1,
+        force: true,
+        retryAttempt: 0,
+      });
+      expect(busy).toEqual({
+        ok: false,
+        newRequests: 0,
+        error: "Entropy sync lock busy",
+      });
+      const scheduled = await t.run(async (ctx) =>
+        ctx.db.system.query("_scheduled_functions").collect(),
+      );
+      expect(scheduled.length).toBeGreaterThanOrEqual(1);
+    } finally {
+      vi.useRealTimers();
+    }
+    await t.mutation(internal.pythEntropy.releaseSyncLock, { runId: "holder" });
+
+    // 2. syncEntropyChains with 1 catching-up chain (reachedTarget=false) releases lock before scheduling continuation.
+    const baseChain = await t.query(internal.pythEntropy.getChainByChainId, {
+      chainId: BASE_CHAIN_ID,
+    });
+    await t.run(async (ctx) => {
+      const chains = await ctx.db.query("pythEntropyChains").collect();
+      for (const c of chains) {
+        await ctx.db.patch(c._id, {
+          active: c.chainId === BASE_CHAIN_ID,
+          lastSyncedBlock: 100,
+          lastSyncedBlockHash: "0x" + "a".repeat(64),
+          lastSyncedBlockTimestamp: Math.floor(BASE_NOW / 1000) - 60,
+          maxChunksPerTick: 1,
+          defaultChunkSize: 10,
+          minChunkSize: 10,
+        });
+      }
+      const state = await ctx.db
+        .query("pythEntropySyncState")
+        .withIndex("by_key", (q) => q.eq("key", "main"))
+        .unique();
+      const prices = Object.fromEntries(
+        ["ETH", "APE", "BERA", "HYPE", "MON", "S"].map((s) => [
+          s,
+          { usd: 2000, source: "hermes", updatedAt: BASE_NOW },
+        ]),
+      );
+      await ctx.db.patch(state!._id, {
+        nativePricesUsdJson: JSON.stringify(prices),
+      });
+    });
+    expect(baseChain).toBeTruthy();
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      const urlStr = String(url);
+      if (urlStr.includes("hermes") || urlStr.includes("llama")) {
+        return new Response(
+          JSON.stringify({
+            coins: {
+              "coingecko:ethereum": { price: 2100, timestamp: Math.floor(BASE_NOW / 1000) },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      const body = JSON.parse(String(init?.body)) as {
+        method: string;
+        params: unknown[];
+      };
+      if (body.method === "eth_blockNumber") {
+        // safeHead = 1000 >> 100 so maxChunksPerTick=1 leaves reachedTarget=false
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x400" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (body.method === "eth_getBlockByNumber") {
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: {
+              number: body.params[0],
+              hash: "0x" + "a".repeat(64),
+              parentHash: "0x" + "9".repeat(64),
+              timestamp: "0x" + Math.floor(BASE_NOW / 1000).toString(16),
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (body.method === "eth_getLogs") {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      throw new Error(`Unexpected fetch: ${urlStr} ${body.method}`);
+    });
+
+    vi.useFakeTimers();
+    try {
+      const res = await t.action(internal.pythEntropySync.syncEntropyChains, {
+        force: true,
+      });
+      expect(res.chainsPolled).toBe(1);
+      expect(res.chainsSucceeded).toBe(1);
+      const afterCtx = await t.query(internal.pythEntropy.getSyncContext, {});
+      expect(afterCtx.syncState!.syncRunId).toBeUndefined();
+      const scheds = await t.run(async (ctx) =>
+        ctx.db.system.query("_scheduled_functions").collect(),
+      );
+      expect(scheds.some((s) => s.name.includes("syncSingleChain"))).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      fetchSpy.mockRestore();
+    }
   });
 });

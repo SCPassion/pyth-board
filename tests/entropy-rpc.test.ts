@@ -9,6 +9,7 @@ import {
   getLatestBlockNumber,
   parseHermesPrice,
   postEvmRpcJson,
+  redactRpcSecrets,
 } from "@/lib/entropy";
 import type { EntropyRawLog } from "@/lib/entropy";
 
@@ -786,5 +787,98 @@ describe("fetchEntropyPrices", () => {
     expect(result.prices.ETH.source).toBe("defillama");
     expect(result.prices.KAIA.source).toBe("defillama");
     expect(result.prices.MON.source).toBe("defillama");
+  });
+});
+
+describe("redactRpcSecrets", () => {
+  it("redacts dkey, truncated dkey, api_key, Bearer tokens, and DRPC_API_KEY env values", () => {
+    const prevKey = process.env.DRPC_API_KEY;
+    process.env.DRPC_API_KEY = "super-secret-drpc-env-value-1234";
+    try {
+      expect(
+        redactRpcSecrets(
+          "GET https://lb.drpc.org/ogrpc?network=base&dkey=abc123def456 failed",
+        ),
+      ).toBe("GET https://lb.drpc.org/ogrpc?network=base&dkey=[REDACTED] failed");
+
+      expect(redactRpcSecrets("dkey=truncatedSecret999")).toBe(
+        "dkey=[REDACTED]",
+      );
+
+      expect(
+        redactRpcSecrets("https://rpc.example?api_key=myKey123&token=tok456"),
+      ).toBe("https://rpc.example?api_key=[REDACTED]&token=[REDACTED]");
+
+      expect(
+        redactRpcSecrets("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.foo.bar"),
+      ).toBe("Authorization: Bearer [REDACTED]");
+
+      expect(
+        redactRpcSecrets("raw leak: super-secret-drpc-env-value-1234 in body"),
+      ).toBe("raw leak: [REDACTED] in body");
+    } finally {
+      if (prevKey === undefined) delete process.env.DRPC_API_KEY;
+      else process.env.DRPC_API_KEY = prevKey;
+    }
+  });
+
+  it("redacts secrets in EvmRpcError constructor and parseHttpErrorResponse JSON/text paths", async () => {
+    const err = new EvmRpcError(
+      "Upstream failed at https://lb.drpc.org/ogrpc?network=base&dkey=ctorSecret123 Bearer mytok.123",
+      { status: 502 },
+    );
+    expect(err.message).not.toContain("ctorSecret123");
+    expect(err.message).not.toContain("mytok.123");
+    expect(err.message).toContain("dkey=[REDACTED]");
+    expect(err.message).toContain("Bearer [REDACTED]");
+
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            jsonrpc: "2.0",
+            id: 1,
+            error: {
+              code: -32000,
+              message:
+                "Bad key on https://lb.drpc.org/ogrpc?network=base&dkey=jsonSecret789",
+            },
+          },
+          401,
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          "Unauthorized for " +
+            "a".repeat(120) +
+            " https://lb.drpc.org/ogrpc?dkey=snippetSecret456&other=1",
+          { status: 401 },
+        ),
+      );
+
+    await expect(
+      postEvmRpcJson(
+        "https://lb.drpc.org/ogrpc?dkey=jsonSecret789",
+        { jsonrpc: "2.0", id: 1, method: "eth_blockNumber", params: [] },
+        fetcher,
+        { maxRetries: 0, baseDelayMs: 1 },
+      ),
+    ).rejects.toThrow(/dkey=\[REDACTED\]/);
+
+    let snippetErr: unknown;
+    try {
+      await postEvmRpcJson(
+        "https://lb.drpc.org/ogrpc?dkey=snippetSecret456",
+        { jsonrpc: "2.0", id: 1, method: "eth_blockNumber", params: [] },
+        fetcher,
+        { maxRetries: 0, baseDelayMs: 1 },
+      );
+    } catch (e) {
+      snippetErr = e;
+    }
+    expect(snippetErr).toBeInstanceOf(EvmRpcError);
+    expect((snippetErr as EvmRpcError).message).not.toContain("snippetSecret");
+    expect((snippetErr as EvmRpcError).message).toContain("dkey=[REDACTED]");
   });
 });

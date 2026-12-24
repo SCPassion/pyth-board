@@ -27,12 +27,30 @@ interface JsonRpcErrorLike {
   message?: unknown;
 }
 
+export function redactRpcSecrets(text: string): string {
+  let redacted = text
+    .replace(
+      /([?&](?:dkey|api[_-]?key|apikey|key|token|secret)=)[^&\s"'<>]+/gi,
+      "$1[REDACTED]",
+    )
+    .replace(/(\bdkey=)[^&\s"'<>]+/gi, "$1[REDACTED]")
+    .replace(/(Bearer\s+)[A-Za-z0-9._-]+/gi, "$1[REDACTED]");
+  if (
+    typeof process !== "undefined" &&
+    process.env?.DRPC_API_KEY &&
+    process.env.DRPC_API_KEY.length >= 8
+  ) {
+    redacted = redacted.split(process.env.DRPC_API_KEY).join("[REDACTED]");
+  }
+  return redacted;
+}
+
 export class EvmRpcError extends Error {
   readonly code?: number;
   readonly status?: number;
 
   constructor(message: string, opts: { code?: number; status?: number } = {}) {
-    super(message);
+    super(redactRpcSecrets(message));
     this.name = "EvmRpcError";
     this.code = opts.code;
     this.status = opts.status;
@@ -78,12 +96,18 @@ async function parseHttpErrorResponse(
         json.error &&
         typeof json.error === "object"
       ) {
-        return { rpcError: json.error as JsonRpcErrorLike };
+        const rpcErr = json.error as JsonRpcErrorLike;
+        return {
+          rpcError:
+            typeof rpcErr.message === "string"
+              ? { ...rpcErr, message: redactRpcSecrets(rpcErr.message) }
+              : rpcErr,
+        };
       }
     } catch {
       // Fall through to plain-text snippet for non-JSON error bodies.
     }
-    const collapsed = trimmed.replace(/\s+/g, " ");
+    const collapsed = redactRpcSecrets(trimmed.replace(/\s+/g, " "));
     return {
       snippet:
         collapsed.length > MAX_ERROR_BODY_SNIPPET

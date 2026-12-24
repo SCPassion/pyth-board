@@ -6,7 +6,7 @@ import {
   type MutationCtx,
 } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
-import { getEntropyExplorerUrl } from "../lib/entropy";
+import { getEntropyExplorerUrl, redactRpcSecrets } from "../lib/entropy";
 
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 24 * HOUR_MS;
@@ -89,8 +89,8 @@ export interface EntropySummaryResponse {
     uniqueConsumersCapped?: boolean;
     allTimeOnChainRequests: number;
     allTimeOnChainRequestsAllChains: number;
-    totalAccruedPythFeesUsd: number;
-    totalAccruedProviderFeesUsd: number;
+    totalAccruedPythFeesUsd: number | null;
+    totalAccruedProviderFeesUsd: number | null;
     settledFulfillmentRate: number | null;
   };
   daoContext?: {
@@ -1093,7 +1093,10 @@ export const releaseSyncLock = internalMutation({
       patch.nativePricesUsdJson = args.nativePricesUsdJson;
     }
     if (args.lastError !== undefined) {
-      patch.lastError = args.lastError === null ? undefined : args.lastError;
+      patch.lastError =
+        args.lastError === null
+          ? undefined
+          : redactRpcSecrets(args.lastError).slice(0, 500);
     }
     await ctx.db.patch(state._id, patch);
   },
@@ -1114,7 +1117,7 @@ export const recordChainSyncError = internalMutation({
     if (!chain) return;
     await ctx.db.patch(chain._id, {
       status: "error",
-      lastError: args.error.slice(0, 500),
+      lastError: redactRpcSecrets(args.error).slice(0, 500),
       lastSyncedAt: args.syncedAt,
       nextSyncAt: args.nextSyncAt,
     });
@@ -1199,6 +1202,9 @@ export const applyChainSyncBatch = internalMutation({
         lastAccruedPythFeesWei: v.optional(v.union(v.string(), v.null())),
         providersJson: v.optional(v.string()),
         pendingReconcileFeeWei: v.optional(v.string()),
+        pendingReconcileProviderWithdrawalsJson: v.optional(v.string()),
+        pendingReconcileDaoWithdrawalsWei: v.optional(v.string()),
+        partialChunkRecovery: v.optional(v.boolean()),
         sequenceGapDetected: v.optional(v.boolean()),
         upgradeDetectedAt: v.optional(v.number()),
         latestImplementation: v.optional(v.string()),
@@ -1755,6 +1761,20 @@ export const applyChainSyncBatch = internalMutation({
       if (args.onChainState.pendingReconcileFeeWei !== undefined) {
         chainPatch.pendingReconcileFeeWei =
           args.onChainState.pendingReconcileFeeWei;
+      }
+      if (
+        args.onChainState.pendingReconcileProviderWithdrawalsJson !== undefined
+      ) {
+        chainPatch.pendingReconcileProviderWithdrawalsJson =
+          args.onChainState.pendingReconcileProviderWithdrawalsJson;
+      }
+      if (args.onChainState.pendingReconcileDaoWithdrawalsWei !== undefined) {
+        chainPatch.pendingReconcileDaoWithdrawalsWei =
+          args.onChainState.pendingReconcileDaoWithdrawalsWei;
+      }
+      if (args.onChainState.partialChunkRecovery !== undefined) {
+        chainPatch.partialChunkRecovery =
+          args.onChainState.partialChunkRecovery;
       }
       if (args.onChainState.sequenceGapDetected !== undefined) {
         chainPatch.sequenceGapDetected = args.onChainState.sequenceGapDetected;
@@ -2408,16 +2428,26 @@ export const rebuildSummaryCache = internalMutation({
         },
       );
 
-      let totalAccruedPythFeesUsd = 0;
-      let totalAccruedProviderFeesUsd = 0;
+      let totalAccruedPythFeesUsdSum = 0;
+      let hasAnyAccruedPythUsd = false;
+      let totalAccruedProviderFeesUsdSum = 0;
+      let hasAnyAccruedProviderUsd = false;
       for (const ch of chainSummaries) {
         if (ch.accruedPythFeesUsd !== null) {
-          totalAccruedPythFeesUsd += ch.accruedPythFeesUsd;
+          totalAccruedPythFeesUsdSum += ch.accruedPythFeesUsd;
+          hasAnyAccruedPythUsd = true;
         }
         if (ch.accruedProviderFeesUsd !== null) {
-          totalAccruedProviderFeesUsd += ch.accruedProviderFeesUsd;
+          totalAccruedProviderFeesUsdSum += ch.accruedProviderFeesUsd;
+          hasAnyAccruedProviderUsd = true;
         }
       }
+      const totalAccruedPythFeesUsd = hasAnyAccruedPythUsd
+        ? totalAccruedPythFeesUsdSum
+        : null;
+      const totalAccruedProviderFeesUsd = hasAnyAccruedProviderUsd
+        ? totalAccruedProviderFeesUsdSum
+        : null;
 
       const payload: EntropySummaryResponse = {
         window,
@@ -2498,7 +2528,11 @@ export const rebuildSummaryCache = internalMutation({
     if (requestedWindows.includes("24h")) {
       statePatch.lastShortCacheRefreshAt = now;
     }
-    if (shouldRefreshConsumers) {
+    const coversLongWindows =
+      !args.windows ||
+      args.windows.length === 0 ||
+      (requestedWindows.includes("30d") && requestedWindows.includes("all"));
+    if (shouldRefreshConsumers && coversLongWindows) {
       statePatch.lastConsumerRefreshAt = now;
     }
     if (requestedWindows.includes("7d")) {
