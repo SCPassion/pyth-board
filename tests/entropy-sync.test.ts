@@ -16,6 +16,8 @@ import {
   resolveRegistryChanges,
 } from "../convex/pythEntropyPrune";
 import {
+  absorbNegativeReconcileDelta,
+  chunkSyncBatch,
   computeQuietDaoReconcileDeltaWei,
   dedupeEntropyRequestedEvents,
   dedupeEntropyRevealedEvents,
@@ -29,6 +31,9 @@ import {
 import {
   DEFAULT_ENTROPY_CHAINS,
   DEFAULT_ENTROPY_PROVIDER,
+  ENTROPY_TOPICS,
+  decodeEntropyLog,
+  fetchLogsAdaptive,
   type EntropyRequestedEvent,
   type EntropyRevealedEvent,
 } from "../lib/entropy";
@@ -2027,5 +2032,387 @@ describe("pythEntropy backend", () => {
     expect(ape.providerFeesUsd).toBeCloseTo(0.25, 7);
     expect(ape.totalFeesUsd).toBeCloseTo(0.75, 7);
     expect(ape.totalFeesNative).toBeCloseTo(0.15, 7);
+  });
+
+  it("rejects stale cursors and expectedPrevBlock races in applyChainSyncBatch, and supports allowReorgReset clearing lastAccruedPythFeesWei", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    // Anchor Base at block 1000 with DAO accrual baseline.
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: BASE_CHAIN_ID,
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + HOUR_MS,
+      cursor: {
+        lastSyncedBlock: 1000,
+        lastSyncedBlockHash: "0x1000",
+        lastSyncedBlockTimestamp: Math.floor(BASE_NOW / 1000),
+      },
+      onChainState: {
+        lastAccruedPythFeesWei: "123456",
+      },
+      requests: [],
+      orphanReveals: [],
+    });
+
+    // Non-monotonic cursor (<= 1000) aborts idempotently without ingesting.
+    const rewindRes = await t.mutation(
+      internal.pythEntropy.applyChainSyncBatch,
+      {
+        chainId: BASE_CHAIN_ID,
+        syncedAt: BASE_NOW + 1000,
+        nextSyncAt: BASE_NOW + HOUR_MS,
+        expectedPrevBlock: 1000,
+        cursor: {
+          lastSyncedBlock: 999,
+          lastSyncedBlockHash: "0x999",
+          lastSyncedBlockTimestamp: Math.floor(BASE_NOW / 1000),
+        },
+        requests: [makeRequest({ seq: "1" })],
+        orphanReveals: [],
+      },
+    );
+    expect(rewindRes).toEqual({
+      newRequests: 0,
+      resolvedPending: 0,
+      skippedDuplicates: 1,
+      tapeInserted: 0,
+      tapeUpdated: 0,
+    });
+
+    // Equal cursor (== 1000) also aborts.
+    const equalRes = await t.mutation(
+      internal.pythEntropy.applyChainSyncBatch,
+      {
+        chainId: BASE_CHAIN_ID,
+        syncedAt: BASE_NOW + 1000,
+        nextSyncAt: BASE_NOW + HOUR_MS,
+        cursor: {
+          lastSyncedBlock: 1000,
+          lastSyncedBlockHash: "0x1000",
+          lastSyncedBlockTimestamp: Math.floor(BASE_NOW / 1000),
+        },
+        requests: [makeRequest({ seq: "2" })],
+        orphanReveals: [],
+      },
+    );
+    expect(equalRes.newRequests).toBe(0);
+    expect(equalRes.skippedDuplicates).toBe(1);
+
+    // Mismatched expectedPrevBlock on final chunk aborts.
+    const raceFinalRes = await t.mutation(
+      internal.pythEntropy.applyChainSyncBatch,
+      {
+        chainId: BASE_CHAIN_ID,
+        syncedAt: BASE_NOW + 1000,
+        nextSyncAt: BASE_NOW + HOUR_MS,
+        expectedPrevBlock: 900,
+        cursor: {
+          lastSyncedBlock: 1100,
+          lastSyncedBlockHash: "0x1100",
+          lastSyncedBlockTimestamp: Math.floor(BASE_NOW / 1000),
+        },
+        requests: [makeRequest({ seq: "3" })],
+        orphanReveals: [],
+      },
+    );
+    expect(raceFinalRes.newRequests).toBe(0);
+    expect(raceFinalRes.skippedDuplicates).toBe(1);
+
+    // Mismatched expectedPrevBlock on intermediate (no-cursor) chunk aborts.
+    const raceMidRes = await t.mutation(
+      internal.pythEntropy.applyChainSyncBatch,
+      {
+        chainId: BASE_CHAIN_ID,
+        syncedAt: BASE_NOW + 1000,
+        nextSyncAt: BASE_NOW + HOUR_MS,
+        expectedPrevBlock: 900,
+        requests: [makeRequest({ seq: "4" })],
+        orphanReveals: [],
+      },
+    );
+    expect(raceMidRes.newRequests).toBe(0);
+    expect(raceMidRes.skippedDuplicates).toBe(1);
+
+    // Reorg reset with allowReorgReset: true clears lastAccruedPythFeesWei.
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: BASE_CHAIN_ID,
+      syncedAt: BASE_NOW + 2000,
+      nextSyncAt: BASE_NOW + HOUR_MS,
+      allowReorgReset: true,
+      cursor: {
+        lastSyncedBlock: 995,
+        lastSyncedBlockHash: "0xreorg",
+        lastSyncedBlockTimestamp: Math.floor(BASE_NOW / 1000),
+      },
+      onChainState: {
+        lastAccruedPythFeesWei: null,
+        providersJson: "{}",
+        pendingReconcileFeeWei: "0",
+      },
+      requests: [],
+      orphanReveals: [],
+    });
+    const afterReorg = await t.query(internal.pythEntropy.getChainByChainId, {
+      chainId: BASE_CHAIN_ID,
+    });
+    expect(afterReorg!.lastSyncedBlock).toBe(995);
+    expect(afterReorg!.lastAccruedPythFeesWei).toBeUndefined();
+  });
+
+  it("ignores stale releaseSyncLock calls and only commits updates for the active runId", async () => {
+    const t = convexTest(schema, modules);
+
+    const acquired = await t.mutation(internal.pythEntropy.acquireSyncLock, {
+      runId: "run-active",
+      now: BASE_NOW,
+      ttlMs: 480_000,
+    });
+    expect(acquired.acquired).toBe(true);
+
+    // Stale release must NOT clear lock or overwrite state fields.
+    await t.mutation(internal.pythEntropy.releaseSyncLock, {
+      runId: "run-stale",
+      lastGlobalSyncAt: BASE_NOW - 10_000,
+      nativePricesUsdJson: JSON.stringify({ ETH: { usd: 1, source: "old", updatedAt: 0 } }),
+      lastError: "stale error",
+    });
+
+    const ctxAfterStale = await t.query(internal.pythEntropy.getSyncContext, {});
+    expect(ctxAfterStale.syncState!.syncRunId).toBe("run-active");
+    expect(ctxAfterStale.syncState!.syncLockUntil).toBe(BASE_NOW + 480_000);
+    expect(ctxAfterStale.syncState!.lastGlobalSyncAt).toBeUndefined();
+    expect(ctxAfterStale.syncState!.nativePricesUsdJson).toBeUndefined();
+    expect(ctxAfterStale.syncState!.lastError).toBeUndefined();
+
+    // Matching runId releases lock and commits updates.
+    const freshPrices = JSON.stringify({
+      ETH: { usd: 2500, source: "hermes", updatedAt: BASE_NOW },
+    });
+    await t.mutation(internal.pythEntropy.releaseSyncLock, {
+      runId: "run-active",
+      lastGlobalSyncAt: BASE_NOW,
+      nativePricesUsdJson: freshPrices,
+      lastError: null,
+    });
+    const ctxAfterRelease = await t.query(internal.pythEntropy.getSyncContext, {});
+    expect(ctxAfterRelease.syncState!.syncRunId).toBeUndefined();
+    expect(ctxAfterRelease.syncState!.syncLockUntil).toBeUndefined();
+    expect(ctxAfterRelease.syncState!.lastGlobalSyncAt).toBe(BASE_NOW);
+    expect(ctxAfterRelease.syncState!.nativePricesUsdJson).toBe(freshPrices);
+  });
+
+  it("returns null for malformed short-topic logs and throws on non-array eth_getLogs results", async () => {
+    const baseRaw = {
+      address: DEFAULT_ENTROPY_CHAINS[0].contractAddresses[0],
+      data: "0x" + "0".repeat(512),
+      blockNumber: "0x100",
+      transactionHash: "0x" + "a".repeat(64),
+      logIndex: "0x0",
+    };
+    expect(
+      decodeEntropyLog({ ...baseRaw, topics: [ENTROPY_TOPICS.V2_REQUESTED, "0x" + "0".repeat(64)] }),
+    ).toBeNull();
+    expect(
+      decodeEntropyLog({ ...baseRaw, topics: [ENTROPY_TOPICS.V2_WITHDRAWAL] }),
+    ).toBeNull();
+    expect(
+      decodeEntropyLog({ ...baseRaw, topics: [ENTROPY_TOPICS.ERC1967_UPGRADED] }),
+    ).toBeNull();
+    expect(
+      decodeEntropyLog({ ...baseRaw, topics: [ENTROPY_TOPICS.V1_CALLBACK_FAILED, "0x"] }),
+    ).toBeNull();
+
+    const nonArrayFetcher: typeof fetch = async () =>
+      new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: null }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    await expect(
+      fetchLogsAdaptive({
+        address: [DEFAULT_ENTROPY_CHAINS[0].contractAddresses[0]],
+        fromBlock: 100,
+        toBlock: 200,
+        endpoints: ["https://rpc.example"],
+        fetcher: nonArrayFetcher,
+        rpcOptions: { maxRetries: 0 },
+      }),
+    ).rejects.toThrow(/non-array/i);
+  });
+
+  it("preserves auto-discovered V3 proxy addresses across seedDefaultChains", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+    const extraProxy = "0x3333333333333333333333333333333333333333";
+    const defaultAddrLower =
+      DEFAULT_ENTROPY_CHAINS.find((c) => c.chainId === BASE_CHAIN_ID)!
+        .contractAddresses[0].toLowerCase();
+
+    await t.run(async (ctx) => {
+      const base = await ctx.db
+        .query("pythEntropyChains")
+        .withIndex("by_chainId", (q) => q.eq("chainId", BASE_CHAIN_ID))
+        .unique();
+      await ctx.db.patch(base!._id, {
+        contractAddresses: [defaultAddrLower, extraProxy],
+      });
+    });
+
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW + 1000,
+    });
+    const baseAfter = await t.query(internal.pythEntropy.getChainByChainId, {
+      chainId: BASE_CHAIN_ID,
+    });
+    // Default address is not duplicated case-insensitively, and extra V3 proxy is preserved.
+    expect(baseAfter!.contractAddresses).toHaveLength(2);
+    expect(
+      baseAfter!.contractAddresses.map((a) => a.toLowerCase()),
+    ).toContain(extraProxy);
+  });
+
+  it("scopes 24h settledFulfillmentRate away from 48h pending rows and exposes per-chain uniqueConsumers & settledFulfillmentRate", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    // Base within 24h: 1 fulfilled (CONSUMER_A), 1 unfulfilled (>10m SLA, CONSUMER_B).
+    // Base 48h ago: 1 stale pending row (must NOT inflate 24h inFlightPending!).
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: BASE_CHAIN_ID,
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + HOUR_MS,
+      requests: [
+        makeRequest({
+          chainId: BASE_CHAIN_ID,
+          seq: "1",
+          consumer: CONSUMER_A,
+          requestTime: BASE_NOW - 30 * 60_000,
+          reveal: { callbackFailed: false },
+        }),
+        makeRequest({
+          chainId: BASE_CHAIN_ID,
+          seq: "2",
+          consumer: CONSUMER_B,
+          requestTime: BASE_NOW - 20 * 60_000,
+        }),
+        makeRequest({
+          chainId: BASE_CHAIN_ID,
+          seq: "3",
+          consumer: CONSUMER_A,
+          requestTime: BASE_NOW - 48 * HOUR_MS,
+        }),
+      ],
+      orphanReveals: [],
+    });
+
+    // ApeChain within 24h: 1 fulfilled (CONSUMER_A).
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: APE_CHAIN_ID,
+      syncedAt: BASE_NOW,
+      nextSyncAt: BASE_NOW + HOUR_MS,
+      requests: [
+        makeRequest({
+          chainId: APE_CHAIN_ID,
+          seq: "10",
+          consumer: CONSUMER_A,
+          requestTime: BASE_NOW - 10 * 60_000,
+          reveal: { callbackFailed: false },
+        }),
+      ],
+      orphanReveals: [],
+    });
+
+    await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+      now: BASE_NOW,
+      windows: ["24h", "7d", "all"],
+      refreshConsumers: true,
+    });
+
+    const s24 = await t.query(api.pythEntropy.getSummary, { window: "24h" });
+    const base24 = s24!.chains.find((c) => c.chainId === BASE_CHAIN_ID)!;
+    const ape24 = s24!.chains.find((c) => c.chainId === APE_CHAIN_ID)!;
+    // 24h Base has 1 fulfilled + 1 unfulfilled (48h row ignored): 1/2 = 0.5.
+    expect(base24.settledFulfillmentRate).toBeCloseTo(0.5, 6);
+    expect(base24.uniqueConsumers).toBe(2);
+    expect(ape24.settledFulfillmentRate).toBeCloseTo(1.0, 6);
+    expect(ape24.uniqueConsumers).toBe(1);
+    // Global 24h: 2 fulfilled + 1 unfulfilled (48h row ignored): 2/3.
+    expect(s24!.totals.settledFulfillmentRate).toBeCloseTo(2 / 3, 6);
+    // Cross-chain deduped uniqueConsumers = 2 (A + B).
+    expect(s24!.totals.uniqueConsumers).toBe(2);
+
+    const sAll = await t.query(api.pythEntropy.getSummary, { window: "all" });
+    expect(sAll!.chains.find((c) => c.chainId === BASE_CHAIN_ID)!.uniqueConsumers).toBe(2);
+    expect(sAll!.chains.find((c) => c.chainId === APE_CHAIN_ID)!.uniqueConsumers).toBe(1);
+  });
+
+  it("chunks large batches, emits adjustments for unmatched providers, and absorbs negative reconcile deltas onto requestBatch", () => {
+    const reqs = Array.from({ length: 450 }, (_, i) => i);
+    const orphans = Array.from({ length: 60 }, (_, i) => i);
+    const chunks = chunkSyncBatch(reqs, orphans, 200);
+    expect(chunks.map((c) => [c.requests.length, c.orphanReveals.length])).toEqual([
+      [200, 0],
+      [200, 0],
+      [50, 60],
+    ]);
+    expect(chunkSyncBatch([], [], 200)).toEqual([{ requests: [], orphanReveals: [] }]);
+
+    // Unmatched reconciled provider with deltaWei > 0n emits a rollupAdjustment.
+    const provA = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const provB = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const batch = [
+      makeRequest({
+        seq: "1",
+        provider: provA,
+        daoFeeNative: 0.0001,
+        daoFeeUsd: 0.2,
+        providerFeeUsd: 0.5,
+        feeNative: 0.00035,
+        feeUsd: 0.7,
+      }),
+    ];
+    const adjustments = reconcileRequestBatchByProvider(
+      batch,
+      new Map([
+        [provA, 250_000_000_000_000n], // 0.00025 ETH = $0.50
+        [provB, 100_000_000_000_000n], // 0.0001 ETH = $0.20 (0 requests in batch)
+      ]),
+      18,
+      2_000,
+      BASE_NOW,
+    );
+    expect(adjustments).toHaveLength(1);
+    expect(adjustments[0].providerFeesUsdDelta).toBeCloseTo(0.2, 8);
+    expect(adjustments[0].bucketTime).toBe(BASE_NOW);
+
+    // Negative reconcile delta absorbed onto requestBatch first before spilling remainder.
+    const estWei = 250_000_000_000_000n; // 0.00025 ETH = $0.50
+    const leftoverPartial = absorbNegativeReconcileDelta(
+      batch,
+      -100_000_000_000_000n,
+      estWei,
+      18,
+      2_000,
+    );
+    expect(leftoverPartial).toBe(0n);
+    expect(batch[0].providerFeeUsd).toBeCloseTo(0.3, 8);
+    expect(batch[0].feeUsd).toBeCloseTo(0.5, 8);
+
+    const leftoverOverflow = absorbNegativeReconcileDelta(
+      batch,
+      -200_000_000_000_000n,
+      150_000_000_000_000n,
+      18,
+      2_000,
+    );
+    expect(leftoverOverflow).toBe(-50_000_000_000_000n);
+    expect(batch[0].providerFeeUsd).toBe(0);
+    expect(batch[0].feeUsd).toBeCloseTo(0.2, 8);
   });
 });

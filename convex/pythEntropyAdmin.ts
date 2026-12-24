@@ -36,6 +36,17 @@ export const seedDefaultChains = internalMutation({
         .unique();
 
       if (existing) {
+        const mergedContracts = [...chain.contractAddresses];
+        const seenContracts = new Set(
+          mergedContracts.map((a) => a.toLowerCase()),
+        );
+        for (const addr of existing.contractAddresses) {
+          const lower = addr.toLowerCase();
+          if (!seenContracts.has(lower)) {
+            seenContracts.add(lower);
+            mergedContracts.push(addr);
+          }
+        }
         await ctx.db.patch(existing._id, {
           slug: chain.slug,
           name: chain.name,
@@ -45,7 +56,7 @@ export const seedDefaultChains = internalMutation({
           llamaCoinId: chain.llamaCoinId,
           tier: chain.tier,
           deprecated: Boolean(chain.deprecated),
-          contractAddresses: chain.contractAddresses,
+          contractAddresses: mergedContracts,
           defaultProvider: chain.defaultProvider,
           drpcSlug: chain.drpcSlug,
           publicRpcUrls: chain.publicRpcUrls,

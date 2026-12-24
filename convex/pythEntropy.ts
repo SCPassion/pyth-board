@@ -134,6 +134,8 @@ export interface EntropySummaryResponse {
       status: EntropyChainStatusKind;
       deprecated: boolean;
       pending: number;
+      uniqueConsumers: number;
+      settledFulfillmentRate: number | null;
       totalFeesNative: number;
       daoRevenueNative: number;
       onChainSequenceNumber: number;
@@ -1077,11 +1079,13 @@ export const releaseSyncLock = internalMutation({
   },
   handler: async (ctx, args) => {
     const state = await getOrInitEntropySyncState(ctx);
-    const patch: Record<string, unknown> = {};
-    if (state.syncRunId === args.runId) {
-      patch.syncLockUntil = undefined;
-      patch.syncRunId = undefined;
+    if (state.syncRunId !== args.runId) {
+      return;
     }
+    const patch: Record<string, unknown> = {
+      syncLockUntil: undefined,
+      syncRunId: undefined,
+    };
     if (args.lastGlobalSyncAt !== undefined) {
       patch.lastGlobalSyncAt = args.lastGlobalSyncAt;
     }
@@ -1091,9 +1095,7 @@ export const releaseSyncLock = internalMutation({
     if (args.lastError !== undefined) {
       patch.lastError = args.lastError === null ? undefined : args.lastError;
     }
-    if (Object.keys(patch).length > 0) {
-      await ctx.db.patch(state._id, patch);
-    }
+    await ctx.db.patch(state._id, patch);
   },
 });
 
@@ -1179,6 +1181,8 @@ export const applyChainSyncBatch = internalMutation({
     nextSyncAt: v.number(),
     tapeMode: v.optional(v.union(v.literal("lean"), v.literal("full"))),
     slaUnfulfilledMs: v.optional(v.number()),
+    expectedPrevBlock: v.optional(v.number()),
+    allowReorgReset: v.optional(v.boolean()),
     cursor: v.optional(
       v.object({
         lastSyncedBlock: v.number(),
@@ -1191,7 +1195,7 @@ export const applyChainSyncBatch = internalMutation({
       v.object({
         onChainSequenceNumber: v.optional(v.number()),
         lastPythFeeWei: v.optional(v.string()),
-        lastAccruedPythFeesWei: v.optional(v.string()),
+        lastAccruedPythFeesWei: v.optional(v.union(v.string(), v.null())),
         providersJson: v.optional(v.string()),
         pendingReconcileFeeWei: v.optional(v.string()),
         sequenceGapDetected: v.optional(v.boolean()),
@@ -1222,6 +1226,36 @@ export const applyChainSyncBatch = internalMutation({
       .unique();
     if (!chain) {
       throw new Error(`Entropy chain ${args.chainId} not found`);
+    }
+
+    if (args.cursor && !args.allowReorgReset) {
+      if (
+        chain.lastSyncedBlock !== undefined &&
+        (args.cursor.lastSyncedBlock <= chain.lastSyncedBlock ||
+          (args.expectedPrevBlock !== undefined &&
+            chain.lastSyncedBlock !== args.expectedPrevBlock))
+      ) {
+        return {
+          newRequests: 0,
+          resolvedPending: 0,
+          skippedDuplicates: args.requests.length,
+          tapeInserted: 0,
+          tapeUpdated: 0,
+        };
+      }
+    } else if (
+      !args.cursor &&
+      !args.allowReorgReset &&
+      args.expectedPrevBlock !== undefined &&
+      chain.lastSyncedBlock !== args.expectedPrevBlock
+    ) {
+      return {
+        newRequests: 0,
+        resolvedPending: 0,
+        skippedDuplicates: args.requests.length,
+        tapeInserted: 0,
+        tapeUpdated: 0,
+      };
     }
 
     const tapeMode: EntropyTapeMode = args.tapeMode ?? getEntropyTapeMode();
@@ -1709,7 +1743,9 @@ export const applyChainSyncBatch = internalMutation({
       }
       if (args.onChainState.lastAccruedPythFeesWei !== undefined) {
         chainPatch.lastAccruedPythFeesWei =
-          args.onChainState.lastAccruedPythFeesWei;
+          args.onChainState.lastAccruedPythFeesWei === null
+            ? undefined
+            : args.onChainState.lastAccruedPythFeesWei;
       }
       if (args.onChainState.providersJson !== undefined) {
         chainPatch.providersJson = args.onChainState.providersJson;
@@ -1910,6 +1946,7 @@ export const rebuildSummaryCache = internalMutation({
     ): Promise<{
       topConsumers: EntropySummaryResponse["topConsumers"];
       uniqueConsumers: number;
+      uniqueConsumersByChain: Map<string, number>;
       uniqueConsumersCapped: boolean;
     }> => {
       if (!shouldRefreshConsumers) {
@@ -1925,9 +1962,16 @@ export const rebuildSummaryCache = internalMutation({
             const parsed = JSON.parse(
               existingDoc.payloadJson,
             ) as EntropySummaryResponse;
+            const cachedByChain = new Map<string, number>();
+            for (const ch of parsed.chains ?? []) {
+              if (typeof ch.uniqueConsumers === "number") {
+                cachedByChain.set(String(ch.chainId), ch.uniqueConsumers);
+              }
+            }
             return {
               topConsumers: parsed.topConsumers ?? [],
               uniqueConsumers: parsed.totals?.uniqueConsumers ?? 0,
+              uniqueConsumersByChain: cachedByChain,
               uniqueConsumersCapped: Boolean(
                 parsed.totals?.uniqueConsumersCapped,
               ),
@@ -1943,14 +1987,30 @@ export const rebuildSummaryCache = internalMutation({
           .query("pythEntropyConsumerAllTime")
           .withIndex("by_requestCount")
           .order("desc")
-          .take(MAX_TOP_CONSUMERS);
+          .take(2000);
+        const uniqueSetsByChain = new Map<string, Set<string>>();
+        for (const d of docs) {
+          const ck = String(d.chainId);
+          let set = uniqueSetsByChain.get(ck);
+          if (!set) {
+            set = new Set();
+            uniqueSetsByChain.set(ck, set);
+          }
+          set.add(d.consumer);
+        }
+        const uniqueConsumersByChain = new Map<string, number>();
+        for (const [ck, set] of uniqueSetsByChain.entries()) {
+          uniqueConsumersByChain.set(ck, set.size);
+        }
+        const topDocs = docs.slice(0, MAX_TOP_CONSUMERS);
         return {
           uniqueConsumers: Math.max(
             syncState.totalConsumersAllTime ?? 0,
             docs.length,
           ),
+          uniqueConsumersByChain,
           uniqueConsumersCapped: false,
-          topConsumers: docs.map((d) => {
+          topConsumers: topDocs.map((d) => {
             const chain = chainById.get(d.chainId);
             return {
               chainId: d.chainId,
@@ -1968,13 +2028,17 @@ export const rebuildSummaryCache = internalMutation({
         };
       }
 
-      const daysBack = window === "24h" ? 1 : window === "7d" ? 6 : 29;
+      const daysBack = window === "24h" ? 1 : window === "7d" ? 7 : 30;
       const startDay = dayStart(now - daysBack * DAY_MS);
       const rows = await ctx.db
         .query("pythEntropyConsumerDailyBuckets")
         .withIndex("by_dayStart", (q) => q.gte("dayStart", startDay))
         .order("desc")
         .take(1500);
+      const filteredRows =
+        window === "24h"
+          ? rows.filter((r) => r.lastSeenAt >= now - 24 * HOUR_MS)
+          : rows;
 
       const aggMap = new Map<
         string,
@@ -1988,7 +2052,7 @@ export const rebuildSummaryCache = internalMutation({
           lastSeenAt: number;
         }
       >();
-      for (const r of rows) {
+      for (const r of filteredRows) {
         const key = `${r.chainId}:${r.consumer}`;
         const prev = aggMap.get(key) ?? {
           chainId: r.chainId,
@@ -2007,6 +2071,15 @@ export const rebuildSummaryCache = internalMutation({
         aggMap.set(key, prev);
       }
 
+      const uniqueConsumersByChain = new Map<string, number>();
+      for (const entry of aggMap.values()) {
+        const ck = String(entry.chainId);
+        uniqueConsumersByChain.set(
+          ck,
+          (uniqueConsumersByChain.get(ck) ?? 0) + 1,
+        );
+      }
+
       const sorted = [...aggMap.values()]
         .sort((a, b) => b.requests - a.requests || b.feesUsd - a.feesUsd)
         .slice(0, MAX_TOP_CONSUMERS);
@@ -2014,6 +2087,7 @@ export const rebuildSummaryCache = internalMutation({
       return {
         uniqueConsumers: new Set([...aggMap.values()].map((v) => v.consumer))
           .size,
+        uniqueConsumersByChain,
         uniqueConsumersCapped: rows.length >= 1500,
         topConsumers: sorted.map((d) => {
           const chain = chainById.get(d.chainId);
@@ -2137,6 +2211,24 @@ export const rebuildSummaryCache = internalMutation({
         });
       }
 
+      const windowStart =
+        window === "24h"
+          ? hourStart(now - 24 * HOUR_MS)
+          : window === "7d"
+            ? dayStart(now - 7 * DAY_MS)
+            : window === "30d"
+              ? dayStart(now - 30 * DAY_MS)
+              : null;
+      const windowPendingByChain = new Map<string, number>();
+      let windowPendingTotal = 0;
+      for (const row of pendingRows) {
+        if (windowStart === null || row.requestTime >= windowStart) {
+          const ck = String(row.chainId);
+          windowPendingByChain.set(ck, (windowPendingByChain.get(ck) ?? 0) + 1);
+          windowPendingTotal += 1;
+        }
+      }
+
       const pendingTotal = [...pendingByChain.values()].reduce(
         (sum, n) => sum + n,
         0,
@@ -2146,7 +2238,7 @@ export const rebuildSummaryCache = internalMutation({
         totalMetrics.fulfilled + totalMetrics.callbackFailed;
       const inFlightPending = Math.max(
         0,
-        pendingTotal - totalMetrics.unfulfilled,
+        windowPendingTotal - totalMetrics.unfulfilled,
       );
       const settledDenom = Math.max(
         resolvedCount,
@@ -2154,8 +2246,12 @@ export const rebuildSummaryCache = internalMutation({
       );
       const settledFulfillmentRate =
         settledDenom > 0 ? resolvedCount / settledDenom : null;
-      const { topConsumers, uniqueConsumers, uniqueConsumersCapped } =
-        await loadTopConsumersForWindow(window);
+      const {
+        topConsumers,
+        uniqueConsumers,
+        uniqueConsumersByChain,
+        uniqueConsumersCapped,
+      } = await loadTopConsumersForWindow(window);
 
       const chainSummaries: EntropySummaryResponse["chains"] = chains.map(
         (c) => {
@@ -2237,6 +2333,19 @@ export const rebuildSummaryCache = internalMutation({
               ? accruedProviderFeesNative * nativePriceUsd
               : null;
 
+          const chainWindowPending = windowPendingByChain.get(ck) ?? 0;
+          const chainResolved = metrics.fulfilled + metrics.callbackFailed;
+          const chainInFlight = Math.max(
+            0,
+            chainWindowPending - metrics.unfulfilled,
+          );
+          const chainSettledDenom = Math.max(
+            chainResolved,
+            metrics.requests - chainInFlight,
+          );
+          const chainSettledFulfillmentRate =
+            chainSettledDenom > 0 ? chainResolved / chainSettledDenom : null;
+
           return {
             ...metrics,
             chainId: c.chainId,
@@ -2248,6 +2357,8 @@ export const rebuildSummaryCache = internalMutation({
             status: c.status,
             deprecated: c.deprecated,
             pending: pendingByChain.get(ck) ?? 0,
+            uniqueConsumers: uniqueConsumersByChain.get(ck) ?? 0,
+            settledFulfillmentRate: chainSettledFulfillmentRate,
             totalFeesNative: agg.totalFeesNative,
             daoRevenueNative: agg.daoRevenueNative,
             onChainSequenceNumber: c.onChainSequenceNumber,

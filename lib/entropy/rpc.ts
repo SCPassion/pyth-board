@@ -449,11 +449,14 @@ export async function fetchLogsAdaptive(
         fetcher,
         rpcOptions,
       );
+      if (!Array.isArray(result)) {
+        throw new Error(
+          `eth_getLogs returned non-array result for block range ${cursor}-${chunkEnd}`,
+        );
+      }
       chunksUsed += 1;
       rpcUsed = endpoint;
-      if (Array.isArray(result)) {
-        logs.push(...result);
-      }
+      logs.push(...result);
       cursor = chunkEnd + 1;
       chunkSucceeded = true;
     } catch (err) {

@@ -691,11 +691,33 @@ export function getEntropyTopic0List(): string[] {
   return [...ENTROPY_EVENT_DECODERS.keys()];
 }
 
+const ENTROPY_EVENT_MIN_TOPICS = new Map<string, number>([
+  [ENTROPY_TOPICS.V2_REQUESTED, 4],
+  [ENTROPY_TOPICS.V2_REVEALED, 4],
+  [ENTROPY_TOPICS.V2_WITHDRAWAL, 3],
+  [ENTROPY_TOPICS.V2_PROVIDER_FEE_UPDATED, 2],
+  [ENTROPY_TOPICS.V2_PROVIDER_DEFAULT_GAS_LIMIT_UPDATED, 2],
+  [ENTROPY_TOPICS.V1_REQUESTED_WITH_CALLBACK, 4],
+  [ENTROPY_TOPICS.V1_CALLBACK_FAILED, 4],
+  [ENTROPY_TOPICS.V1_PROVIDER_DEFAULT_GAS_LIMIT_UPDATED, 2],
+  [ENTROPY_TOPICS.ERC1967_UPGRADED, 2],
+]);
+
 export function decodeEntropyLog(log: EntropyRawLog): EntropyLogEvent | null {
   const topic0 = log.topics?.[0]?.toLowerCase();
   if (!topic0) return null;
   const decoder = ENTROPY_EVENT_DECODERS.get(topic0);
   if (!decoder) return null;
+  const minTopics = ENTROPY_EVENT_MIN_TOPICS.get(topic0) ?? 1;
+  if (!Array.isArray(log.topics) || log.topics.length < minTopics) {
+    return null;
+  }
+  for (let i = 1; i < minTopics; i++) {
+    const topic = log.topics[i];
+    if (typeof topic !== "string" || strip0x(topic).length === 0) {
+      return null;
+    }
+  }
   return decoder(log);
 }
 
