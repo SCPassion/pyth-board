@@ -102,7 +102,7 @@ export const pruneEntropyData = internalMutation({
   },
 });
 
-const TESTNET_PATTERN =
+export const TESTNET_PATTERN =
   /testnet|sepolia|goerli|amoy|fuji|devnet|holesky|mumbai|alfajores|bartio|bepolia|chiado/i;
 
 interface UpstreamContractEntry {
@@ -125,9 +125,9 @@ const SLUG_ALIASES: Record<string, string> = {
 };
 
 // Intentionally excluded from default tracking / auto-discovery (still addable via upsertChain).
-const IGNORED_UPSTREAM_CHAIN_IDS = new Set([42793, 8217]);
+export const IGNORED_UPSTREAM_CHAIN_IDS = new Set([42793, 8217]);
 
-function canonicalizeChainSlug(raw: string): string {
+export function canonicalizeChainSlug(raw: string): string {
   const cleaned = raw.toLowerCase().replace(/[-_]/g, "").replace(/mainnet$/, "");
   return SLUG_ALIASES[cleaned] ?? cleaned;
 }
