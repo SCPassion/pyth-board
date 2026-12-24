@@ -556,7 +556,7 @@ export function TopConsumersTable({
     };
   }, [sortedConsumers, totalWindowRequests]);
 
-  const showSearch = sortedConsumers.length > 10;
+  const showSearch = sortedConsumers.length > 10 || search.length > 0;
   const query = search.trim().toLowerCase();
   const filteredConsumers = useMemo(() => {
     if (!query) return sortedConsumers;

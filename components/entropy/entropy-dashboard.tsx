@@ -383,10 +383,18 @@ function EntropyDashboardInner() {
   if (summary === null) {
     return (
       <div className="space-y-8">
-        <InitializingCard variant={rows.length === 0 ? "no-chains" : "initializing"} rows={rows} />
+        <InitializingCard
+          variant={
+            chainsStatus !== undefined && rows.length === 0
+              ? "no-chains"
+              : "initializing"
+          }
+          rows={rows}
+        />
         <Methodology
           nativePricesUsd={chainsStatus?.nativePricesUsd}
           rows={rows}
+          tapeMode={tapeMode}
           nowMs={nowMs}
         />
       </div>
@@ -435,18 +443,28 @@ function EntropyDashboardInner() {
   const nativePricesUsd =
     summary.syncMeta?.nativePricesUsd ?? chainsStatus?.nativePricesUsd;
 
+  const hasValidTrackedSince =
+    trackedSince !== null &&
+    Number.isFinite(trackedSince) &&
+    trackedSince > 0 &&
+    Number.isFinite(nowMs);
   const windowDays = (() => {
     if (windowSel === "24h") return 1;
     if (windowSel === "7d") return 7;
     if (windowSel === "30d") return 30;
-    if (trackedSince !== null) {
+    if (hasValidTrackedSince) {
       return Math.max(1, (nowMs - trackedSince) / 86_400_000);
     }
     return Math.max(1, summary.series.length);
   })();
-  const hasReliableRunRate = windowDays >= 7 && view.requests >= 100;
+  const elapsedTrackedDays = hasValidTrackedSince
+    ? Math.max(1, Math.min(windowDays, (nowMs - trackedSince) / 86_400_000))
+    : windowDays;
+  const hasReliableRunRate = elapsedTrackedDays >= 7 && view.requests >= 100;
   const daoAnnualizedUsd =
-    view.daoRevenueUsd > 0 ? (view.daoRevenueUsd / windowDays) * 365 : 0;
+    view.daoRevenueUsd > 0 && elapsedTrackedDays > 0
+      ? (view.daoRevenueUsd / elapsedTrackedDays) * 365
+      : 0;
   const feePer1kReqs =
     view.requests > 0 ? (view.totalFeesUsd / view.requests) * 1000 : null;
   const hasExactChainConsumers =
@@ -464,8 +482,12 @@ function EntropyDashboardInner() {
   const activeChainCount = rows.filter((r) => r.active).length;
 
   const settledFulfillmentRate = selectedRow
-    ? (selectedRow.settledFulfillmentRate ?? computeRates(view).fulfillmentRate)
-    : (summary.totals.settledFulfillmentRate ?? summary.totals.fulfillmentRate);
+    ? selectedRow.settledFulfillmentRate !== undefined
+      ? selectedRow.settledFulfillmentRate
+      : computeRates(view).fulfillmentRate
+    : summary.totals.settledFulfillmentRate !== undefined
+      ? summary.totals.settledFulfillmentRate
+      : summary.totals.fulfillmentRate;
   const gasLabel =
     view.avgCallbackGasEfficiency !== null &&
     view.avgCallbackGasEfficiency !== undefined
@@ -860,7 +882,12 @@ function EntropyDashboardInner() {
         />
       </section>
 
-      <Methodology nativePricesUsd={nativePricesUsd} rows={rows} nowMs={nowMs} />
+      <Methodology
+        nativePricesUsd={nativePricesUsd}
+        rows={rows}
+        tapeMode={tapeMode}
+        nowMs={nowMs}
+      />
     </div>
   );
 }
@@ -872,12 +899,14 @@ function EntropyDashboardInner() {
 function Methodology({
   nativePricesUsd,
   rows,
+  tapeMode,
   nowMs,
 }: {
   nativePricesUsd:
     | Record<string, { usd: number; source: string; updatedAt: number }>
     | undefined;
   rows: EntropyChainRow[];
+  tapeMode: EntropySummaryResponse["tapeMode"];
   nowMs: number;
 }) {
   const notices = rows.filter(
@@ -950,11 +979,13 @@ function Methodology({
             </p>
           </section>
           <section className="space-y-2" aria-labelledby="entropy-retention">
-            <h3 id="entropy-retention" className="font-medium text-[#4FD1C5]">Lean-mode retention</h3>
+            <h3 id="entropy-retention" className="font-medium text-[#4FD1C5]">
+              {tapeMode === "full" ? "Full-mode retention" : "Lean-mode retention"}
+            </h3>
             <p>
-              To keep storage small, the live tape stores 100% of failed and pending requests plus only the latest
-              25 fulfilled requests per chain per sync tick. Aggregate counts, fees, and consumers are computed from
-              every indexed request before trimming.
+              {tapeMode === "full"
+                ? "Full-mode retention is active: every indexed request (fulfilled, failed, and pending) is stored on the live request tape alongside full aggregate counts, fees, and consumer metrics."
+                : "To keep storage small, the live tape stores 100% of failed and pending requests plus only the latest 25 fulfilled requests per chain per sync tick. Aggregate counts, fees, and consumers are computed from every indexed request before trimming."}
             </p>
           </section>
           <section className="space-y-2" aria-labelledby="entropy-prices">

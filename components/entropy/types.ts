@@ -308,8 +308,13 @@ export function fmtUsd(value: number): string {
 }
 
 export function fmtUsdAxis(value: number): string {
+  if (!Number.isFinite(value)) return "—";
   if (value === 0) return "$0";
-  return `$${compactFmt.format(value)}`;
+  const sign = value < 0 ? "-" : "";
+  const abs = Math.abs(value);
+  if (abs < 0.0001) return `${sign}<$0.0001`;
+  if (abs < 0.01) return `${sign}$${subCentUsdFmt.format(abs)}`;
+  return `${sign}$${compactFmt.format(abs)}`;
 }
 
 export function fmtPct(ratio: number | null): string {
@@ -321,7 +326,7 @@ export function fmtPct(ratio: number | null): string {
 export function fmtLatency(seconds: number | null): string {
   if (seconds === null || !Number.isFinite(seconds)) return "—";
   const clamped = Math.max(0, seconds);
-  if (clamped < 60) return `${clamped.toFixed(1)}s`;
+  if (clamped < 59.95) return `${clamped.toFixed(1)}s`;
   if (clamped < 3600) return `${(clamped / 60).toFixed(1)}m`;
   return `${(clamped / 3600).toFixed(1)}h`;
 }
