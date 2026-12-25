@@ -26,6 +26,7 @@ import {
   versionBreakdown,
   type EntropyChainRow,
   type EntropySummaryResponse,
+  type EntropyWindow,
 } from "./types";
 
 type ChartMetric = "requests" | "fees" | "latency";
@@ -93,7 +94,16 @@ function buildPoints(
   });
 }
 
-function isDailyBuckets(points: ChartPoint[]): boolean {
+function isDailyBuckets(points: ChartPoint[], window?: EntropyWindow): boolean {
+  if (points.length === 1) {
+    if (window === "24h") return false;
+    const d = new Date(points[0].time);
+    const isUtcMidnight =
+      d.getUTCHours() === 0 &&
+      d.getUTCMinutes() === 0 &&
+      d.getUTCSeconds() === 0;
+    return window === "7d" || window === "30d" || window === "all" || isUtcMidnight;
+  }
   if (points.length < 2) return false;
   let minGap = Infinity;
   for (let i = 1; i < points.length; i += 1) {
@@ -151,7 +161,8 @@ function EntropyChartTooltip({ active, payload, metric, daily }: TooltipProps) {
             <TooltipRow color={ROSE} label="Callback failed" value={fmtInt(point.callbackFailed)} />
             <TooltipRow color={SLATE} label="Unfulfilled" value={fmtInt(point.unfulfilled)} />
             <TooltipRow color={MUTED} label="Pending" value={fmtInt(point.pending)} />
-            <TooltipRow top color={BRASS} label="Cumulative tracked" value={fmtInt(point.cumRequests)} />
+            <TooltipRow top color="#F3F1EC" label="Total requests" value={fmtInt(point.requests)} />
+            <TooltipRow color={BRASS} label="Cumulative tracked" value={fmtInt(point.cumRequests)} />
           </>
         ) : null}
         {metric === "fees" ? (
@@ -166,7 +177,7 @@ function EntropyChartTooltip({ active, payload, metric, daily }: TooltipProps) {
           <>
             <TooltipRow color={BRASS} label="Avg reveal latency" value={fmtLatency(point.latency)} />
             {point.gasEfficiency !== null ? (
-              <TooltipRow color="#94A3B8" label="Callback gas used" value={fmtPct(point.gasEfficiency)} />
+              <TooltipRow color="#94A3B8" label="Gas limit used" value={fmtPct(point.gasEfficiency)} />
             ) : null}
             <TooltipRow color={TEAL} label="Requests" value={fmtInt(point.requests)} />
           </>
@@ -176,7 +187,7 @@ function EntropyChartTooltip({ active, payload, metric, daily }: TooltipProps) {
   );
 }
 
-function legendFor(metric: ChartMetric) {
+function legendFor(metric: ChartMetric, showCumulative: boolean) {
   const items =
     metric === "requests"
       ? [
@@ -184,13 +195,17 @@ function legendFor(metric: ChartMetric) {
           { key: "callbackFailed", label: "Callback failed", color: ROSE },
           { key: "unfulfilled", label: "Unfulfilled", color: SLATE },
           { key: "pending", label: "Pending", color: MUTED },
-          { key: "cum", label: "Cumulative tracked", color: BRASS, note: "line" },
+          ...(showCumulative
+            ? [{ key: "cum", label: "Cumulative tracked", color: BRASS, note: "line" }]
+            : []),
         ]
       : metric === "fees"
         ? [
             { key: "provider", label: "Provider fees", color: TEAL },
             { key: "dao", label: "Pyth DAO revenue", color: BRASS },
-            { key: "cum", label: "Cumulative fees", color: "#F3F1EC", note: "line" },
+            ...(showCumulative
+              ? [{ key: "cum", label: "Cumulative fees", color: "#F3F1EC", note: "line" }]
+              : []),
           ]
         : [
             { key: "requests", label: "Requests", color: TEAL },
@@ -209,7 +224,7 @@ const SHARE_PALETTE = [
   "#6E7687",
 ];
 
-function fmtSharePct(share: number): string {
+export function fmtSharePct(share: number): string {
   if (!Number.isFinite(share) || share <= 0) return "0%";
   if (share < 0.0005) return "<0.1%";
   return fmtPct(share);
@@ -250,7 +265,7 @@ export function LifetimeChainScaleStrip({
     <div className="min-w-0 max-w-full space-y-2.5 rounded-2xl border border-[rgba(232,236,244,0.08)] bg-[#151921] px-4 py-3.5 sm:px-5">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className="font-data uppercase tracking-[0.16em] text-[#6E7687]">
+          <span className="font-data uppercase tracking-[0.16em] text-[#8891A3]">
             All-time chain share
           </span>
           <span className="font-data tabular-nums text-[#F3F1EC]">
@@ -330,7 +345,7 @@ export function LifetimeChainScaleStrip({
         })}
         {otherTotal > 0 ? (
           <span
-            className="font-data inline-flex items-center gap-1.5 px-1 py-0.5 tabular-nums text-[#6E7687]"
+            className="font-data inline-flex items-center gap-1.5 px-1 py-0.5 tabular-nums text-[#8891A3]"
             title={otherRows
               .map((r) => `${r.name}: ${fmtInt(r.onChainSequenceNumber)}`)
               .join(" · ")}
@@ -381,7 +396,7 @@ export function ChainShareAndVersionStrip({
     <div className="grid gap-4 border-b border-[rgba(232,236,244,0.08)] pb-4 lg:grid-cols-[1.6fr_1fr]">
       <div className="space-y-2">
         <div className="flex items-center justify-between text-[11px]">
-          <span className="font-data uppercase tracking-[0.16em] text-[#6E7687]">
+          <span className="font-data uppercase tracking-[0.16em] text-[#8891A3]">
             Chain share
           </span>
           {selectedChainId !== null ? (
@@ -452,7 +467,7 @@ export function ChainShareAndVersionStrip({
             );
           })}
           {otherReqs > 0 ? (
-            <span className="font-data inline-flex items-center gap-1.5 tabular-nums text-[#6E7687]">
+            <span className="font-data inline-flex items-center gap-1.5 tabular-nums text-[#8891A3]">
               <span
                 className="h-2 w-2 rounded-full"
                 style={{ backgroundColor: SHARE_PALETTE[6] }}
@@ -464,7 +479,7 @@ export function ChainShareAndVersionStrip({
       </div>
 
       <div className="space-y-2">
-        <span className="font-data block text-[11px] uppercase tracking-[0.16em] text-[#6E7687]">
+        <span className="font-data block text-[11px] uppercase tracking-[0.16em] text-[#8891A3]">
           Protocol version mix
         </span>
         <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-[#1B202A]">
@@ -512,18 +527,36 @@ export function ChainShareAndVersionStrip({
 export function EntropyTimeSeriesChart({
   series,
   chainId,
+  window,
 }: {
   series: EntropySummaryResponse["series"];
   chainId: number | null;
+  window?: EntropyWindow;
 }) {
   const [metric, setMetric] = useState<ChartMetric>("requests");
   const points = useMemo(() => buildPoints(series, chainId), [series, chainId]);
-  const daily = useMemo(() => isDailyBuckets(points), [points]);
+  const daily = useMemo(() => isDailyBuckets(points, window), [points, window]);
   const hasData = points.some(
     (p) => p.requests > 0 || p.totalFees > 0 || p.latency !== null,
   );
+  const showCumulative = points.length > 1;
+  const showRightAxis = metric === "latency" || showCumulative;
 
-  const axisTick = { fill: "#A6ADBC", fontSize: 11 };
+  const leftAxisColor = metric === "latency" ? BRASS : "#A6ADBC";
+  const rightAxisColor =
+    metric === "requests" ? BRASS : metric === "fees" ? "#F3F1EC" : TEAL;
+  const leftAxisLabel =
+    metric === "fees"
+      ? "Fees / bucket (USD)"
+      : metric === "latency"
+        ? "Avg latency"
+        : "Requests / bucket";
+  const rightAxisLabel =
+    metric === "fees"
+      ? "Cumulative fees"
+      : metric === "latency"
+        ? "Requests"
+        : "Cumulative tracked";
   const tickFormatter = (value: number) =>
     daily ? fmtUtcDay(value) : fmtUtcDateTime(value);
 
@@ -536,7 +569,7 @@ export function EntropyTimeSeriesChart({
           options={METRIC_OPTIONS}
           onChange={setMetric}
         />
-        <ChartLegend items={legendFor(metric)} />
+        <ChartLegend items={legendFor(metric, showCumulative)} />
       </div>
 
       {!hasData ? (
@@ -553,88 +586,111 @@ export function EntropyTimeSeriesChart({
           </div>
         </div>
       ) : (
-        <div className="h-[300px] w-full min-w-0 sm:h-[340px]">
-          <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart
-              data={points}
-              margin={{ top: 12, right: 8, bottom: 4, left: 0 }}
-            >
-              <CartesianGrid
-                stroke="rgba(232,236,244,0.06)"
-                vertical={false}
+        <div className="space-y-1.5">
+          <div className="font-data flex items-center justify-between px-1 text-[10px] uppercase tracking-[0.14em] text-[#8891A3]">
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="h-1.5 w-1.5 rounded-full"
+                style={{ backgroundColor: leftAxisColor }}
               />
-              <XAxis
-                dataKey="time"
-                tick={axisTick}
-                tickFormatter={tickFormatter}
-                tickLine={false}
-                axisLine={{ stroke: "rgba(232,236,244,0.12)" }}
-                minTickGap={28}
-              />
-              <YAxis
-                yAxisId="left"
-                domain={[0, "auto"]}
-                tick={axisTick}
-                tickLine={false}
-                axisLine={false}
-                width={52}
-                allowDecimals={metric !== "requests"}
-                tickFormatter={(v: number) =>
-                  metric === "fees"
-                    ? fmtUsdAxis(v)
-                    : metric === "latency"
-                      ? fmtLatency(v)
-                      : fmtCompact(v)
-                }
-              />
-              <YAxis
-                yAxisId="right"
-                orientation="right"
-                domain={[0, "auto"]}
-                tick={axisTick}
-                tickLine={false}
-                axisLine={false}
-                width={52}
-                tickFormatter={(v: number) =>
-                  metric === "fees" ? fmtUsdAxis(v) : fmtCompact(v)
-                }
-              />
-              <Tooltip
-                cursor={{ fill: "rgba(232,236,244,0.04)" }}
-                content={<EntropyChartTooltip metric={metric} daily={daily} />}
-              />
-              {metric === "requests" && (
-                <Bar yAxisId="left" dataKey="fulfilled" stackId="req" fill={TEAL} fillOpacity={0.85} maxBarSize={48} barSize={points.length <= 3 ? 44 : undefined} isAnimationActive={false} />
-              )}
-              {metric === "requests" && (
-                <Bar yAxisId="left" dataKey="callbackFailed" stackId="req" fill={ROSE} fillOpacity={0.9} maxBarSize={48} barSize={points.length <= 3 ? 44 : undefined} isAnimationActive={false} />
-              )}
-              {metric === "requests" && (
-                <Bar yAxisId="left" dataKey="unfulfilled" stackId="req" fill={SLATE} fillOpacity={0.8} maxBarSize={48} barSize={points.length <= 3 ? 44 : undefined} isAnimationActive={false} />
-              )}
-              {metric === "requests" && (
-                <Bar yAxisId="left" dataKey="pending" stackId="req" fill={MUTED} fillOpacity={0.8} maxBarSize={48} barSize={points.length <= 3 ? 44 : undefined} isAnimationActive={false} />
-              )}
-              {metric === "requests" && (
-                <Line yAxisId="right" type="monotone" dataKey="cumRequests" stroke={BRASS} strokeWidth={2} dot={points.length <= 2 ? { r: 4, fill: BRASS, strokeWidth: 0 } : false} isAnimationActive={false} />
-              )}
-              {metric === "fees" && (
-                <Bar yAxisId="left" dataKey="providerFees" stackId="fees" fill={TEAL} fillOpacity={0.85} maxBarSize={48} barSize={points.length <= 3 ? 44 : undefined} isAnimationActive={false} />
-              )}
-              {metric === "fees" && (
-                <Bar yAxisId="left" dataKey="daoRevenue" stackId="fees" fill={BRASS} fillOpacity={0.9} maxBarSize={48} barSize={points.length <= 3 ? 44 : undefined} isAnimationActive={false} />
-              )}
-              {metric === "fees" && (
-                <Line yAxisId="right" type="monotone" dataKey="cumFees" stroke="#F3F1EC" strokeWidth={1.75} strokeDasharray="4 3" dot={points.length <= 2 ? { r: 4, fill: "#F3F1EC", strokeWidth: 0 } : false} isAnimationActive={false} />
-              )}
-              {metric === "latency" && (
-                <Bar yAxisId="right" dataKey="requests" fill={TEAL} fillOpacity={0.3} maxBarSize={48} barSize={points.length <= 3 ? 44 : undefined} isAnimationActive={false} />
-              )}
-              {metric === "latency" && (
-                <Line yAxisId="left" type="monotone" dataKey="latency" stroke={BRASS} strokeWidth={2} dot={{ r: points.length <= 2 ? 4 : 2.5, fill: BRASS, strokeWidth: 0 }} connectNulls isAnimationActive={false} />
-              )}
-            </ComposedChart>
-          </ResponsiveContainer>
+              {leftAxisLabel}
+            </span>
+            {showRightAxis ? (
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: rightAxisColor }}
+                />
+                {rightAxisLabel}
+              </span>
+            ) : null}
+          </div>
+          <div className="h-[300px] w-full min-w-0 sm:h-[340px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart
+                data={points}
+                margin={{ top: 8, right: 8, bottom: 4, left: 0 }}
+              >
+                <CartesianGrid
+                  stroke="rgba(232,236,244,0.06)"
+                  vertical={false}
+                />
+                <XAxis
+                  dataKey="time"
+                  tick={{ fill: "#A6ADBC", fontSize: 11 }}
+                  tickFormatter={tickFormatter}
+                  tickLine={false}
+                  axisLine={{ stroke: "rgba(232,236,244,0.12)" }}
+                  minTickGap={28}
+                />
+                <YAxis
+                  yAxisId="left"
+                  domain={[0, "auto"]}
+                  tick={{ fill: leftAxisColor, fontSize: 11 }}
+                  tickLine={false}
+                  axisLine={false}
+                  width={52}
+                  allowDecimals={metric !== "requests"}
+                  tickFormatter={(v: number) =>
+                    metric === "fees"
+                      ? fmtUsdAxis(v)
+                      : metric === "latency"
+                        ? fmtLatency(v)
+                        : fmtCompact(v)
+                  }
+                />
+                {showRightAxis ? (
+                  <YAxis
+                    yAxisId="right"
+                    orientation="right"
+                    domain={[0, "auto"]}
+                    tick={{ fill: rightAxisColor, fontSize: 11 }}
+                    tickLine={false}
+                    axisLine={false}
+                    width={52}
+                    allowDecimals={metric === "fees"}
+                    tickFormatter={(v: number) =>
+                      metric === "fees" ? fmtUsdAxis(v) : fmtCompact(v)
+                    }
+                  />
+                ) : null}
+                <Tooltip
+                  cursor={{ fill: "rgba(232,236,244,0.04)" }}
+                  content={<EntropyChartTooltip metric={metric} daily={daily} />}
+                />
+                {metric === "requests" && (
+                  <Bar yAxisId="left" dataKey="fulfilled" stackId="req" fill={TEAL} fillOpacity={0.85} maxBarSize={48} barSize={points.length <= 3 ? 44 : undefined} isAnimationActive={false} />
+                )}
+                {metric === "requests" && (
+                  <Bar yAxisId="left" dataKey="callbackFailed" stackId="req" fill={ROSE} fillOpacity={0.9} maxBarSize={48} barSize={points.length <= 3 ? 44 : undefined} isAnimationActive={false} />
+                )}
+                {metric === "requests" && (
+                  <Bar yAxisId="left" dataKey="unfulfilled" stackId="req" fill={SLATE} fillOpacity={0.8} maxBarSize={48} barSize={points.length <= 3 ? 44 : undefined} isAnimationActive={false} />
+                )}
+                {metric === "requests" && (
+                  <Bar yAxisId="left" dataKey="pending" stackId="req" fill={MUTED} fillOpacity={0.8} maxBarSize={48} barSize={points.length <= 3 ? 44 : undefined} isAnimationActive={false} />
+                )}
+                {metric === "requests" && showCumulative && (
+                  <Line yAxisId="right" type="monotone" dataKey="cumRequests" stroke={BRASS} strokeWidth={2} dot={points.length <= 2 ? { r: 4, fill: BRASS, strokeWidth: 0 } : false} isAnimationActive={false} />
+                )}
+                {metric === "fees" && (
+                  <Bar yAxisId="left" dataKey="providerFees" stackId="fees" fill={TEAL} fillOpacity={0.85} maxBarSize={48} barSize={points.length <= 3 ? 44 : undefined} isAnimationActive={false} />
+                )}
+                {metric === "fees" && (
+                  <Bar yAxisId="left" dataKey="daoRevenue" stackId="fees" fill={BRASS} fillOpacity={0.9} maxBarSize={48} barSize={points.length <= 3 ? 44 : undefined} isAnimationActive={false} />
+                )}
+                {metric === "fees" && showCumulative && (
+                  <Line yAxisId="right" type="monotone" dataKey="cumFees" stroke="#F3F1EC" strokeWidth={1.75} strokeDasharray="4 3" dot={points.length <= 2 ? { r: 4, fill: "#F3F1EC", strokeWidth: 0 } : false} isAnimationActive={false} />
+                )}
+                {metric === "latency" && (
+                  <Bar yAxisId="right" dataKey="requests" fill={TEAL} fillOpacity={0.3} maxBarSize={48} barSize={points.length <= 3 ? 44 : undefined} isAnimationActive={false} />
+                )}
+                {metric === "latency" && (
+                  <Line yAxisId="left" type="monotone" dataKey="latency" stroke={BRASS} strokeWidth={2} dot={{ r: points.length <= 2 ? 4 : 2.5, fill: BRASS, strokeWidth: 0 }} connectNulls isAnimationActive={false} />
+                )}
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
         </div>
       )}
     </div>

@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Clock,
+  Info,
   PauseCircle,
   Sparkles,
   Sprout,
@@ -19,6 +20,7 @@ import {
   growthActionClassName,
   growthSelectClassName,
 } from "@/components/growth-controls";
+import { PageMasthead } from "@/components/page-masthead";
 import { SectionRule } from "@/components/section-rule";
 import {
   ChainShareAndVersionStrip,
@@ -105,6 +107,32 @@ function useRetained<T>(value: T | undefined, live: boolean): T | undefined {
   return live ? value : (value ?? kept);
 }
 
+function isIncidentRow(r: EntropyChainRow): boolean {
+  return (
+    r.upgradeDetectedAt !== null ||
+    r.sequenceGapDetected ||
+    r.lastError !== null
+  );
+}
+
+function isInfoNoticeRow(r: EntropyChainRow): boolean {
+  return r.status === "discovered" || r.status === "deprecated_upstream";
+}
+
+function hasMethodologyNotice(r: EntropyChainRow): boolean {
+  return isIncidentRow(r) || isInfoNoticeRow(r);
+}
+
+function describeRowNotice(r: EntropyChainRow): string {
+  const parts: string[] = [];
+  if (r.upgradeDetectedAt !== null) parts.push("contract upgrade detected");
+  if (r.sequenceGapDetected) parts.push("sequence gap detected");
+  if (r.lastError !== null) parts.push("sync error");
+  if (r.status === "discovered") parts.push("newly discovered upstream");
+  if (r.status === "deprecated_upstream") parts.push("deprecated upstream");
+  return parts.join(" & ");
+}
+
 function buildChainRows(
   summary: EntropySummaryResponse | null | undefined,
   status: EntropyChainsStatusResponse | undefined,
@@ -140,8 +168,8 @@ function KpiCard({
       className={`${panelClass} relative min-w-0 overflow-hidden px-4 py-4`}
     >
       <span aria-hidden className={`absolute inset-x-0 top-0 h-0.5 opacity-70 ${bar}`} />
-      <p className="font-data text-[10px] uppercase tracking-[0.18em] text-[#6E7687]">{label}</p>
-      <p className="font-display mt-2 truncate text-2xl tabular-nums text-[#F3F1EC] sm:text-[1.65rem]">
+      <p className="font-data text-[10px] uppercase tracking-[0.18em] text-[#8891A3]">{label}</p>
+      <p className="font-display mt-2 text-xl leading-tight tabular-nums text-[#F3F1EC] sm:text-[1.65rem]">
         {value}
       </p>
       {sub ? <div className="mt-1.5 text-xs leading-relaxed text-[#A6ADBC]">{sub}</div> : null}
@@ -172,14 +200,14 @@ function InitializingCard({
   unreachable?: boolean;
 }) {
   const title = unreachable
-    ? "Entropy data service is not reachable yet"
+    ? "Entropy dashboard couldn't load"
     : variant === "paused"
       ? "Entropy sync is switched off"
       : variant === "no-chains"
         ? "No Entropy chains are tracked yet"
         : "Entropy index is initializing";
   const body = unreachable
-    ? "The Convex backend has not exposed the Entropy queries yet. Deploy the latest Convex functions and reload."
+    ? "Something went wrong while loading live Entropy data. Please reload the page and try again."
     : variant === "paused"
       ? "Live sync is paused — no new requests are being ingested until sync is re-enabled."
       : "The first sync tick has not produced a summary yet. Charts, fees, and consumers fill in live as soon as requests are indexed — history is not backfilled.";
@@ -198,12 +226,23 @@ function InitializingCard({
         <div className="min-w-0 space-y-1">
           <h2 className="font-display text-xl text-[#F3F1EC]">{title}</h2>
           <p className="max-w-2xl text-sm leading-relaxed text-[#A6ADBC]">{body}</p>
+          {unreachable ? (
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className={growthActionClassName}
+              >
+                Reload page
+              </button>
+            </div>
+          ) : null}
         </div>
       </div>
 
       {rows.length > 0 ? (
         <div className="space-y-2">
-          <p className="font-data text-[10px] uppercase tracking-[0.18em] text-[#6E7687]">
+          <p className="font-data text-[10px] uppercase tracking-[0.18em] text-[#8891A3]">
             {active.length} active · {rows.length} configured chains · live on-chain request counter
           </p>
           <ul className="flex flex-wrap gap-2">
@@ -259,8 +298,13 @@ function EntropyDashboardInner() {
     address: string;
     chainId: number;
   } | null>(null);
+  const [methodologyOpen, setMethodologyOpen] = useState(false);
   const [isTabVisible, setIsTabVisible] = useState(true);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const openMethodology = () => {
+    setMethodologyOpen(true);
+  };
 
   useEffect(() => {
     const handleVisibilityChange = () => {
@@ -313,6 +357,9 @@ function EntropyDashboardInner() {
     consumer: { address: string; chainId: number } | null,
   ) => {
     setSelectedConsumer(consumer);
+    if (consumer !== null) {
+      setTapeFilter("all");
+    }
   };
 
   const liveTape = useQuery(
@@ -367,8 +414,61 @@ function EntropyDashboardInner() {
     return best;
   }, [rows]);
 
+  const rowsOnChainTotal = rows.reduce((sum, r) => sum + r.onChainSequenceNumber, 0);
+  const allTime: number | null = selectedRow
+    ? selectedRow.onChainSequenceNumber
+    : summary
+      ? (summary.totals.allTimeOnChainRequestsAllChains ??
+        summary.totals.allTimeOnChainRequests)
+      : rows.length > 0 && rowsOnChainTotal > 0
+        ? rowsOnChainTotal
+        : null;
+
+  const masthead = (
+    <PageMasthead
+      eyebrow="EVM / On-chain Randomness"
+      title={
+        <span className="inline-flex flex-wrap items-center gap-3">
+          <span>Pyth Entropy</span>
+          <span className="font-data not-italic inline-flex items-center rounded-md border border-[#E6B85C]/40 bg-[#E6B85C]/14 px-2 py-0.5 text-[11px] font-medium uppercase tracking-[0.16em] text-[#F5D58E]">
+            Beta
+          </span>
+        </span>
+      }
+      description="Live request volume, fulfillment and callback reliability, fees, Pyth DAO revenue, and top consumer dApps across Pyth Entropy EVM deployments."
+      compact
+      right={
+        allTime !== null ? (
+          <div
+            className="flex flex-col items-start gap-0.5 sm:max-w-[15rem] sm:items-end sm:text-right md:max-w-[18rem] lg:max-w-none"
+            title="Cumulative requests on-chain including before live-forward tracking began"
+          >
+            <span className="font-data text-[10px] uppercase tracking-[0.2em] text-[#8891A3]">
+              {selectedRow ? `${selectedRow.name} · All-time on-chain` : "All-time on-chain"}
+            </span>
+            <span className="font-display text-2xl leading-none tabular-nums text-[#F5D58E] sm:text-3xl">
+              {fmtInt(allTime)}
+            </span>
+            <span className="font-data text-[11px] leading-snug text-[#A6ADBC]">
+              Cumulative on-chain requests · Live-forward index
+            </span>
+          </div>
+        ) : (
+          <span className="font-data text-[11px] uppercase tracking-[0.18em] text-[#A6ADBC]">
+            EVM mainnets · Live-forward index
+          </span>
+        )
+      }
+    />
+  );
+
   if (summary === undefined) {
-    return <DashboardSkeleton />;
+    return (
+      <div className="min-w-0 max-w-full space-y-8 overflow-x-clip">
+        {masthead}
+        <DashboardSkeleton />
+      </div>
+    );
   }
 
   const initVariant: "initializing" | "paused" | "no-chains" | null =
@@ -380,12 +480,20 @@ function EntropyDashboardInner() {
           ? "paused"
           : null;
 
-  if (summary === null) {
+  if (summary === null || rows.length === 0) {
     return (
-      <div className="space-y-8">
+      <div className="min-w-0 max-w-full space-y-8 overflow-x-clip">
+        <div className="space-y-5">
+          {masthead}
+          <LifetimeChainScaleStrip
+            rows={rows}
+            selectedChainId={activeChainId}
+            onSelectChain={handleSelectChain}
+          />
+        </div>
         <InitializingCard
           variant={
-            chainsStatus !== undefined && rows.length === 0
+            rows.length === 0 && (summary !== null || chainsStatus !== undefined)
               ? "no-chains"
               : chainsStatus?.syncEnabled === false && rows.length > 0
                 ? "paused"
@@ -394,10 +502,12 @@ function EntropyDashboardInner() {
           rows={rows}
         />
         <Methodology
-          nativePricesUsd={chainsStatus?.nativePricesUsd}
+          nativePricesUsd={summary?.syncMeta?.nativePricesUsd ?? chainsStatus?.nativePricesUsd}
           rows={rows}
           tapeMode={tapeMode}
           nowMs={nowMs}
+          open={methodologyOpen}
+          onOpenChange={setMethodologyOpen}
         />
       </div>
     );
@@ -413,20 +523,10 @@ function EntropyDashboardInner() {
         fulfillmentRate: summary.totals.fulfillmentRate,
         callbackSuccessRate: summary.totals.callbackSuccessRate,
       };
-  const allTime = selectedRow
-    ? selectedRow.onChainSequenceNumber
-    : (summary.totals.allTimeOnChainRequestsAllChains ??
-      summary.totals.allTimeOnChainRequests);
   const daoShare = view.totalFeesUsd > 0 ? view.daoRevenueUsd / view.totalFeesUsd : null;
-  const criticalAlertRows = rows.filter(
-    (r) => r.upgradeDetectedAt !== null || r.sequenceGapDetected,
-  );
-  const alertRows = rows.filter(
-    (r) =>
-      r.upgradeDetectedAt !== null ||
-      r.sequenceGapDetected ||
-      r.status === "discovered" ||
-      r.status === "deprecated_upstream",
+  const incidentRows = rows.filter(isIncidentRow);
+  const infoNoticeRows = rows.filter(
+    (r) => isInfoNoticeRow(r) && !isIncidentRow(r),
   );
   const lastSyncAt =
     summary.syncMeta?.lastGlobalSyncAt ??
@@ -434,10 +534,16 @@ function EntropyDashboardInner() {
     rows.reduce<number | null>(
       (max, r) => (r.lastSyncedAt !== null && (max === null || r.lastSyncedAt > max) ? r.lastSyncedAt : max),
       null,
-    ) ??
-    summary.computedAt;
-  const syncAge = nowMs - lastSyncAt;
-  const syncTone = syncAge < FRESH_SYNC_MS ? "teal" : syncAge < STALE_SYNC_MS ? "brass" : "rose";
+    );
+  const syncAge = lastSyncAt !== null ? nowMs - lastSyncAt : null;
+  const syncTone =
+    syncEnabled === false || lastSyncAt === null || syncAge === null
+      ? "slate"
+      : syncAge < FRESH_SYNC_MS
+        ? "teal"
+        : syncAge < STALE_SYNC_MS
+          ? "brass"
+          : "rose";
   const trackedSince = selectedRow
     ? (selectedRow.trackedSince ?? summary.trackedSince)
     : summary.trackedSince;
@@ -549,6 +655,15 @@ function EntropyDashboardInner() {
 
   return (
     <div className="min-w-0 max-w-full space-y-8 overflow-x-clip">
+      <div className="space-y-5">
+        {masthead}
+        <LifetimeChainScaleStrip
+          rows={rows}
+          selectedChainId={activeChainId}
+          onSelectChain={handleSelectChain}
+        />
+      </div>
+
       {/* Controls bar */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-3">
         <GrowthSegmentedControl
@@ -558,7 +673,7 @@ function EntropyDashboardInner() {
           onChange={setWindowSel}
         />
         <label className="flex items-center gap-2 text-xs text-[#A6ADBC]">
-          <span className="font-data text-[10px] uppercase tracking-[0.16em] text-[#6E7687]">Chain</span>
+          <span className="font-data text-[10px] uppercase tracking-[0.16em] text-[#8891A3]">Chain</span>
           <select
             aria-label="Filter by chain"
             value={activeChainId === null ? "" : String(activeChainId)}
@@ -584,20 +699,53 @@ function EntropyDashboardInner() {
               <Clock className="h-2.5 w-2.5" aria-hidden /> Tracked since {fmtUtcDate(trackedSince)}
             </Pill>
           ) : null}
-          <Pill tone={syncTone} title={`Last sync ${fmtUtcDateTime(lastSyncAt)} UTC`}>
-            Synced {fmtRelative(lastSyncAt, nowMs)}
+          <Pill
+            tone={syncTone}
+            title={
+              lastSyncAt !== null
+                ? `Last sync ${fmtUtcDateTime(lastSyncAt)} UTC`
+                : "No successful chain sync recorded yet"
+            }
+          >
+            {lastSyncAt !== null
+              ? syncEnabled === false
+                ? `Paused · ${fmtRelative(lastSyncAt, nowMs)}`
+                : `Synced ${fmtRelative(lastSyncAt, nowMs)}`
+              : "Not synced yet"}
           </Pill>
-          {alertRows.length > 0 ? (
+          {incidentRows.length > 0 ? (
             <a
               href="#entropy-methodology"
-              title={alertRows
-                .map((r) => `${r.name}: ${r.upgradeDetectedAt !== null ? "upgrade detected" : r.sequenceGapDetected ? "sequence gap" : r.status}`)
+              onClick={openMethodology}
+              title={incidentRows
+                .map((r) => `${r.name}: ${describeRowNotice(r)}`)
                 .join(" · ")}
-              className="no-underline"
+              className="rounded-md no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E6B85C]"
             >
-              <Pill tone="brass">
-                <AlertTriangle className="h-2.5 w-2.5" aria-hidden /> {alertRows.length} chain notice
-                {alertRows.length === 1 ? "" : "s"}
+              <Pill
+                tone={
+                  incidentRows.some((r) => r.sequenceGapDetected || r.lastError !== null)
+                    ? "rose"
+                    : "brass"
+                }
+              >
+                <AlertTriangle className="h-2.5 w-2.5" aria-hidden /> {incidentRows.length} chain alert
+                {incidentRows.length === 1 ? "" : "s"}
+              </Pill>
+            </a>
+          ) : null}
+          {infoNoticeRows.length > 0 ? (
+            <a
+              href="#entropy-methodology"
+              onClick={openMethodology}
+              title={infoNoticeRows
+                .map((r) => `${r.name}: ${describeRowNotice(r)}`)
+                .join(" · ")}
+              className="rounded-md no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E6B85C]"
+            >
+              <Pill tone="slate">
+                <Info className="h-2.5 w-2.5" aria-hidden /> {infoNoticeRows.length} registry notice
+                {infoNoticeRows.length === 1 ? "" : "s"}
               </Pill>
             </a>
           ) : null}
@@ -614,7 +762,7 @@ function EntropyDashboardInner() {
             <PauseCircle className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]" aria-hidden />
             Live indexing is paused — showing last indexed snapshot
           </span>
-          <span className="font-data text-[11px] tabular-nums text-[#6E7687]">
+          <span className="font-data text-[11px] tabular-nums text-[#8891A3]">
             {activeChainCount} active · {rows.length} configured chains
           </span>
         </div>
@@ -622,19 +770,17 @@ function EntropyDashboardInner() {
         <InitializingCard variant="no-chains" rows={rows} />
       ) : null}
 
-      {/* Slim conditional alert strip for proxy upgrades or sequence gaps */}
-      {criticalAlertRows.length > 0 ? (
+      {/* Slim conditional alert strip for proxy upgrades, sequence gaps, or sync errors */}
+      {incidentRows.length > 0 ? (
         <a
           href="#entropy-methodology"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E6B85C]/30 bg-[#E6B85C]/8 px-4 py-2 text-xs text-[#F5D58E] transition-colors hover:bg-[#E6B85C]/12"
+          onClick={openMethodology}
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E6B85C]/30 bg-[#E6B85C]/8 px-4 py-2 text-xs text-[#F5D58E] transition-colors hover:bg-[#E6B85C]/12 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E6B85C]"
         >
           <span className="inline-flex items-center gap-2">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#E6B85C]" aria-hidden />
-            {criticalAlertRows
-              .map(
-                (r) =>
-                  `${r.name}: ${r.upgradeDetectedAt !== null && r.sequenceGapDetected ? "upgrade & sequence gap" : r.upgradeDetectedAt !== null ? "contract upgrade detected" : "sequence gap detected"}`,
-              )
+            {incidentRows
+              .map((r) => `${r.name}: ${describeRowNotice(r)}`)
               .join(" · ")}
           </span>
           <span className="font-data text-[11px] underline decoration-[#E6B85C]/40 underline-offset-2">
@@ -657,7 +803,7 @@ function EntropyDashboardInner() {
               </span>
               {totalAccruedDaoUsd !== null ? (
                 <span>
-                  Unwithdrawn DAO{" "}
+                  Unwithdrawn DAO ({selectedRow ? selectedRow.name : "all chains"}, cumulative){" "}
                   <span className="font-data tabular-nums text-[#F5D58E]">
                     {fmtUsd(totalAccruedDaoUsd)}
                   </span>
@@ -667,7 +813,7 @@ function EntropyDashboardInner() {
                 <Link
                   href="/reserve"
                   className="inline-flex items-center gap-1 transition-colors hover:text-[#F3F1EC]"
-                  title="Estimated from unwithdrawn on-chain DAO fees at current PYTH price"
+                  title={`Estimated from cumulative unwithdrawn on-chain DAO fees (${selectedRow ? selectedRow.name : "all chains"}) at current PYTH price`}
                 >
                   Est.{" "}
                   <span className="font-data tabular-nums text-[#8CE6DD]">
@@ -682,7 +828,7 @@ function EntropyDashboardInner() {
                   href="#entropy-pricing"
                   className="inline-flex items-center gap-1 transition-colors hover:text-[#F3F1EC]"
                 >
-                  Lowest fee:{" "}
+                  Lowest fee{selectedRow ? " (all chains)" : ""}:{" "}
                   <strong className="font-medium text-[#F3F1EC]">
                     {cheapestActiveChain.name}
                   </strong>{" "}
@@ -697,15 +843,17 @@ function EntropyDashboardInner() {
                 href="/revenue"
                 title={
                   daoContext?.latestReportMonthlyDaoUsd != null
-                    ? `Latest report monthly DAO revenue: ${fmtUsd(daoContext.latestReportMonthlyDaoUsd)}`
-                    : undefined
+                    ? `Latest report monthly DAO revenue (all chains): ${fmtUsd(daoContext.latestReportMonthlyDaoUsd)}`
+                    : "All-chains Pyth DAO revenue report"
                 }
                 className="inline-flex items-center gap-0.5 text-[#F5D58E] transition-colors hover:text-[#FFE099]"
               >
                 Revenue
                 {daoContext?.latestReportPeriodLabel
-                  ? ` (${daoContext.latestReportPeriodLabel})`
-                  : ""}
+                  ? ` (${selectedRow ? `all chains · ${daoContext.latestReportPeriodLabel}` : daoContext.latestReportPeriodLabel})`
+                  : selectedRow
+                    ? " (all chains)"
+                    : ""}
                 <ArrowUpRight className="h-3 w-3" aria-hidden />
               </Link>
               <a
@@ -719,30 +867,32 @@ function EntropyDashboardInner() {
         </section>
       ) : null}
 
-      {/* Section 01: 4-card hero + Lifetime chain scale strip */}
+      {/* Section 01: 4-card hero (selected window) */}
       <section className="space-y-4" aria-label="Key metrics">
         <SectionRule
           index="01"
           title={selectedRow ? `${selectedRow.name} overview` : "Network overview"}
-          description="Tracked figures cover the selected window from first indexed request; the on-chain counter is the provider's live cumulative sequence number."
+          description="All four cards reflect live-forward indexed activity for the selected window. Lifetime on-chain totals are shown above."
         />
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <KpiCard
-            label="All-time on-chain"
+            label={`Tracked requests (${windowSel})`}
             tone="brass"
-            value={fmtInt(allTime)}
+            value={fmtInt(view.requests)}
             sub={
-              <div className="space-y-1">
-                <div>
-                  Tracked {fmtInt(view.requests)} ({windowSel})
+              view.requests === 0 ? (
+                <div className="space-y-1">
+                  <div>No requests observed in this window yet</div>
+                  <VersionChips byVersion={view.byVersion} />
                 </div>
+              ) : (
                 <VersionChips byVersion={view.byVersion} />
-              </div>
+              )
             }
-            title="Cumulative requests on-chain across all chains, including before tracking began"
+            title={`Live-forward indexed requests observed during the selected ${windowSel} window`}
           />
           <KpiCard
-            label="Reliability & speed"
+            label={`Callback success (${windowSel})`}
             tone={
               rates.callbackSuccessRate !== null && rates.callbackSuccessRate < 0.95
                 ? "rose"
@@ -756,10 +906,10 @@ function EntropyDashboardInner() {
                 {gasLabel ? ` · ${gasLabel}` : ""}
               </>
             }
-            title="Headline shows callback success rate across revealed requests"
+            title={`Callback success rate across revealed requests in the selected ${windowSel} window`}
           />
           <KpiCard
-            label="Fees & DAO revenue"
+            label={`Fees & DAO revenue (${windowSel})`}
             tone="brass"
             value={fmtUsd(view.totalFeesUsd)}
             sub={
@@ -789,22 +939,13 @@ function EntropyDashboardInner() {
             }
             sub={
               showInTop50Qualifier
-                ? totalAccruedDaoUsd !== null
-                  ? `in top 50 · Unwithdrawn DAO: ${fmtUsd(totalAccruedDaoUsd)}`
-                  : "in top 50"
+                ? "in top 50 consumers"
                 : topConsumerShare !== null
                   ? `Top consumer: ${fmtPct(topConsumerShare)} of ${windowSel} reqs`
-                  : totalAccruedDaoUsd !== null
-                    ? `Unwithdrawn DAO: ${fmtUsd(totalAccruedDaoUsd)}`
-                    : "Collecting baseline"
+                  : "Collecting baseline"
             }
           />
         </div>
-        <LifetimeChainScaleStrip
-          rows={rows}
-          selectedChainId={activeChainId}
-          onSelectChain={handleSelectChain}
-        />
       </section>
 
       {/* Time series */}
@@ -821,7 +962,11 @@ function EntropyDashboardInner() {
             selectedChainId={activeChainId}
             onSelectChain={handleSelectChain}
           />
-          <EntropyTimeSeriesChart series={summary.series} chainId={activeChainId} />
+          <EntropyTimeSeriesChart
+            series={summary.series}
+            chainId={activeChainId}
+            window={windowSel}
+          />
         </div>
       </section>
 
@@ -855,6 +1000,7 @@ function EntropyDashboardInner() {
           selectedChainId={activeChainId}
           onSelect={handleSelectChain}
           nowMs={nowMs}
+          windowLabel={windowSel}
         />
       </section>
 
@@ -872,6 +1018,7 @@ function EntropyDashboardInner() {
           }
         />
         <TopConsumersTable
+          key={`${activeChainId ?? "all"}:${windowSel}`}
           consumers={consumers}
           nowMs={nowMs}
           selectedConsumer={selectedConsumer}
@@ -914,6 +1061,8 @@ function EntropyDashboardInner() {
         rows={rows}
         tapeMode={tapeMode}
         nowMs={nowMs}
+        open={methodologyOpen}
+        onOpenChange={setMethodologyOpen}
       />
     </div>
   );
@@ -928,6 +1077,8 @@ function Methodology({
   rows,
   tapeMode,
   nowMs,
+  open,
+  onOpenChange,
 }: {
   nativePricesUsd:
     | Record<string, { usd: number; source: string; updatedAt: number }>
@@ -935,25 +1086,22 @@ function Methodology({
   rows: EntropyChainRow[];
   tapeMode: EntropySummaryResponse["tapeMode"];
   nowMs: number;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }) {
-  const notices = rows.filter(
-    (r) =>
-      r.upgradeDetectedAt !== null ||
-      r.sequenceGapDetected ||
-      r.status === "discovered" ||
-      r.status === "deprecated_upstream" ||
-      r.lastError !== null,
-  );
+  const notices = rows.filter(hasMethodologyNotice);
   const prices = Object.entries(nativePricesUsd ?? {});
 
   return (
     <details
       id="entropy-methodology"
-      className="group rounded-2xl border border-[rgba(232,236,244,0.08)] bg-[#151921]"
+      open={open}
+      onToggle={(e) => onOpenChange(e.currentTarget.open)}
+      className="group scroll-mt-20 rounded-2xl border border-[rgba(232,236,244,0.08)] bg-[#151921]"
     >
       <summary className="cursor-pointer rounded-2xl px-5 py-4 text-sm font-medium text-[#F3F1EC] transition-colors hover:bg-[#1B202A]/60 focus-visible:outline-2 focus-visible:outline-[#E6B85C] sm:px-6">
         How these metrics are counted
-        <span className="ml-3 hidden text-xs font-normal text-[#6E7687] sm:inline">
+        <span className="ml-3 hidden text-xs font-normal text-[#8891A3] sm:inline">
           Methodology, retention &amp; chain status
           {notices.length > 0 ? ` · ${notices.length} notice${notices.length === 1 ? "" : "s"}` : ""}
         </span>
@@ -990,7 +1138,7 @@ function Methodology({
               <strong className="font-medium text-[#F3F1EC]">Fulfillment rate</strong> uses the settled fulfillment
               rate — revealed requests over settled requests (excluding in-flight pending requests under 10 minutes
               old); where per-chain settled rates are unavailable, it falls back to revealed over all tracked requests.{" "}
-              <strong className="font-medium text-[#F3F1EC]">callback ok</strong> is
+              <strong className="font-medium text-[#F3F1EC]">Callback success</strong> is
               successful callbacks over revealed requests. Failed callbacks still reveal the random number — the
               consumer contract reverted. Fee totals can be cross-verified independently against{" "}
               <a

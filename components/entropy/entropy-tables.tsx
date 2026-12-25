@@ -10,6 +10,7 @@ import {
   type EntropyConsumerCategory,
 } from "@/lib/entropy/consumerEntities";
 import { cn } from "@/lib/utils";
+import { fmtSharePct } from "./entropy-charts";
 import {
   computeRates,
   explorerAddressUrl,
@@ -31,13 +32,14 @@ import {
   type EntropyRecentRequestItem,
   type EntropyRequestStatus,
   type EntropyTapeStatusFilter,
+  type EntropyWindow,
 } from "./types";
 
 export const panelClass =
   "rounded-2xl border border-[rgba(232,236,244,0.08)] bg-[#151921] shadow-[0_20px_50px_rgba(4,6,10,0.3)]";
 
 const thClass =
-  "font-data whitespace-nowrap px-2.5 py-2.5 text-left text-[10px] font-medium uppercase tracking-[0.16em] text-[#6E7687]";
+  "font-data whitespace-nowrap px-2.5 py-2.5 text-left text-[10px] font-medium uppercase tracking-[0.16em] text-[#8891A3]";
 const tdClass = "px-2.5 py-3 align-middle";
 const externalLinkClass =
   "inline-flex shrink-0 items-center gap-1 rounded text-[#8CE6DD] underline decoration-[#4FD1C5]/35 underline-offset-2 transition-colors hover:text-[#4FD1C5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4FD1C5]";
@@ -74,7 +76,7 @@ const CHAIN_STATUS: Record<
 > = {
   active: { label: "Active", tone: "teal" },
   paused: { label: "Paused", tone: "slate" },
-  discovered: { label: "Discovered", tone: "brass" },
+  discovered: { label: "Discovered", tone: "slate" },
   deprecated_upstream: { label: "Deprecated", tone: "slate" },
   error: { label: "Error", tone: "rose" },
 };
@@ -110,9 +112,9 @@ function VersionChips({ byVersion }: { byVersion: Record<string, number> }) {
   return (
     <span className="font-data inline-flex items-center gap-1.5 whitespace-nowrap text-[11px] tabular-nums text-[#A6ADBC]">
       <span title="Entropy V1 requests">V1 {fmtInt(v.v1)}</span>
-      <span aria-hidden className="text-[#6E7687]">/</span>
+      <span aria-hidden className="text-[#8891A3]">/</span>
       <span title="Entropy V2 requests">V2 {fmtInt(v.v2)}</span>
-      <span aria-hidden className="text-[#6E7687]">/</span>
+      <span aria-hidden className="text-[#8891A3]">/</span>
       <span title="Entropy V3 and later requests">V3+ {fmtInt(v.v3plus)}</span>
     </span>
   );
@@ -277,7 +279,7 @@ export function LiveChainPricingTable({
                       ? fmtUsd(row.currentTotalFeeUsd)
                       : "—"}
                   </div>
-                  <div className="mt-0.5 text-[10px] text-[#6E7687]">
+                  <div className="mt-0.5 text-[10px] text-[#8891A3]">
                     {fmtNative(row.currentTotalFeeNative, row.nativeSymbol)}
                   </div>
                 </td>
@@ -287,7 +289,7 @@ export function LiveChainPricingTable({
                       ? fmtUsd(row.currentPythFeeUsd)
                       : "—"}
                   </div>
-                  <div className="mt-0.5 text-[10px] text-[#6E7687]">
+                  <div className="mt-0.5 text-[10px] text-[#8891A3]">
                     {fmtNative(row.currentPythFeeNative, row.nativeSymbol)}
                   </div>
                 </td>
@@ -297,7 +299,7 @@ export function LiveChainPricingTable({
                       ? fmtUsd(row.currentProviderFeeUsd)
                       : "—"}
                   </div>
-                  <div className="mt-0.5 text-[10px] text-[#6E7687]">
+                  <div className="mt-0.5 text-[10px] text-[#8891A3]">
                     {fmtNative(row.currentProviderFeeNative, row.nativeSymbol)}
                   </div>
                 </td>
@@ -312,7 +314,7 @@ export function LiveChainPricingTable({
                       ? fmtUsd(row.accruedPythFeesUsd)
                       : "—"}
                   </div>
-                  <div className="mt-0.5 text-[10px] text-[#6E7687]">
+                  <div className="mt-0.5 text-[10px] text-[#8891A3]">
                     {fmtNative(row.accruedPythFeesNative, row.nativeSymbol)}
                   </div>
                 </td>
@@ -334,11 +336,13 @@ export function ChainBreakdownTable({
   selectedChainId,
   onSelect,
   nowMs,
+  windowLabel,
 }: {
   rows: EntropyChainRow[];
   selectedChainId: number | null;
   onSelect: (chainId: number | null) => void;
   nowMs: number;
+  windowLabel?: EntropyWindow;
 }) {
   const totalRequests = rows.reduce((sum, r) => sum + r.metrics.requests, 0);
   const sorted = [...rows].sort(
@@ -356,6 +360,11 @@ export function ChainBreakdownTable({
       toggle(chainId);
     }
   };
+  const winSub = windowLabel ? (
+    <span className="mt-0.5 block text-[9px] font-normal normal-case tracking-[0.06em] text-[#8891A3]">
+      {windowLabel}
+    </span>
+  ) : null;
 
   return (
     <TableShell minWidth="min-w-[860px]">
@@ -363,13 +372,36 @@ export function ChainBreakdownTable({
         <tr>
           <th className={thClass}>Chain</th>
           <th className={thClass}>Status</th>
-          <th className={cn(thClass, "text-right")}>Tracked</th>
-          <th className={thClass}>Share</th>
-          <th className={cn(thClass, "text-right")} title="Live cumulative on-chain provider sequence number">All-time</th>
-          <th className={thClass}>V1 / V2 / V3+</th>
-          <th className={cn(thClass, "text-right")} title="Successful callbacks over revealed requests">CB ok</th>
-          <th className={cn(thClass, "text-right")} title="Total fees paid / Pyth DAO revenue">Fees / DAO</th>
-          <th className={cn(thClass, "text-right")}>Latency</th>
+          <th className={cn(thClass, "text-right")} title="Live cumulative on-chain provider sequence number">
+            All-time
+            <span className="mt-0.5 block text-[9px] font-normal normal-case tracking-[0.06em] text-[#8891A3]">
+              lifetime
+            </span>
+          </th>
+          <th className={cn(thClass, "border-l border-[rgba(232,236,244,0.08)] text-right")}>
+            Tracked
+            {winSub}
+          </th>
+          <th className={thClass}>
+            Share
+            {winSub}
+          </th>
+          <th className={thClass}>
+            V1 / V2 / V3+
+            {winSub}
+          </th>
+          <th className={cn(thClass, "text-right")} title="Successful callbacks over revealed requests">
+            Callback success
+            {winSub}
+          </th>
+          <th className={cn(thClass, "text-right")} title="Total fees paid / Pyth DAO revenue">
+            Fees / DAO
+            {winSub}
+          </th>
+          <th className={cn(thClass, "text-right")}>
+            Latency
+            {winSub}
+          </th>
           <th className={thClass}>Synced</th>
           <th className={cn(thClass, "relative")}>
             <span className="sr-only">Explorer</span>
@@ -434,18 +466,18 @@ export function ChainBreakdownTable({
                   </div>
                 </td>
                 <td className={cn(tdClass, "font-data text-right tabular-nums text-[#F3F1EC]")}>
+                  {fmtInt(row.onChainSequenceNumber)}
+                </td>
+                <td className={cn(tdClass, "border-l border-[rgba(232,236,244,0.08)] font-data text-right tabular-nums text-[#F3F1EC]")}>
                   {fmtInt(m.requests)}
                 </td>
                 <td className={tdClass}>
-                  <div className="flex items-center gap-1.5" title={`${(share * 100).toFixed(1)}% of tracked requests`}>
+                  <div className="flex items-center gap-1.5" title={`${fmtSharePct(share)} of tracked requests`}>
                     <div className="h-1.5 w-12 overflow-hidden rounded-full bg-[#232936]">
                       <div className="h-full rounded-full bg-[#E6B85C]" style={{ width: `${Math.max(share > 0 ? 3 : 0, share * 100)}%` }} />
                     </div>
-                    <span className="font-data w-8 text-[11px] tabular-nums text-[#A6ADBC]">{(share * 100).toFixed(0)}%</span>
+                    <span className="font-data w-10 text-[11px] tabular-nums text-[#A6ADBC]">{fmtSharePct(share)}</span>
                   </div>
-                </td>
-                <td className={cn(tdClass, "font-data text-right tabular-nums text-[#F3F1EC]")}>
-                  {fmtInt(row.onChainSequenceNumber)}
                 </td>
                 <td className={tdClass}>
                   <VersionChips byVersion={m.byVersion} />
@@ -461,11 +493,11 @@ export function ChainBreakdownTable({
                 >
                   <div>
                     {fmtUsd(m.totalFeesUsd)}
-                    <span className="text-[#6E7687]"> / </span>
+                    <span className="text-[#8891A3]"> / </span>
                     <span className="text-[#F5D58E]">{fmtUsd(m.daoRevenueUsd)}</span>
                   </div>
                   {m.requests > 0 ? (
-                    <div className="mt-0.5 text-[10px] text-[#6E7687]">
+                    <div className="mt-0.5 text-[10px] text-[#8891A3]">
                       {fmtUsd((m.totalFeesUsd / m.requests) * 1000)}/1k
                       {m.totalFeesUsd > 0 ? ` · DAO ${fmtPct(m.daoRevenueUsd / m.totalFeesUsd)}` : ""}
                     </div>
@@ -475,7 +507,7 @@ export function ChainBreakdownTable({
                   <div>{fmtLatency(m.avgLatencySeconds)}</div>
                   {m.avgCallbackGasEfficiency !== null &&
                   m.avgCallbackGasEfficiency !== undefined ? (
-                    <div className="mt-0.5 text-[10px] text-[#6E7687]">
+                    <div className="mt-0.5 text-[10px] text-[#8891A3]">
                       {fmtPct(m.avgCallbackGasEfficiency)} gas
                     </div>
                   ) : null}
@@ -500,7 +532,7 @@ export function ChainBreakdownTable({
                       <ExternalLink className="h-3.5 w-3.5" aria-hidden />
                     </a>
                   ) : (
-                    <span className="text-[#6E7687]" aria-label="No explorer configured">—</span>
+                    <span className="text-[#8891A3]" aria-label="No explorer configured">—</span>
                   )}
                 </td>
               </tr>
@@ -614,7 +646,7 @@ export function TopConsumersTable({
         <div className="flex flex-wrap items-center justify-between gap-3">
           {concentration ? (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-[rgba(232,236,244,0.08)] bg-[#151921] px-3.5 py-2 text-[11px] text-[#A6ADBC]">
-              <span className="font-data uppercase tracking-[0.16em] text-[#6E7687]">
+              <span className="font-data uppercase tracking-[0.16em] text-[#8891A3]">
                 Concentration
               </span>
               <span className="font-data tabular-nums">
@@ -638,7 +670,7 @@ export function TopConsumersTable({
           {showSearch ? (
             <label className="relative flex w-full max-w-[260px] items-center">
               <Search
-                className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#6E7687]"
+                className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#8891A3]"
                 aria-hidden
               />
               <input
@@ -647,14 +679,14 @@ export function TopConsumersTable({
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Filter address, dApp, chain…"
                 aria-label="Filter consumer dApps"
-                className="font-data h-8 w-full rounded-lg border border-[rgba(232,236,244,0.12)] bg-[#151921] pl-8 pr-7 text-xs text-[#F3F1EC] placeholder:text-[#6E7687] focus:border-[#E6B85C]/50 focus:outline-none"
+                className="font-data h-8 w-full rounded-lg border border-[rgba(232,236,244,0.12)] bg-[#151921] pl-8 pr-7 text-xs text-[#F3F1EC] placeholder:text-[#8891A3] focus:border-[#E6B85C]/50 focus:outline-none [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
               />
               {search ? (
                 <button
                   type="button"
                   onClick={() => setSearch("")}
                   aria-label="Clear consumer search"
-                  className="absolute right-2 text-[#6E7687] transition-colors hover:text-[#F3F1EC]"
+                  className="absolute right-2 text-[#8891A3] transition-colors hover:text-[#F3F1EC]"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden />
                 </button>
@@ -721,7 +753,7 @@ export function TopConsumersTable({
                     isSelected && "bg-[#E6B85C]/8 shadow-[inset_2px_0_0_#E6B85C]",
                   )}
                 >
-                  <td className={cn(tdClass, "font-data text-[11px] tabular-nums text-[#6E7687]")}>
+                  <td className={cn(tdClass, "font-data text-[11px] tabular-nums text-[#8891A3]")}>
                     {rank}
                   </td>
                   <td className={tdClass}>
@@ -780,7 +812,7 @@ export function TopConsumersTable({
                     className={cn(
                       tdClass,
                       "font-data text-right tabular-nums",
-                      c.callbackFailed > 0 ? "text-[#FDA4AF]" : "text-[#6E7687]",
+                      c.callbackFailed > 0 ? "text-[#FDA4AF]" : "text-[#8891A3]",
                     )}
                   >
                     {fmtInt(c.callbackFailed)}
@@ -788,7 +820,7 @@ export function TopConsumersTable({
                   <td className={cn(tdClass, "font-data text-right tabular-nums text-[#F3F1EC]")}>
                     <div>{fmtUsd(c.feesUsd)}</div>
                     {avgFee !== null ? (
-                      <div className="mt-0.5 text-[10px] text-[#6E7687]">{fmtUsd(avgFee)}/req</div>
+                      <div className="mt-0.5 text-[10px] text-[#8891A3]">{fmtUsd(avgFee)}/req</div>
                     ) : null}
                   </td>
                   <td
@@ -992,7 +1024,7 @@ export function LiveRequestTape({
                         <div className="inline-flex items-center gap-1.5">
                           <span>
                             {fmtLatency(req.latencySeconds)}
-                            <span className="text-[#6E7687]"> · </span>
+                            <span className="text-[#8891A3]"> · </span>
                             {fmtInt(req.callbackGasUsed!)} / {fmtInt(req.gasLimit!)} ({Math.round(gasRatio * 100)}%)
                           </span>
                           {isOog ? (
@@ -1014,7 +1046,7 @@ export function LiveRequestTape({
                     ) : (
                       <>
                         {fmtLatency(req.latencySeconds)}
-                        <span className="text-[#6E7687]"> · </span>
+                        <span className="text-[#8891A3]"> · </span>
                         {req.callbackGasUsed !== null ? `${fmtInt(req.callbackGasUsed)} gas` : "—"}
                       </>
                     )}
@@ -1035,7 +1067,7 @@ export function LiveRequestTape({
                           Tx <ExternalLink className="h-3 w-3" aria-hidden />
                         </a>
                       ) : (
-                        <span className="text-[#6E7687]">—</span>
+                        <span className="text-[#8891A3]">—</span>
                       )}
                       {entropyHref ? (
                         <a
