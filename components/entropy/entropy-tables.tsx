@@ -110,12 +110,12 @@ const CONSUMER_CATEGORY_TONE: Record<
 function VersionChips({ byVersion }: { byVersion: Record<string, number> }) {
   const v = versionBreakdown(byVersion);
   return (
-    <span className="font-data inline-flex items-center gap-1.5 whitespace-nowrap text-[11px] tabular-nums text-[#A6ADBC]">
-      <span title="Entropy V1 requests">V1 {fmtInt(v.v1)}</span>
+    <span className="font-data inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] tabular-nums text-[#A6ADBC]">
+      <span className="whitespace-nowrap" title="Entropy V1 requests">V1 {fmtInt(v.v1)}</span>
       <span aria-hidden className="text-[#8891A3]">/</span>
-      <span title="Entropy V2 requests">V2 {fmtInt(v.v2)}</span>
+      <span className="whitespace-nowrap" title="Entropy V2 requests">V2 {fmtInt(v.v2)}</span>
       <span aria-hidden className="text-[#8891A3]">/</span>
-      <span title="Entropy V3 and later requests">V3+ {fmtInt(v.v3plus)}</span>
+      <span className="whitespace-nowrap" title="Entropy V3 and later requests">V3+ {fmtInt(v.v3plus)}</span>
     </span>
   );
 }
