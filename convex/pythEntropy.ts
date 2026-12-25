@@ -1995,14 +1995,17 @@ export const rebuildSummaryCache = internalMutation({
     }
 
     const shouldRefreshConsumers = args.refreshConsumers !== false;
+    let refreshed7dConsumers = false;
 
     const loadTopConsumersForWindow = async (
       window: EntropyWindow,
+      windowRequests: number,
     ): Promise<{
       topConsumers: EntropySummaryResponse["topConsumers"];
       uniqueConsumers: number;
       uniqueConsumersByChain: Map<string, number>;
       uniqueConsumersCapped: boolean;
+      refreshedConsumers: boolean;
     }> => {
       const refreshThisWindow =
         shouldRefreshConsumers || window === "30d" || window === "all";
@@ -2019,20 +2022,25 @@ export const rebuildSummaryCache = internalMutation({
             const parsed = JSON.parse(
               existingDoc.payloadJson,
             ) as EntropySummaryResponse;
-            const cachedByChain = new Map<string, number>();
-            for (const ch of parsed.chains ?? []) {
-              if (typeof ch.uniqueConsumers === "number") {
-                cachedByChain.set(String(ch.chainId), ch.uniqueConsumers);
+            const cachedUniqueConsumers = parsed.totals?.uniqueConsumers ?? 0;
+            if (cachedUniqueConsumers > 0 || windowRequests <= 0) {
+              const cachedByChain = new Map<string, number>();
+              for (const ch of parsed.chains ?? []) {
+                if (typeof ch.uniqueConsumers === "number") {
+                  cachedByChain.set(String(ch.chainId), ch.uniqueConsumers);
+                }
               }
+              return {
+                topConsumers: parsed.topConsumers ?? [],
+                uniqueConsumers: cachedUniqueConsumers,
+                uniqueConsumersByChain: cachedByChain,
+                uniqueConsumersCapped: Boolean(
+                  parsed.totals?.uniqueConsumersCapped,
+                ),
+                refreshedConsumers: false,
+              };
             }
-            return {
-              topConsumers: parsed.topConsumers ?? [],
-              uniqueConsumers: parsed.totals?.uniqueConsumers ?? 0,
-              uniqueConsumersByChain: cachedByChain,
-              uniqueConsumersCapped: Boolean(
-                parsed.totals?.uniqueConsumersCapped,
-              ),
-            };
+            // Fall through when cache recorded 0 unique consumers despite windowRequests > 0.
           } catch {
             // fall through to rebuild
           }
@@ -2068,6 +2076,7 @@ export const rebuildSummaryCache = internalMutation({
           uniqueConsumers: uniqueAddresses.size,
           uniqueConsumersByChain,
           uniqueConsumersCapped: capped,
+          refreshedConsumers: true,
           topConsumers: topDocs.map((d) => {
             const chain = chainById.get(d.chainId);
             return {
@@ -2148,6 +2157,7 @@ export const rebuildSummaryCache = internalMutation({
           .size,
         uniqueConsumersByChain,
         uniqueConsumersCapped: rows.length >= takeLimit,
+        refreshedConsumers: true,
         topConsumers: sorted.map((d) => {
           const chain = chainById.get(d.chainId);
           return {
@@ -2309,7 +2319,11 @@ export const rebuildSummaryCache = internalMutation({
         uniqueConsumers,
         uniqueConsumersByChain,
         uniqueConsumersCapped,
-      } = await loadTopConsumersForWindow(window);
+        refreshedConsumers,
+      } = await loadTopConsumersForWindow(window, totalMetrics.requests);
+      if (window === "7d" && refreshedConsumers) {
+        refreshed7dConsumers = true;
+      }
 
       const chainSummaries: EntropySummaryResponse["chains"] = chains.map(
         (c) => {
@@ -2551,7 +2565,10 @@ export const rebuildSummaryCache = internalMutation({
     ) {
       statePatch.lastConsumerRefreshAt = now;
     }
-    if (requestedWindows.includes("7d")) {
+    if (
+      requestedWindows.includes("7d") &&
+      (shouldRefreshConsumers || refreshed7dConsumers)
+    ) {
       statePatch.last7dCacheRefreshAt = now;
     }
     if (requestedWindows.includes("30d") || requestedWindows.includes("all")) {

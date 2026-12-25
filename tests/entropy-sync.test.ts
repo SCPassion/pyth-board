@@ -3205,6 +3205,105 @@ describe("pythEntropy backend", () => {
     );
   });
 
+  it("bypasses stale-zero 7d consumer cache when requests > 0 and avoids bumping last7dCacheRefreshAt on non-empty continuation rebuilds", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
+      now: BASE_NOW,
+    });
+
+    // Initial anchor rebuild creates a 7d cache with requests: 0 and uniqueConsumers: 0.
+    await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+      now: BASE_NOW,
+      windows: ["7d"],
+      refreshConsumers: true,
+    });
+    const initial7d = await t.query(api.pythEntropy.getSummary, {
+      window: "7d",
+    });
+    expect(initial7d!.totals.requests).toBe(0);
+    expect(initial7d!.totals.uniqueConsumers).toBe(0);
+    expect(initial7d!.topConsumers).toEqual([]);
+
+    const initialState = await t.query(internal.pythEntropy.getSyncContext, {});
+    expect(initialState.syncState!.last7dCacheRefreshAt).toBe(BASE_NOW);
+
+    // Ingest requests, then run continuation-style rebuild with refreshConsumers: false.
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: BASE_CHAIN_ID,
+      syncedAt: BASE_NOW + 60_000,
+      nextSyncAt: BASE_NOW + 31 * 60_000,
+      requests: [
+        makeRequest({
+          seq: "1",
+          consumer: CONSUMER_A,
+          requestTime: BASE_NOW - 5 * 60_000,
+          reveal: { latencySeconds: 2 },
+        }),
+        makeRequest({
+          seq: "2",
+          consumer: CONSUMER_B,
+          requestTime: BASE_NOW - 4 * 60_000,
+          reveal: { latencySeconds: 3 },
+        }),
+      ],
+      orphanReveals: [],
+    });
+
+    await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+      now: BASE_NOW + 60_000,
+      windows: ["7d"],
+      refreshConsumers: false,
+    });
+    const afterStaleBypass = await t.query(api.pythEntropy.getSummary, {
+      window: "7d",
+    });
+    expect(afterStaleBypass!.totals.requests).toBe(2);
+    expect(afterStaleBypass!.totals.uniqueConsumers).toBe(2);
+    expect(afterStaleBypass!.topConsumers).toHaveLength(2);
+
+    const stateAfterBypass = await t.query(
+      internal.pythEntropy.getSyncContext,
+      {},
+    );
+    const timerAfterBypass = stateAfterBypass.syncState!.last7dCacheRefreshAt;
+    expect(timerAfterBypass).toBe(BASE_NOW + 60_000);
+
+    // Subsequent refreshConsumers: false rebuild against non-empty cache must NOT bump last7dCacheRefreshAt.
+    await t.mutation(internal.pythEntropy.applyChainSyncBatch, {
+      chainId: BASE_CHAIN_ID,
+      syncedAt: BASE_NOW + 120_000,
+      nextSyncAt: BASE_NOW + 32 * 60_000,
+      requests: [
+        makeRequest({
+          seq: "3",
+          consumer: CONSUMER_A,
+          requestTime: BASE_NOW - 2 * 60_000,
+          reveal: { latencySeconds: 2 },
+        }),
+      ],
+      orphanReveals: [],
+    });
+
+    await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+      now: BASE_NOW + 120_000,
+      windows: ["7d"],
+      refreshConsumers: false,
+    });
+    const afterNonEmptySkip = await t.query(api.pythEntropy.getSummary, {
+      window: "7d",
+    });
+    expect(afterNonEmptySkip!.totals.requests).toBe(3);
+    expect(afterNonEmptySkip!.totals.uniqueConsumers).toBe(2);
+
+    const stateAfterSkip = await t.query(
+      internal.pythEntropy.getSyncContext,
+      {},
+    );
+    expect(stateAfterSkip.syncState!.last7dCacheRefreshAt).toBe(
+      timerAfterBypass,
+    );
+  });
+
   it("handles parseWeiMap/serializeWeiMap round-trip and partialChunkRecovery in shouldCheckSequenceGap", () => {
     const map = new Map<string, bigint>([
       ["0xAbCd", 12345678901234567890n],
