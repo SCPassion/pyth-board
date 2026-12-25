@@ -14,7 +14,7 @@ import Link from "next/link";
 
 export const metadata = createPageMetadata("/privacy");
 
-const LAST_UPDATED = "December 19, 2026";
+const LAST_UPDATED = "December 25, 2026";
 
 const PRIVACY_SECTIONS = [
   {
@@ -43,7 +43,7 @@ const PRIVACY_SECTIONS = [
     title: "Convex stores public protocol snapshots.",
     icon: Database,
     body: [
-      "Sightline uses Convex as its backend database and scheduled job runner to cache public Pyth Network data — including DAO reserve snapshots, revenue summaries, price-feed counts, holder rankings, discovered liquidity pools, and classified public Solana DEX trades.",
+      "Sightline uses Convex as its backend database and scheduled job runner to cache public Pyth Network data — including DAO reserve snapshots, revenue summaries, price-feed counts, holder rankings, discovered liquidity pools, classified public Solana DEX trades, and indexed public Pyth Entropy EVM request summaries and rollups.",
       "These records reflect public blockchain state and public forum posts rather than personal visitor profiles. When your browser subscribes to live updates, standard network metadata (such as your IP address and WebSocket connection headers) is processed by Convex infrastructure to deliver responses.",
     ],
   },
@@ -63,7 +63,7 @@ const PRIVACY_SECTIONS = [
     title: "Standard server & RPC request logs.",
     icon: Server,
     body: [
-      "When you load pages or trigger live queries, hosting and RPC providers — including Vercel, Convex, Helius, and public Solana RPC nodes — may temporarily log standard HTTP metadata such as IP address, user agent, request path, and timestamp for security, rate-limiting, and reliability.",
+      "When you load pages or trigger live queries, hosting and RPC providers — including Vercel, Convex, Helius, and public Solana RPC nodes — may temporarily log standard HTTP metadata such as IP address, user agent, request path, and timestamp for security, rate-limiting, and reliability. Server-side Convex indexing jobs also query dRPC and public EVM RPC endpoints for public contract events without forwarding visitor browser metadata.",
       "In addition, the home dashboard performs a direct browser request to CoinGecko’s public price endpoint for spot PYTH pricing, meaning CoinGecko receives your browser’s standard HTTP request metadata (including IP address) under CoinGecko’s own privacy policy.",
     ],
   },
@@ -76,6 +76,8 @@ const EXTERNAL_POLICIES = [
   { name: "DeFiLlama", href: "https://defillama.com/" },
   { name: "Helius", href: "https://www.helius.dev/" },
   { name: "Solscan", href: "https://solscan.io/" },
+  { name: "dRPC", href: "https://drpc.org/" },
+  { name: "Pyth Entropy Explorer", href: "https://entropy-explorer.pyth.network/" },
   { name: "Convex", href: "https://www.convex.dev/privacy" },
   { name: "Vercel", href: "https://vercel.com/legal/privacy-policy" },
 ] as const;
@@ -156,9 +158,9 @@ export default function PrivacyPage() {
           </h2>
           <p className="max-w-3xl text-sm leading-7 text-[#A6ADBC]">
             Clicking outbound links (such as Solscan, CoinGecko, GeckoTerminal,
-            DexScreener, DeFiLlama, Jupiter, or the Pyth Governance Forum) takes
-            you to external websites governed by their own privacy policies and
-            terms.
+            DexScreener, DeFiLlama, Jupiter, Pyth Entropy Explorer, EVM block
+            explorers, or the Pyth Governance Forum) takes you to external
+            websites governed by their own privacy policies and terms.
           </p>
         </div>
 

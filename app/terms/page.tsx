@@ -13,7 +13,7 @@ import Link from "next/link";
 
 export const metadata = createPageMetadata("/terms");
 
-const LAST_UPDATED = "December 19, 2026";
+const LAST_UPDATED = "December 25, 2026";
 
 const DATA_PROVIDERS = [
   {
@@ -34,7 +34,7 @@ const DATA_PROVIDERS = [
   {
     name: "DeFiLlama",
     href: "https://defillama.com/",
-    role: "Current, 24h historical, and chart price feeds for SOL and PYTH",
+    role: "Current, 24h historical, and chart price feeds for SOL, PYTH, and EVM native tokens",
   },
   {
     name: "Helius",
@@ -80,7 +80,7 @@ const SECTIONS = [
     title: "Not financial, legal, or tax advice.",
     icon: AlertTriangle,
     body: [
-      "Everything presented on Sightline — including staking balances, DAO treasury figures, buyback metrics, protocol revenue summaries, holder leaderboards, wallet labels, and DEX trade classifications — is provided strictly for informational and research purposes.",
+      "Everything presented on Sightline — including staking balances, DAO treasury figures, buyback metrics, protocol revenue summaries, holder leaderboards, wallet labels, DEX trade classifications, and Pyth Entropy usage, callback reliability, and fee estimates — is provided strictly for informational and research purposes.",
       "Nothing on Sightline constitutes financial, investment, trading, legal, or tax advice, nor a recommendation or solicitation to buy, sell, stake, or hold PYTH or any other digital asset. Wallet attribution labels reflect public explorer annotations (such as Solscan) and do not establish beneficial ownership or control.",
     ],
   },

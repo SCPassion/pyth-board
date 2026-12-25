@@ -62,10 +62,12 @@ Sightline consumes public APIs and links to external explorers governed by their
 - **GeckoTerminal** — *Powered by GeckoTerminal* (`https://www.geckoterminal.com/`): Solana `$PYTH` pool discovery and 24h liquidity/volume metrics.
 - **CoinGecko** — (`https://www.coingecko.com/`): Browser spot `PYTH/USD` price quote via keyless public API.
 - **DexScreener** — (`https://dexscreener.com/`): Cross-source Solana `$PYTH` pool discovery.
-- **DeFiLlama** — (`https://defillama.com/`): Current, 24h historical, and chart prices for SOL and PYTH (`coins.llama.fi`).
+- **DeFiLlama** — (`https://defillama.com/`): Current, 24h historical, and chart prices for SOL, PYTH, and tracked EVM native gas tokens (`coins.llama.fi`).
 - **Helius** — (`https://www.helius.dev/`): Solana RPC endpoints and raw transaction webhook delivery.
 - **Solscan** — (`https://solscan.io/`): Block explorer links and public wallet labels (public attributions do not establish beneficial ownership).
 - **Jupiter** — (`https://jup.ag/`): Recurring (DCA) and trigger order readouts.
+- **dRPC** — (`https://drpc.org/`): EVM JSON-RPC infrastructure for Pyth Entropy event indexing.
+- **Pyth Entropy** — (`https://entropy-explorer.pyth.network/`): On-chain randomness contract events and Entropy Explorer links.
 - **Pyth Network** — (`https://pyth.network/`): Hermes price feeds, Pyth Lazer symbol listings, and Governance Forum data.
 
 ---
@@ -74,4 +76,4 @@ Sightline consumes public APIs and links to external explorers governed by their
 
 `PYTH` is a trademark of the Pyth Data Association. Sightline is an independent, unofficial community dashboard created by SCPTech and is not affiliated with, endorsed by, or verified by the Pyth Data Association, Douro Labs, the Pythian Council, or any Pyth Network data publisher.
 
-All third-party token names, symbols, logos, and DEX/protocol/aggregator marks displayed in the interface — including `SOL`, `USDC`, `USDT`, `WBTC`, `WETH`, `JUP`, `RAY`, `ORCA`, `BONK`, `WIF`, `HNT`, `JitoSOL`, `mSOL`, `bSOL`, `cbBTC`, `PYUSD`, `USDS`, `USDG`, `USD1`, `C98`, `PUMP`, Orca, Raydium, Meteora, and Jupiter — are trademarks or assets of their respective owners and are used strictly for identification.
+All third-party token names, symbols, logos, and DEX/protocol/aggregator/network marks displayed in the interface — including `SOL`, `USDC`, `USDT`, `WBTC`, `WETH`, `JUP`, `RAY`, `ORCA`, `BONK`, `WIF`, `HNT`, `JitoSOL`, `mSOL`, `bSOL`, `cbBTC`, `PYUSD`, `USDS`, `USDG`, `USD1`, `C98`, `PUMP`, `ETH`, `APE`, `HYPE`, `MON`, `BERA`, `S`, Orca, Raydium, Meteora, Jupiter, and referenced EVM network/explorer names — are trademarks or assets of their respective owners and are used strictly for identification.

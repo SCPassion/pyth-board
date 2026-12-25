@@ -152,7 +152,7 @@ const DATA_ATTRIBUTIONS = [
     name: "DeFiLlama",
     credit: "DeFiLlama",
     href: "https://defillama.com/",
-    purpose: "Current, 24h historical, and chart pricing for SOL and PYTH.",
+    purpose: "Current, 24h historical, and chart pricing for SOL, PYTH, and EVM native tokens.",
   },
   {
     name: "Helius",
@@ -462,12 +462,14 @@ export default function LicensesPage() {
               <p className="text-sm leading-7 text-[#A6ADBC]">
                 PYTH is a trademark of the Pyth Data Association. All other
                 token names, ticker symbols, logos, DEX/protocol names, and
-                aggregator marks displayed on Sightline — including SOL, USDC,
-                USDT, WBTC, WETH, JUP, RAY, ORCA, BONK, WIF, HNT, JitoSOL, mSOL,
-                bSOL, cbBTC, PYUSD, USDS, USDG, USD1, C98, PUMP, Orca, Raydium,
-                Meteora, and Jupiter — are trademarks or registered trademarks
-                of their respective owners and are used solely for
-                identification. No endorsement or affiliation is implied.
+                aggregator or network marks displayed on Sightline — including
+                SOL, USDC, USDT, WBTC, WETH, JUP, RAY, ORCA, BONK, WIF, HNT,
+                JitoSOL, mSOL, bSOL, cbBTC, PYUSD, USDS, USDG, USD1, C98, PUMP,
+                ETH, APE, HYPE, MON, BERA, S, Orca, Raydium, Meteora, Jupiter,
+                and referenced EVM network/explorer names — are trademarks or
+                registered trademarks of their respective owners and are used
+                solely for identification. No endorsement or affiliation is
+                implied.
               </p>
             </div>
           </div>
