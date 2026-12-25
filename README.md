@@ -52,6 +52,20 @@ See [docs/pyth-trading-activity.md](docs/pyth-trading-activity.md) for the compl
 
 All three Entropy background crons (`syncEntropyChains` every 30 min, `pruneEntropyData` daily at **05:30 UTC**, and `checkEntropyChainRegistry` daily at **06:00 UTC**) are gated by `PYTH_ENTROPY_SYNC_ENABLED=true` in Convex environment variables.
 
+#### Update cadence (batched, not real-time)
+
+Unlike `/activity` (webhook-driven for near-real-time swaps), `/entropy` uses scheduled batched polling to keep dRPC and Convex usage minimal.
+
+- **Chain polling tiers** (`syncEntropyChains` runs every 30 minutes and polls each chain when due):
+  - **Tier 1 (~30 min)**: ApeChain, Base, HyperEVM, Monad
+  - **Tier 2 (~60 min)**: Arbitrum One, Berachain, Soneium, Sonic
+  - **Tier 3 (~120 min)**: Ink, Optimism
+- **Summary cache refresh windows**:
+  - **`24h`**: refreshes on every 30-minute tick that observes new activity (top consumers refresh roughly every **2 hours**, or alongside `7d`/`30d` rebuilds).
+  - **`7d`**: refreshes every **~6 hours**.
+  - **`30d` & `All`**: refresh every **~23 hours**.
+- **Fee & contract config**: updates automatically on fee-change events (`PythFeeSet`, `ProviderFeeUpdated`, `ProviderDefaultGasLimitUpdated`), reconciles exact accrued fees on active ticks, and refreshes at least every **24 hours** on quiet chains (idle provider checks every **6 hours**).
+
 #### Adding or managing supported Entropy chains
 
 **1. Automatic discovery (daily at 06:00 UTC)**
