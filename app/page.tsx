@@ -83,7 +83,7 @@ export default function Dashboard() {
         description={
           hasWallets
             ? "Sightline tracks your PYTH governance balances across wallets — active stake, warmup, unstaking, and current market value — alongside live Pyth Network telemetry."
-            : "Sightline is an independent analytics terminal for Pyth Network — tracking price feed growth, on-chain PYTH buybacks, protocol revenue, Solana DEX activity, and your governance stake."
+            : "Sightline is an independent analytics terminal for Pyth Network — tracking price feed growth, on-chain PYTH buybacks, protocol revenue, Solana DEX activity, Pyth Entropy randomness, and your governance stake."
         }
         right={
           <Link
@@ -128,7 +128,7 @@ export default function Dashboard() {
           <SectionRule
             index="01"
             title="Protocol Overview"
-            description="Price feeds, on-chain buybacks, reported revenue, and Solana DEX trading activity, at a glance."
+            description="Price feeds, on-chain buybacks, reported revenue, Solana DEX trading activity, and Pyth Entropy, at a glance."
           />
           {protocolOverview}
         </section>
@@ -158,7 +158,7 @@ export default function Dashboard() {
           <SectionRule
             index="03"
             title="Protocol Overview"
-            description="Price feeds, on-chain buybacks, reported revenue, and Solana DEX trading activity, at a glance."
+            description="Price feeds, on-chain buybacks, reported revenue, Solana DEX trading activity, and Pyth Entropy, at a glance."
           />
           {protocolOverview}
         </section>

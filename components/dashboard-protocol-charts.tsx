@@ -9,6 +9,7 @@ import { ReservePythBoughtChart } from "@/components/reserve-pyth-bought-chart";
 import { PriceFeedsPanel } from "@/components/price-feeds-panel";
 import { RevenueTrendChart } from "@/components/revenue-trend-chart";
 import { TradingActivityOverview } from "@/components/activity/trading-activity-overview";
+import { EntropyDashboardOverview } from "@/components/entropy/entropy-dashboard-overview";
 import { buildDouroRevenueSeries } from "@/lib/pyth-pro/history";
 
 function RevenuePreview() {
@@ -29,30 +30,41 @@ export function DashboardProtocolCharts() {
           chart: <PriceFeedsPanel compact />,
           href: "/growth",
           link: "Explore feed growth",
+          spanFull: false,
         },
         {
           label: "On-chain buybacks",
           chart: <ReservePythBoughtChart compact />,
           href: "/reserve",
           link: "Explore the reserve",
+          spanFull: false,
         },
         {
           label: "Revenue",
           chart: <RevenuePreview />,
           href: "/revenue",
           link: "Explore revenue",
+          spanFull: false,
         },
         {
           label: "Trading activity",
           chart: <TradingActivityOverview />,
           href: "/activity",
           link: "Explore trading activity",
+          spanFull: false,
         },
-      ].map(({ label, chart, href, link }) => (
+        {
+          label: "Pyth Entropy",
+          chart: <EntropyDashboardOverview />,
+          href: "/entropy",
+          link: "Explore Pyth Entropy",
+          spanFull: true,
+        },
+      ].map(({ label, chart, href, link, spanFull }) => (
         <article
           key={href}
           aria-label={label}
-          className="group flex min-w-0 flex-col rounded-[24px] border border-[rgba(232,236,244,0.08)] bg-[#151921] p-5 shadow-[0_20px_50px_rgba(4,6,10,0.34)] transition-colors hover:border-[rgba(232,236,244,0.16)] sm:p-6"
+          className={`group flex min-w-0 flex-col rounded-[24px] border border-[rgba(232,236,244,0.08)] bg-[#151921] p-5 shadow-[0_20px_50px_rgba(4,6,10,0.34)] transition-colors hover:border-[rgba(232,236,244,0.16)] sm:p-6 ${spanFull ? "lg:col-span-2" : ""}`}
         >
           <div className="min-w-0 flex-1">{chart}</div>
           <div className="mt-5 border-t border-[rgba(232,236,244,0.08)] pt-4">
