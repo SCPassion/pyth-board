@@ -1933,6 +1933,7 @@ async function syncOneChain(
       await ctx.runMutation(internal.pythEntropy.rebuildSummaryCache, {
         now,
         windows: ["24h", "7d"],
+        refreshConsumers: false,
       });
     }
 
@@ -2251,6 +2252,8 @@ export const syncEntropyChains = internalAction({
         const refreshConsumers =
           !lock.lastConsumerRefreshAt ||
           now - lock.lastConsumerRefreshAt >= CONSUMER_REFRESH_INTERVAL_MS ||
+          windowsToRebuild.includes("7d") ||
+          windowsToRebuild.includes("30d") ||
           Boolean(args.force);
 
         await ctx.runMutation(internal.pythEntropy.rebuildSummaryCache, {

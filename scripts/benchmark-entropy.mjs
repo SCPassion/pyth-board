@@ -85,7 +85,7 @@ export const CHAINS = [
     tier: 1,
     contractAddresses: ["0x6E7D74FA7d5c90FEF9F0512987605a6d546181Bb"],
     finalityLagBlocks: 20,
-    defaultChunkSize: 2000,
+    defaultChunkSize: 1000,
     publicRpcUrls: [
       "https://base-rpc.publicnode.com",
       "https://mainnet.base.org",

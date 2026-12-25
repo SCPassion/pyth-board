@@ -2004,7 +2004,9 @@ export const rebuildSummaryCache = internalMutation({
       uniqueConsumersByChain: Map<string, number>;
       uniqueConsumersCapped: boolean;
     }> => {
-      if (!shouldRefreshConsumers) {
+      const refreshThisWindow =
+        shouldRefreshConsumers || window === "30d" || window === "all";
+      if (!refreshThisWindow) {
         const existingId = cacheIds[window];
         const existingDoc = existingId
           ? await ctx.db.get(existingId)
@@ -2543,7 +2545,10 @@ export const rebuildSummaryCache = internalMutation({
       !args.windows ||
       args.windows.length === 0 ||
       (requestedWindows.includes("30d") && requestedWindows.includes("all"));
-    if (shouldRefreshConsumers && coversLongWindows) {
+    if (
+      shouldRefreshConsumers &&
+      (requestedWindows.includes("24h") || coversLongWindows)
+    ) {
       statePatch.lastConsumerRefreshAt = now;
     }
     if (requestedWindows.includes("7d")) {

@@ -101,7 +101,8 @@ export const DEFAULT_ENTROPY_CHAINS: EntropyChainConfig[] = [
     contractAddresses: ["0x6E7D74FA7d5c90FEF9F0512987605a6d546181Bb"],
     defaultProvider: DEFAULT_ENTROPY_PROVIDER,
     finalityLagBlocks: 20,
-    defaultChunkSize: 2000,
+    // Keep Base at 1,000 blocks/chunk (covers ~30m of 2s blocks in 1 call while easing dRPC Free load).
+    defaultChunkSize: 1000,
     minChunkSize: 100,
     maxChunksPerTick: DEFAULT_MAX_CHUNKS_PER_TICK,
     drpcSlug: "base",

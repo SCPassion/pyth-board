@@ -3146,7 +3146,7 @@ describe("pythEntropy backend", () => {
     expect(syncCtx.syncState!.lastError).toContain("api_key=[REDACTED]");
   });
 
-  it("returns null for totalAccrued*FeesUsd when all chains are null and preserves lastConsumerRefreshAt on partial rebuilds", async () => {
+  it("returns null for totalAccrued*FeesUsd when all chains are null and updates lastConsumerRefreshAt on 24h consumer refreshes only", async () => {
     const t = convexTest(schema, modules);
     await t.mutation(internal.pythEntropyAdmin.seedDefaultChains, {
       now: BASE_NOW,
@@ -3164,29 +3164,43 @@ describe("pythEntropy backend", () => {
     const stateAfterFull = await t.query(internal.pythEntropy.getSyncContext, {});
     expect(stateAfterFull.syncState!.lastConsumerRefreshAt).toBe(BASE_NOW);
 
-    // Partial ["24h", "7d"] rebuild must NOT bump lastConsumerRefreshAt.
+    // Partial ["24h", "7d"] continuation rebuild with refreshConsumers: false preserves lastConsumerRefreshAt.
     await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
       now: BASE_NOW + 60_000,
       windows: ["24h", "7d"],
-      refreshConsumers: true,
+      refreshConsumers: false,
     });
-    const stateAfterPartial = await t.query(
+    const stateAfterSkipped = await t.query(
       internal.pythEntropy.getSyncContext,
       {},
     );
-    expect(stateAfterPartial.syncState!.lastConsumerRefreshAt).toBe(BASE_NOW);
+    expect(stateAfterSkipped.syncState!.lastConsumerRefreshAt).toBe(BASE_NOW);
 
-    // Rebuilding ["30d", "all"] DOES bump lastConsumerRefreshAt.
+    // Scheduled 2h ["24h"] consumer refresh DOES bump lastConsumerRefreshAt (avoids re-scanning every 30m between 2h–23h).
     await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
       now: BASE_NOW + 120_000,
-      windows: ["30d", "all"],
+      windows: ["24h"],
       refreshConsumers: true,
     });
-    const stateAfterLong = await t.query(
+    const stateAfterShortRefresh = await t.query(
       internal.pythEntropy.getSyncContext,
       {},
     );
-    expect(stateAfterLong.syncState!.lastConsumerRefreshAt).toBe(
+    expect(stateAfterShortRefresh.syncState!.lastConsumerRefreshAt).toBe(
+      BASE_NOW + 120_000,
+    );
+
+    // Long ["30d", "all"] rebuild with refreshConsumers: false refreshes 30d/all consumers without bumping lastConsumerRefreshAt.
+    await t.mutation(internal.pythEntropy.rebuildSummaryCache, {
+      now: BASE_NOW + 180_000,
+      windows: ["30d", "all"],
+      refreshConsumers: false,
+    });
+    const stateAfterLongNoFlag = await t.query(
+      internal.pythEntropy.getSyncContext,
+      {},
+    );
+    expect(stateAfterLongNoFlag.syncState!.lastConsumerRefreshAt).toBe(
       BASE_NOW + 120_000,
     );
   });

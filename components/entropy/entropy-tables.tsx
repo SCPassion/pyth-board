@@ -536,33 +536,44 @@ export function TopConsumersTable({
   const [search, setSearch] = useState("");
   const [showAll, setShowAll] = useState(false);
 
-  const sortedConsumers = useMemo(
-    () => [...consumers].sort((a, b) => b.requests - a.requests),
+  const rankedConsumers = useMemo(
+    () =>
+      [...consumers]
+        .sort((a, b) => b.requests - a.requests)
+        .map((consumer, idx) => ({ consumer, rank: idx + 1 })),
     [consumers],
   );
 
   const concentration = useMemo(() => {
     if (
-      sortedConsumers.length === 0 ||
+      rankedConsumers.length === 0 ||
       totalWindowRequests === undefined ||
       totalWindowRequests <= 0
     ) {
       return null;
     }
     const sumTop = (n: number) =>
-      sortedConsumers.slice(0, n).reduce((sum, c) => sum + c.requests, 0);
+      rankedConsumers
+        .slice(0, n)
+        .reduce((sum, item) => sum + item.consumer.requests, 0);
     return {
       top1: Math.min(1, sumTop(1) / totalWindowRequests),
-      top3: Math.min(1, sumTop(3) / totalWindowRequests),
-      top5: Math.min(1, sumTop(5) / totalWindowRequests),
+      top3:
+        rankedConsumers.length >= 3
+          ? Math.min(1, sumTop(3) / totalWindowRequests)
+          : null,
+      top5:
+        rankedConsumers.length >= 5
+          ? Math.min(1, sumTop(5) / totalWindowRequests)
+          : null,
     };
-  }, [sortedConsumers, totalWindowRequests]);
+  }, [rankedConsumers, totalWindowRequests]);
 
-  const showSearch = sortedConsumers.length > 10 || search.length > 0;
+  const showSearch = rankedConsumers.length > 10 || search.length > 0;
   const query = search.trim().toLowerCase();
   const filteredConsumers = useMemo(() => {
-    if (!query) return sortedConsumers;
-    return sortedConsumers.filter((c) => {
+    if (!query) return rankedConsumers;
+    return rankedConsumers.filter(({ consumer: c }) => {
       const entity = lookupConsumerEntity(c.chainId, c.consumer);
       return (
         c.consumer.toLowerCase().includes(query) ||
@@ -571,7 +582,7 @@ export function TopConsumersTable({
         (entity?.category.toLowerCase().includes(query) ?? false)
       );
     });
-  }, [sortedConsumers, query]);
+  }, [rankedConsumers, query]);
 
   const displayedConsumers =
     showAll || query.length > 0
@@ -609,12 +620,16 @@ export function TopConsumersTable({
               <span className="font-data tabular-nums">
                 Top 1 <span className="text-[#F5D58E]">{fmtPct(concentration.top1)}</span>
               </span>
-              <span className="font-data tabular-nums">
-                Top 3 <span className="text-[#F3F1EC]">{fmtPct(concentration.top3)}</span>
-              </span>
-              <span className="font-data tabular-nums">
-                Top 5 <span className="text-[#8CE6DD]">{fmtPct(concentration.top5)}</span>
-              </span>
+              {concentration.top3 !== null ? (
+                <span className="font-data tabular-nums">
+                  Top 3 <span className="text-[#F3F1EC]">{fmtPct(concentration.top3)}</span>
+                </span>
+              ) : null}
+              {concentration.top5 !== null ? (
+                <span className="font-data tabular-nums">
+                  Top 5 <span className="text-[#8CE6DD]">{fmtPct(concentration.top5)}</span>
+                </span>
+              ) : null}
             </div>
           ) : (
             <span />
@@ -668,12 +683,14 @@ export function TopConsumersTable({
         <tbody className="divide-y divide-[rgba(232,236,244,0.06)]">
           {displayedConsumers.length === 0 ? (
             <EmptyRow colSpan={onSelectConsumer ? 9 : 8}>
-              {query
-                ? "No consumers match your search filter."
-                : emptyMessage}
+              {rankedConsumers.length === 0
+                ? emptyMessage
+                : query
+                  ? "No consumers match your search filter."
+                  : emptyMessage}
             </EmptyRow>
           ) : (
-            displayedConsumers.map((c, index) => {
+            displayedConsumers.map(({ consumer: c, rank }) => {
               const revealed = c.fulfilled + c.callbackFailed;
               const okRate = revealed > 0 ? c.fulfilled / revealed : null;
               const tone: "teal" | "brass" | "rose" | "slate" =
@@ -705,7 +722,7 @@ export function TopConsumersTable({
                   )}
                 >
                   <td className={cn(tdClass, "font-data text-[11px] tabular-nums text-[#6E7687]")}>
-                    {index + 1}
+                    {rank}
                   </td>
                   <td className={tdClass}>
                     <ChainBadge chainId={c.chainId} name={c.chainName} nativeSymbol={c.nativeSymbol} compact />
