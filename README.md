@@ -14,6 +14,7 @@ Current app version: **0.7.0**.
 | `/revenue` | Douro Labs reports from the Pyth forum: DAO distributions, revenue trends, product breakdowns, and a report archive. |
 | `/growth` | Daily price-feed counts by status; native PYTH holder counts and top-100 balance changes; governance staker counts, top stakes, and unstaking cooldowns. |
 | `/activity` | Live Solana DEX trading activity for `$PYTH` across tracked Orca, Raydium, and Meteora pools, with buy/sell flows, whale filters, top net traders, venues, and execution details. |
+| `/entropy` | **Beta** — Multi-chain EVM tracker for Pyth Entropy randomness requests, fulfillment rates, callback gas efficiency, DAO/provider fee splits, unwithdrawn accrued fees, and top consumer dApps. |
 | `/about` | Project disclosures, data limitations, third-party links, and voluntary community support. |
 | `/terms` | Terms of use, API disclaimers, and liability notices (linked from footer and `/about`). |
 | `/privacy` | Privacy policy covering `localStorage`, Convex, Vercel Web Analytics, and external links (linked from footer and `/about`). |
@@ -44,6 +45,72 @@ Trading Activity monitors live Solana DEX swaps for **`$PYTH`** (`HZ1JovNiVvGrGN
 - **Permanent aggregates & rolling trade tape**: Hourly and daily rollup buckets are retained **permanently** from `trackingSince` so `7d`, `30d`, and `All` volumes, charts, venues, and top traders accumulate indefinitely. Individual swap scrollback retains **7 days** for `$100+` whale trades (`pythWhaleTrades`) and **3 days** for the full raw trade tape (`pythDexTrades`).
 
 See [docs/pyth-trading-activity.md](docs/pyth-trading-activity.md) for the complete architecture, database/RPC cost optimizations, benchmark notes, and operations runbook.
+
+### Pyth Entropy (Beta)
+
+`/entropy` tracks on-chain **Pyth Entropy** usage across **10 active EVM mainnets** (`ApeChain`, `Arbitrum One`, `Base`, `Berachain`, `HyperEVM`, `Ink`, `Monad`, `Optimism`, `Soneium`, and `Sonic`). It reads events via keyed **dRPC** (`DRPC_API_KEY`) with automatic public-RPC failover, reconciles exact DAO/provider fees from on-chain state, deduplicates dual V1+V2 event emissions, and uses **Lean Mode** retention (`3-day` recent request tape, `35-day` consumer daily buckets, `90-day` hourly rollups, and permanent daily/monthly rollups).
+
+All three Entropy background crons (`syncEntropyChains` every 30 min, `pruneEntropyData` daily at **05:30 UTC**, and `checkEntropyChainRegistry` daily at **06:00 UTC**) are gated by `PYTH_ENTROPY_SYNC_ENABLED=true` in Convex environment variables.
+
+#### Adding or managing supported Entropy chains
+
+**1. Automatic discovery (daily at 06:00 UTC)**
+
+`checkEntropyChainRegistry` (`convex/pythEntropyPrune.ts`) checks Pyth's upstream `EvmEntropyContracts.json` and `EvmChains.json` using `ETag` (`304 Not Modified`):
+- **New mainnets** are added automatically with `status: "discovered"` and `active: false` (testnets and ignored chain IDs are skipped) so they never spend RPC quota until you opt in.
+- **New V3 proxy contracts** on an already-tracked chain are appended automatically to `contractAddresses[]` and tracked alongside existing proxies with isolated deduplication keys.
+- **Deprecated chains** (with no active replacement entry) are paused automatically (`active: false`, `status: "deprecated_upstream"`) while preserving historical metrics.
+
+**2. Add or activate a chain live (no code deploy needed)**
+
+Run `pythEntropyAdmin:upsertChain` with the chain's RPC, explorer, and native-token price-feed metadata (required fields match `convex/pythEntropyAdmin.ts`):
+
+```bash
+npx convex run --prod pythEntropyAdmin:upsertChain '{
+  "chainId": 8333,
+  "slug": "b3",
+  "name": "B3 Mainnet",
+  "tier": 3,
+  "active": true,
+  "contractAddresses": ["0x..."],
+  "drpcSlug": "b3",
+  "publicRpcUrls": ["https://mainnet-rpc.b3.fun"],
+  "explorerBaseUrl": "https://explorer.b3.fun",
+  "entropyExplorerChainName": "b3",
+  "nativeSymbol": "ETH",
+  "hermesPriceId": "0xff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace",
+  "llamaCoinId": "coingecko:ethereum"
+}'
+```
+
+Optional fields include `nativeDecimals` (default `18`), `defaultProvider`, `finalityLagBlocks`, `defaultChunkSize`, `minChunkSize`, `maxChunksPerTick`, and `revealDelayBlocks`. Tier controls polling cadence (`1` = ~30m, `2` = ~60m, `3` = ~120m).
+
+New chains anchor from the current live `safeHead` with **no historical backfill**. It will start tracking on the next cron tick, or trigger it immediately:
+
+```bash
+npx convex run --prod pythEntropySync:syncEntropyChains '{"force": true}'
+```
+
+**3. Add a chain permanently to defaults (code & benchmark parity)**
+
+To bake a chain into default seeds and the live CLI benchmark:
+1. Add the config entry to `DEFAULT_ENTROPY_CHAINS` in `lib/entropy/chains.ts` (use checksummed contract addresses and verify the `drpcSlug` and `publicRpcUrls`).
+2. Mirror the entry in `CHAINS` in `scripts/benchmark-entropy.mjs` (parity is enforced automatically by `tests/entropy-benchmark.test.ts`).
+3. Optionally add a color/initials entry in `components/entropy/chain-badge.tsx`.
+4. Update the default-chain count assertions in `tests/entropy-codec.test.ts` and `tests/entropy-sync.test.ts`.
+5. Run `npm test && npm run benchmark:entropy`, deploy Convex, and run `npx convex run --prod pythEntropyAdmin:seedDefaultChains '{}'`.
+
+**4. Pause, remove, or ignore a chain**
+
+```bash
+# Pause tracking while keeping historical stats
+npx convex run --prod pythEntropyAdmin:setChainActive '{"chainId": 8333, "active": false}'
+
+# Remove a chain and purge all stored Entropy rows for it
+npx convex run --prod pythEntropyAdmin:removeChain '{"chainId": 8333, "purgeData": true}'
+```
+
+To prevent auto-discovery and the benchmark parity check from flagging an intentionally excluded chain (currently Etherlink `42793`, Kaia `8217`, and Abstract `2741`), add its numeric chain ID to `IGNORED_UPSTREAM_CHAIN_IDS` in both `convex/pythEntropyPrune.ts` and `scripts/benchmark-entropy.mjs`.
 
 ## Data sources
 
@@ -87,7 +154,7 @@ verification tag. Submission does not guarantee indexing or rankings.
 
 ## Run locally
 
-Use a Node.js version compatible with Next.js 16 and npm. Install dependencies, then copy `.env.local.example` to `.env.local` and fill in the values needed for your development deployment. Set Convex environment variables in Convex rather than exposing provider keys as `NEXT_PUBLIC_*` values. In particular, keep `HELIUS_API_KEY` and `HELIUS_WEBHOOK_SECRET` private; the webhook endpoint checks `HELIUS_WEBHOOK_SECRET` (falling back to `HELIUS_API_KEY`).
+Use a Node.js version compatible with Next.js 16 and npm. Install dependencies, then copy `.env.local.example` to `.env.local` and fill in the values needed for your development deployment. Set Convex environment variables in Convex rather than exposing provider keys as `NEXT_PUBLIC_*` values. In particular, keep `HELIUS_API_KEY`, `HELIUS_WEBHOOK_SECRET`, and `DRPC_API_KEY` private; the webhook endpoint checks `HELIUS_WEBHOOK_SECRET` (falling back to `HELIUS_API_KEY`). Leave `PYTH_ENTROPY_SYNC_ENABLED` unset on development deployments when not actively testing Entropy sync.
 
 ```bash
 npm install
@@ -109,6 +176,7 @@ npm run dev:all
 | `npm run start` | Serve the production build. |
 | `npm test` | Run the Vitest suite once. |
 | `npm run test:watch` | Run Vitest in watch mode. |
+| `npm run benchmark:entropy` | Run the live Pyth Entropy RPC, codec, price, and registry parity benchmark. |
 | `npm run lint` | Run the repository's lint script. |
 | `npm run rebuild` | Rebuild installed npm packages. |
 
