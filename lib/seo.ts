@@ -18,7 +18,7 @@ export const SEO_PAGES = {
   "/": {
     title: "PYTH Staking & Network Dashboard | Sightline by SCPTech",
     description:
-      "Sightline is an independent Pyth Network dashboard for PYTH governance staking, DAO reserves, buybacks, protocol revenue, holder growth, and DEX flow.",
+      "Independent Pyth Network dashboard for PYTH staking, DAO reserves, buybacks, protocol revenue, holder growth, Solana DEX flow, and Pyth Entropy.",
     index: true,
     breadcrumbLabel: "Home",
     changeFrequency: "daily" as const,
@@ -134,7 +134,7 @@ export const SEO_PAGES = {
   "/entropy": {
     title: "Pyth Entropy On-Chain Randomness & Usage | Sightline",
     description:
-      "Track Pyth Entropy on-chain randomness requests, fulfillment rates, callback failures, fees, and active consumers across Pyth Entropy EVM mainnets on Sightline.",
+      "Track Pyth Entropy randomness across 10 EVM mainnets: requests, callback reliability, gas efficiency, DAO vs. provider fees, and top dApps on Sightline.",
     index: true,
     breadcrumbLabel: "Entropy",
     changeFrequency: "daily" as const,
@@ -144,9 +144,13 @@ export const SEO_PAGES = {
       "Pyth Entropy",
       "on-chain randomness",
       "Pyth Entropy dashboard",
+      "Pyth Entropy analytics",
       "Entropy EVM chains",
       "verifiable randomness",
       "Pyth Entropy fees",
+      "Pyth Entropy V2",
+      "Pyth DAO revenue",
+      "callback gas efficiency",
     ],
   },
   "/terms": {
@@ -324,19 +328,48 @@ export function buildPageJsonLd(path: SeoPath): Record<string, unknown> {
           { name: page.breadcrumbLabel, path },
         ];
 
+  const isEntropy = path === "/entropy";
+  const graph: Array<Record<string, unknown>> = [
+    {
+      "@type": "WebPage",
+      "@id": `${url}#webpage`,
+      url,
+      name: page.title,
+      description: page.description,
+      isPartOf: { "@id": `${SITE_URL}/#website` },
+      inLanguage: "en-US",
+      ...(isEntropy ? { mainEntity: { "@id": `${url}#dataset` } } : {}),
+    },
+    ...(isEntropy
+      ? [
+          {
+            "@type": "Dataset",
+            "@id": `${url}#dataset`,
+            name: "Pyth Entropy Multi-Chain Usage & Fee Metrics",
+            description: page.description,
+            url,
+            inLanguage: "en-US",
+            isAccessibleForFree: true,
+            license: `${SITE_URL}/licenses`,
+            creator: { "@id": `${SITE_URL}/#organization` },
+            keywords: [...page.keywords],
+            variableMeasured: [
+              "On-chain randomness requests",
+              "Settled fulfillment rate",
+              "Callback success rate",
+              "Reveal latency",
+              "Callback gas efficiency",
+              "Pyth DAO and provider fees",
+              "Active consumer dApps",
+            ],
+          },
+        ]
+      : []),
+    buildBreadcrumbJsonLd(breadcrumbItems),
+  ];
+
   return {
     "@context": "https://schema.org",
-    "@graph": [
-      {
-        "@type": "WebPage",
-        "@id": `${url}#webpage`,
-        url,
-        name: page.title,
-        description: page.description,
-        isPartOf: { "@id": `${SITE_URL}/#website` },
-        inLanguage: "en-US",
-      },
-      buildBreadcrumbJsonLd(breadcrumbItems),
-    ],
+    "@graph": graph,
   };
 }

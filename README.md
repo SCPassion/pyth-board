@@ -162,7 +162,7 @@ fetching, calculations, charts, or page interactions.
 
 After deployment, keep `pyth.scptech.xyz` attached in Vercel Domains so the redirect fires, verify `sightline.scptech.xyz` in Google Search Console, submit
 `https://sightline.scptech.xyz/sitemap.xml`, and inspect the home, reserve, revenue,
-growth, and activity URLs to request indexing. Search Console verification
+growth, activity, and entropy URLs to request indexing. Search Console verification
 requires the site owner's account and either the requested DNS record or
 verification tag. Submission does not guarantee indexing or rankings.
 

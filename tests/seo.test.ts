@@ -62,6 +62,7 @@ import AboutPage from "@/app/about/page";
 import TermsPage from "@/app/terms/page";
 import PrivacyPage from "@/app/privacy/page";
 import LicensesPage from "@/app/licenses/page";
+import EntropyPage from "@/app/entropy/page";
 import { RevenueDashboard, type PythProReport } from "@/components/revenue-dashboard";
 
 const originalVercelEnv = process.env.VERCEL_ENV;
@@ -238,6 +239,31 @@ describe("JSON-LD structured data", () => {
     ).find((n) => n["@type"] === "BreadcrumbList");
     expect(reserveBreadcrumbs?.itemListElement).toHaveLength(2);
 
+    const entropyPage = buildPageJsonLd("/entropy");
+    const entropyGraph = entropyPage["@graph"] as Array<Record<string, unknown>>;
+    expect(entropyGraph.map((n) => n["@type"])).toEqual([
+      "WebPage",
+      "Dataset",
+      "BreadcrumbList",
+    ]);
+    const entropyWebPage = entropyGraph.find((n) => n["@type"] === "WebPage");
+    expect(entropyWebPage?.mainEntity).toEqual({
+      "@id": `${SITE_URL}/entropy#dataset`,
+    });
+    const entropyDataset = entropyGraph.find((n) => n["@type"] === "Dataset");
+    expect(entropyDataset).toEqual(
+      expect.objectContaining({
+        "@id": `${SITE_URL}/entropy#dataset`,
+        isAccessibleForFree: true,
+        license: `${SITE_URL}/licenses`,
+        creator: { "@id": `${SITE_URL}/#organization` },
+      })
+    );
+    expect(Array.isArray(entropyDataset?.variableMeasured)).toBe(true);
+    expect((entropyDataset?.variableMeasured as string[]).length).toBeGreaterThanOrEqual(5);
+    const entropyBreadcrumbs = entropyGraph.find((n) => n["@type"] === "BreadcrumbList");
+    expect(entropyBreadcrumbs?.itemListElement).toHaveLength(2);
+
     const serialized = serializeJsonLd({
       text: "Summary <script>alert(1)</script>",
     });
@@ -348,5 +374,21 @@ describe("SSR crawlable HTML rendering", () => {
     expect(licensesHtml).toContain("dRPC");
     expect(licensesHtml).toContain("Pyth Entropy");
     expect(licensesHtml).toContain('type="application/ld+json"');
+  });
+
+  it("renders crawlable h1, Dataset JSON-LD, active chain names, methodology, and internal links on /entropy during SSR", () => {
+    const entropyHtml = renderToStaticMarkup(createElement(EntropyPage));
+    expect(entropyHtml).toContain("<h1");
+    expect(entropyHtml).toContain("Pyth Entropy");
+    expect(entropyHtml).toContain("How these metrics are counted");
+    expect(entropyHtml).toContain("Active EVM mainnets tracked:");
+    expect(entropyHtml).toContain("ApeChain");
+    expect(entropyHtml).toContain("Base");
+    expect(entropyHtml).toContain("Monad");
+    expect(entropyHtml).toContain("HyperEVM");
+    expect(entropyHtml).toContain('href="/revenue"');
+    expect(entropyHtml).toContain('href="/reserve"');
+    expect(entropyHtml).toContain('type="application/ld+json"');
+    expect(entropyHtml).toContain('"@type":"Dataset"');
   });
 });

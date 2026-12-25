@@ -6,6 +6,7 @@ const SUGGESTED_ROUTES = [
   { href: "/revenue", label: "Protocol Revenue" },
   { href: "/growth", label: "Network Growth" },
   { href: "/activity", label: "Trading Activity" },
+  { href: "/entropy", label: "Pyth Entropy" },
 ] as const;
 
 export default function NotFound() {

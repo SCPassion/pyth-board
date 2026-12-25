@@ -290,7 +290,11 @@ class EntropyErrorBoundary extends Component<
 // Dashboard
 // ---------------------------------------------------------------------------
 
-function EntropyDashboardInner() {
+function EntropyDashboardInner({
+  defaultChainNames,
+}: {
+  defaultChainNames?: string[];
+}) {
   const [windowSel, setWindowSel] = useState<EntropyWindow>("7d");
   const [chainId, setChainId] = useState<number | null>(null);
   const [tapeFilter, setTapeFilter] = useState<EntropyTapeStatusFilter>("all");
@@ -467,6 +471,15 @@ function EntropyDashboardInner() {
       <div className="min-w-0 max-w-full space-y-8 overflow-x-clip">
         {masthead}
         <DashboardSkeleton />
+        <Methodology
+          nativePricesUsd={chainsStatus?.nativePricesUsd}
+          rows={rows}
+          defaultChainNames={defaultChainNames}
+          tapeMode={tapeMode}
+          nowMs={nowMs}
+          open={methodologyOpen}
+          onOpenChange={setMethodologyOpen}
+        />
       </div>
     );
   }
@@ -504,6 +517,7 @@ function EntropyDashboardInner() {
         <Methodology
           nativePricesUsd={summary?.syncMeta?.nativePricesUsd ?? chainsStatus?.nativePricesUsd}
           rows={rows}
+          defaultChainNames={defaultChainNames}
           tapeMode={tapeMode}
           nowMs={nowMs}
           open={methodologyOpen}
@@ -1059,6 +1073,7 @@ function EntropyDashboardInner() {
       <Methodology
         nativePricesUsd={nativePricesUsd}
         rows={rows}
+        defaultChainNames={defaultChainNames}
         tapeMode={tapeMode}
         nowMs={nowMs}
         open={methodologyOpen}
@@ -1075,6 +1090,7 @@ function EntropyDashboardInner() {
 function Methodology({
   nativePricesUsd,
   rows,
+  defaultChainNames,
   tapeMode,
   nowMs,
   open,
@@ -1084,6 +1100,7 @@ function Methodology({
     | Record<string, { usd: number; source: string; updatedAt: number }>
     | undefined;
   rows: EntropyChainRow[];
+  defaultChainNames?: string[];
   tapeMode: EntropySummaryResponse["tapeMode"];
   nowMs: number;
   open: boolean;
@@ -1091,6 +1108,13 @@ function Methodology({
 }) {
   const notices = rows.filter(hasMethodologyNotice);
   const prices = Object.entries(nativePricesUsd ?? {});
+  const activeChainNames =
+    rows.length > 0
+      ? rows
+          .filter((r) => r.active)
+          .map((r) => r.name)
+          .sort((a, b) => a.localeCompare(b))
+      : [...(defaultChainNames ?? [])].sort((a, b) => a.localeCompare(b));
 
   return (
     <details
@@ -1121,6 +1145,12 @@ function Methodology({
               tracking began, while tracked charts and tables only cover requests observed since each chain&apos;s
               &ldquo;tracked since&rdquo; date.
             </p>
+            {activeChainNames.length > 0 ? (
+              <p>
+                <strong className="font-medium text-[#F3F1EC]">Active EVM mainnets tracked:</strong>{" "}
+                {activeChainNames.join(", ")}.
+              </p>
+            ) : null}
           </section>
           <section className="space-y-2" aria-labelledby="entropy-fees">
             <h3 id="entropy-fees" className="font-medium text-[#E6B85C]">Fees &amp; Pyth DAO revenue</h3>
@@ -1150,7 +1180,21 @@ function Methodology({
                 DefiLlama Pyth Entropy Fees
               </a>
               ; Sightline focuses on operational reliability, callback gas efficiency, dApp health, and live protocol
-              version migration.
+              version migration. Compare accrued Entropy fees alongside{" "}
+              <Link
+                href="/revenue"
+                className="text-[#F5D58E] underline decoration-[#E6B85C]/40 underline-offset-2 hover:text-[#FFE099]"
+              >
+                Pyth DAO revenue reports
+              </Link>{" "}
+              and{" "}
+              <Link
+                href="/reserve"
+                className="text-[#8CE6DD] underline decoration-[#4FD1C5]/40 underline-offset-2 hover:text-[#4FD1C5]"
+              >
+                DAO treasury &amp; buybacks
+              </Link>
+              .
             </p>
           </section>
           <section className="space-y-2" aria-labelledby="entropy-retention">
@@ -1217,10 +1261,14 @@ function Methodology({
   );
 }
 
-export function EntropyDashboard() {
+export function EntropyDashboard({
+  defaultChainNames,
+}: {
+  defaultChainNames?: string[];
+} = {}) {
   return (
     <EntropyErrorBoundary>
-      <EntropyDashboardInner />
+      <EntropyDashboardInner defaultChainNames={defaultChainNames} />
     </EntropyErrorBoundary>
   );
 }

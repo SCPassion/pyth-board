@@ -34,6 +34,8 @@ const dataSources = [
   { name: "Helius", href: "https://www.helius.dev/", role: "Solana RPC & transaction webhooks" },
   { name: "Jupiter", href: "https://jup.ag/", role: "Reserve DCA & swap routing data" },
   { name: "Solscan", href: "https://solscan.io/", role: "Explorer links & public labels" },
+  { name: "Pyth Entropy", href: "https://entropy-explorer.pyth.network/", role: "EVM randomness contracts & explorer" },
+  { name: "dRPC", href: "https://drpc.org/", role: "EVM RPC indexing for Pyth Entropy" },
 ] as const;
 
 const legalLinks = [
@@ -157,7 +159,7 @@ export default function AboutPage() {
                 External providers and site policies.
               </h2>
               <p className="text-sm leading-7 text-[#A6ADBC]">
-                Sightline aggregates public market and Solana on-chain data from
+                Sightline aggregates public market and Solana and EVM on-chain data from
                 third-party providers. All names and logos remain the property
                 of their respective owners.
               </p>
