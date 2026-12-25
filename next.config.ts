@@ -3,7 +3,7 @@ import type { NextConfig } from "next";
 
 const packageVersion = (
   JSON.parse(readFileSync("./package.json", "utf8")) as { version?: string }
-).version ?? "0.7.0";
+).version ?? "0.8.0";
 
 const nextConfig: NextConfig = {
   env: {
