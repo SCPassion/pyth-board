@@ -178,7 +178,7 @@ describe("EntropyDashboardOverview & DashboardProtocolCharts", () => {
     expect(html).toContain("24h chain share");
     expect(html).toContain("ApeChain");
     expect(html).toContain("Base");
-    expect(html).toContain("All-time on-chain: 4,100,691");
+    expect(html).toContain("All-time (2 tracked chains): 4,100,691");
     expect(html).toContain("Unwithdrawn DAO: $2,006.12");
     expect(html).toContain("Hourly requests · UTC");
     expect(html).toContain("Cumulative");
@@ -200,7 +200,7 @@ describe("EntropyDashboardOverview & DashboardProtocolCharts", () => {
     const html = renderToStaticMarkup(<EntropyDashboardOverview />);
 
     expect(html).toContain("No indexed Entropy requests in the last 24 hours.");
-    expect(html).toContain("All-time chain share");
+    expect(html).toContain("Tracked chains · All-time share");
     expect(html).toContain("4,100,691");
     expect(html).toContain("Live-forward index");
   });

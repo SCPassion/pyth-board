@@ -216,7 +216,7 @@ function buildChainShare(summary: EntropySummaryResponse): {
   }
 
   return {
-    modeLabel: use24h ? "24h chain share" : "All-time chain share",
+    modeLabel: use24h ? "24h chain share" : "Tracked chains · All-time share",
     segments,
   };
 }
@@ -294,6 +294,10 @@ function EntropyDashboardOverviewInner() {
     summary?.totals.allTimeOnChainRequestsAllChains ??
     summary?.totals.allTimeOnChainRequests ??
     null;
+  const trackedCount = summary
+    ? summary.chains.filter((c) => c.onChainSequenceNumber > 0).length ||
+      summary.totals.activeChains
+    : 0;
   const unwithdrawnDaoUsd = summary?.totals.totalAccruedPythFeesUsd ?? null;
 
   return (
@@ -390,8 +394,8 @@ function EntropyDashboardOverviewInner() {
 
         {summary && allTime !== null ? (
           <p className="font-data text-[11px] tabular-nums text-[#8891A3]">
-            All-time on-chain: {fmtInt(allTime)} ·{" "}
-            {fmtInt(summary.totals.activeChains)} active chains
+            All-time ({fmtInt(trackedCount)} tracked{" "}
+            {trackedCount === 1 ? "chain" : "chains"}): {fmtInt(allTime)}
             {unwithdrawnDaoUsd !== null
               ? ` · Unwithdrawn DAO: ${fmtUsd(unwithdrawnDaoUsd)}`
               : ""}

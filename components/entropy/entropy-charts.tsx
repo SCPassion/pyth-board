@@ -266,10 +266,11 @@ export function LifetimeChainScaleStrip({
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="font-data uppercase tracking-[0.16em] text-[#8891A3]">
-            All-time chain share
+            Tracked chains · All-time share
           </span>
           <span className="font-data tabular-nums text-[#F3F1EC]">
-            {fmtInt(totalOnChain)} total on-chain requests
+            {fmtInt(totalOnChain)} across {fmtInt(activeRows.length)} tracked{" "}
+            {activeRows.length === 1 ? "chain" : "chains"}
           </span>
         </div>
         {selectedChainId !== null ? (

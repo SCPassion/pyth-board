@@ -428,6 +428,10 @@ function EntropyDashboardInner({
         ? rowsOnChainTotal
         : null;
 
+  const trackedChainCount =
+    rows.filter((r) => r.onChainSequenceNumber > 0).length ||
+    rows.filter((r) => r.active).length;
+
   const masthead = (
     <PageMasthead
       eyebrow="EVM / On-chain Randomness"
@@ -445,16 +449,20 @@ function EntropyDashboardInner({
         allTime !== null ? (
           <div
             className="flex flex-col items-start gap-0.5 sm:max-w-[15rem] sm:items-end sm:text-right md:max-w-[18rem] lg:max-w-none"
-            title="Cumulative requests on-chain including before live-forward tracking began"
+            title="Cumulative requests on-chain across currently tracked chains (excludes retired/untracked deployments)"
           >
             <span className="font-data text-[10px] uppercase tracking-[0.2em] text-[#8891A3]">
-              {selectedRow ? `${selectedRow.name} · All-time on-chain` : "All-time on-chain"}
+              {selectedRow
+                ? `${selectedRow.name} · All-time on-chain`
+                : `All-time (${fmtInt(trackedChainCount)} tracked ${trackedChainCount === 1 ? "chain" : "chains"})`}
             </span>
             <span className="font-display text-2xl leading-none tabular-nums text-[#F5D58E] sm:text-3xl">
               {fmtInt(allTime)}
             </span>
             <span className="font-data text-[11px] leading-snug text-[#A6ADBC]">
-              Cumulative on-chain requests · Live-forward index
+              {selectedRow
+                ? "Cumulative on-chain requests · Live-forward index"
+                : "Cumulative on-chain requests · Excludes retired/untracked chains"}
             </span>
           </div>
         ) : (
@@ -1143,7 +1151,8 @@ function Methodology({
               There is no historical backfill. The <strong className="font-medium text-[#F3F1EC]">All-time on-chain</strong>{" "}
               figure is the provider&apos;s live cumulative sequence number, so it includes requests from before
               tracking began, while tracked charts and tables only cover requests observed since each chain&apos;s
-              &ldquo;tracked since&rdquo; date.
+              &ldquo;tracked since&rdquo; date. Totals reflect currently tracked chains only and exclude retired or
+              untracked deployments.
             </p>
             {activeChainNames.length > 0 ? (
               <p>
