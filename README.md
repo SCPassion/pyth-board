@@ -1,6 +1,6 @@
 # Sightline
 
-**Sightline by SCPTech** (`https://sightline.scptech.xyz`, formerly **Pyth Board** / `pyth.scptech.xyz`) is an independent, read-only community analytics dashboard for Pyth Network (`$PYTH`) governance staking, DAO reserves, protocol revenue, network growth, and live Solana DEX trading activity. It is a personal, unofficial project and is not affiliated with or endorsed by the Pyth Data Association, Douro Labs, the Pythian Council, or Pyth Network data publishers. Figures can be incomplete, delayed, or incorrect and are not financial advice. Verify important information with official sources.
+**Sightline by SCPTech** (`https://sightline.scptech.xyz`, formerly **Pyth Board** / `pyth.scptech.xyz`) is an independent, read-only community analytics dashboard for Pyth Network (`$PYTH`) governance staking, DAO reserves, protocol revenue, network growth, live Solana DEX trading activity, and multi-chain EVM Pyth Entropy usage. It is a personal, unofficial project and is not affiliated with or endorsed by the Pyth Data Association, Douro Labs, the Pythian Council, or Pyth Network data publishers. Figures can be incomplete, delayed, or incorrect and are not financial advice. Verify important information with official sources.
 
 Current app version: **0.8.1**.
 
@@ -8,7 +8,7 @@ Current app version: **0.8.1**.
 
 | Route | What it shows |
 | --- | --- |
-| `/` | Governance staking portfolio, market metrics for tracked wallets, and total listed price-feed history. |
+| `/` | Protocol Overview (price feeds, on-chain buybacks, protocol revenue, Solana DEX trading activity, and a compact 24h Pyth Entropy card), market metrics, and governance staking portfolio for tracked wallets. |
 | `/wallets` | Per-wallet governance stake, active balances, warmup, cooldown, and staking accounts. Wallets are saved in the browser. |
 | `/reserve` | DAO Treasury and Pythian Council Ops balances, tracked asset valuations, PYTH swaps, buyback metrics, and reserve history. |
 | `/revenue` | Douro Labs reports from the Pyth forum: DAO distributions, revenue trends, product breakdowns, and a report archive. |
@@ -48,7 +48,9 @@ See [docs/pyth-trading-activity.md](docs/pyth-trading-activity.md) for the compl
 
 ### Pyth Entropy (Beta)
 
-`/entropy` tracks on-chain **Pyth Entropy** usage across **10 active EVM mainnets** (`ApeChain`, `Arbitrum One`, `Base`, `Berachain`, `HyperEVM`, `Ink`, `Monad`, `Optimism`, `Soneium`, and `Sonic`). It reads events via keyed **dRPC** (`DRPC_API_KEY`) with automatic public-RPC failover, reconciles exact DAO/provider fees from on-chain state, deduplicates dual V1+V2 event emissions, and uses **Lean Mode** retention (`3-day` recent request tape, `35-day` consumer daily buckets, `90-day` hourly rollups, and permanent daily/monthly rollups).
+`/entropy` tracks on-chain **Pyth Entropy** usage across **10 active EVM mainnets** (`ApeChain`, `Arbitrum One`, `Base`, `Berachain`, `HyperEVM`, `Ink`, `Monad`, `Optimism`, `Soneium`, and `Sonic`). It reads events via keyed **dRPC** (`DRPC_API_KEY`) with **adaptive chunk sizing and cramped-chunk public-RPC failover** (when a primary endpoint throttles `eth_getLogs` down to `minChunkSize` during large backlogs, it probes wider-chunk public RPCs and safely reverts to dRPC if a fallback errors or times out), reconciles exact DAO/provider fees from on-chain state, deduplicates dual V1+V2 event emissions, and uses **Lean Mode** retention (`3-day` recent request tape, `35-day` consumer daily buckets, `90-day` hourly rollups, and permanent daily/monthly rollups).
+
+Lifetime **All-time (tracked chains)** totals and share bars sit above the `24h` / `7d` / `30d` / `All` window controls so cumulative counts are never mixed with windowed fee/request KPIs. These totals reflect currently tracked chains only (preserving paused or deprecated tracked chains while excluding retired or untracked deployments). A compact 24h **Pyth Entropy** overview card also appears in Protocol Overview on `/`.
 
 All three Entropy background crons (`syncEntropyChains` every 30 min, `pruneEntropyData` daily at **05:30 UTC**, and `checkEntropyChainRegistry` daily at **06:00 UTC**) are gated by `PYTH_ENTROPY_SYNC_ENABLED=true` in Convex environment variables.
 
@@ -132,7 +134,8 @@ To prevent auto-discovery and the benchmark parity check from flagging an intent
 - Reserve balances, Jupiter DCA vaults, and swaps come from tracked Solana accounts. Convex jobs maintain reserve holdings and hourly buyback snapshots.
 - Revenue reports come from the Pyth forum and are synced to Convex.
 - Growth uses scheduled holder, governance staker, and price-feed collections. Trading Activity ingests live Solana DEX swaps via **Helius** Raw Webhooks into Convex, backed by pool discovery via **GeckoTerminal** and **DexScreener**, incremental rollups, and reconciliation.
-- Spot pricing uses **DeFiLlama** (header ticker and server-side trading snapshots) and **CoinGecko** (browser live PYTH quote on `/`). Public wallet attribution labels link to **Solscan** and do not establish beneficial ownership.
+- Pyth Entropy reads EVM contract events and on-chain fee state via **dRPC** and public EVM RPC fallbacks, discovers deployments from Pyth's upstream contract and chain registries, and links to **Pyth Entropy Explorer** and per-chain block explorers.
+- Spot pricing uses **DeFiLlama** (header ticker, server-side trading snapshots, and tracked EVM native gas tokens with Pyth Hermes fallback) and **CoinGecko** (browser live PYTH quote on `/`). Public wallet attribution labels link to **Solscan** and do not establish beneficial ownership.
 
 Third-party APIs, RPC availability, collection schedules, and supported asset lists can affect freshness and coverage. Reserve valuation focuses on tracked assets such as SOL, PYTH, USDC, and USDT. Wallet onboarding requires both a Solana wallet address and a staking account address.
 
@@ -146,13 +149,15 @@ The hourly buyback job fetches parsed transactions in paced batches of five and 
 
 Trading Activity uses the HTTP webhook endpoint (`POST /helius/pyth-trades`) alongside four scheduled jobs in `convex/crons.ts`: 6-hour pool & vault discovery, 30-minute incremental rollups & summary cache refresh, 60-minute reconciliation, and daily retention pruning (3-day raw trades, 7-day `$100+` whale trades, 14-day `pythKnownOwners` TTL, and 48-hour non-swap signatures; rollup buckets are retained permanently). Collection can be paused per deployment via `PYTH_TRADING_SYNC_ENABLED=false`. See [docs/pyth-trading-activity.md](docs/pyth-trading-activity.md) for the full architecture and operations runbook.
 
+Pyth Entropy runs three scheduled jobs in `convex/crons.ts`: 30-minute tiered sync with continuation catch-up (`syncEntropyChains`), daily **05:30 UTC** lean-mode retention pruning (`pruneEntropyData`), and daily **06:00 UTC** `ETag`-cached upstream registry discovery (`checkEntropyChainRegistry`). All three jobs are gated per deployment by `PYTH_ENTROPY_SYNC_ENABLED=true`.
+
 ## Search visibility
 
 The canonical production site is `https://sightline.scptech.xyz`. A permanent (`308`) host redirect in `next.config.ts` forwards all legacy `pyth.scptech.xyz/:path*` traffic (preserving path and query string) to `https://sightline.scptech.xyz/:path*`. Page titles,
 descriptions, keywords, canonical URLs, OpenGraph/X `1200×630` preview cards (`/og/[slug]`), JSON-LD structured data (`WebSite`,
-`Organization`, `WebPage`, and `BreadcrumbList`), and social
+`Organization`, `WebPage`, `Dataset` for `/entropy`, and `BreadcrumbList`), and social
 metadata are defined in `lib/seo.ts`. Public routes—including `/revenue`,
-`/about`, `/terms`, `/privacy`, and `/licenses`—are server-rendered so search crawlers receive full HTML on first load. `/sitemap.xml`
+`/entropy`, `/about`, `/terms`, `/privacy`, and `/licenses`—are server-rendered so search crawlers receive full HTML on first load. `/sitemap.xml`
 lists all public pages with
 `changeFrequency` and `priority`, while `/robots.txt` allows crawling (excluding
 `/api/`) and points to the sitemap. Growth's `?preview=sample` view and Vercel
