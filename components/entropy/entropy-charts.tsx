@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Bar,
   CartesianGrid,
@@ -12,6 +12,7 @@ import {
   YAxis,
 } from "recharts";
 import { ChartLegend } from "@/components/chart-legend";
+import { getChainColor } from "@/components/entropy/chain-badge";
 import { GrowthSegmentedControl } from "@/components/growth-controls";
 import {
   EMPTY_METRICS,
@@ -33,7 +34,7 @@ type ChartMetric = "requests" | "fees" | "latency";
 
 const METRIC_OPTIONS = [
   { value: "requests", label: "Requests" },
-  { value: "fees", label: "Fees & DAO Revenue" },
+  { value: "fees", label: "Fees & DAO" },
   { value: "latency", label: "Avg Latency" },
 ] as const;
 
@@ -214,15 +215,7 @@ function legendFor(metric: ChartMetric, showCumulative: boolean) {
   return items.map((item) => ({ ...item, active: true }));
 }
 
-const SHARE_PALETTE = [
-  "#E6B85C",
-  "#4FD1C5",
-  "#60A5FA",
-  "#A78BFA",
-  "#F472B6",
-  "#34D399",
-  "#6E7687",
-];
+const OTHER_SLICE_COLOR = "#6E7687";
 
 export function fmtSharePct(share: number): string {
   if (!Number.isFinite(share) || share <= 0) return "0%";
@@ -268,6 +261,9 @@ export function LifetimeChainScaleStrip({
           <span className="font-data uppercase tracking-[0.16em] text-[#8891A3]">
             Tracked chains · All-time share
           </span>
+          <span className="font-data rounded-md border border-[rgba(232,236,244,0.12)] bg-[#1B202A] px-1.5 py-0.5 text-[10px] uppercase tracking-[0.12em] text-[#A6ADBC]">
+            Lifetime · fixed
+          </span>
           <span className="font-data tabular-nums text-[#F3F1EC]">
             {fmtInt(totalOnChain)} across {fmtInt(activeRows.length)} tracked{" "}
             {activeRows.length === 1 ? "chain" : "chains"}
@@ -285,7 +281,7 @@ export function LifetimeChainScaleStrip({
       </div>
 
       <div className="flex h-3 w-full min-w-0 overflow-hidden rounded-full bg-[#1B202A]">
-        {top.map((r, idx) => {
+        {top.map((r) => {
           const share = r.onChainSequenceNumber / totalOnChain;
           const isDimmed =
             selectedChainId !== null && selectedChainId !== r.chainId;
@@ -301,7 +297,7 @@ export function LifetimeChainScaleStrip({
               aria-label={`Filter to ${r.name} (${fmtSharePct(share)} of all-time on-chain requests)`}
               style={{
                 width: `${Math.max(1.2, share * 100)}%`,
-                backgroundColor: SHARE_PALETTE[idx % 6],
+                backgroundColor: getChainColor(r.chainId, r.name),
                 opacity: isDimmed ? 0.25 : 0.92,
               }}
               className="h-full transition-opacity hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#F3F1EC]"
@@ -313,7 +309,7 @@ export function LifetimeChainScaleStrip({
             title={`Other (${otherRows.length} chains): ${fmtInt(otherTotal)} requests (${fmtSharePct(otherTotal / totalOnChain)})`}
             style={{
               width: `${Math.max(1.2, (otherTotal / totalOnChain) * 100)}%`,
-              backgroundColor: SHARE_PALETTE[6],
+              backgroundColor: OTHER_SLICE_COLOR,
             }}
             className="h-full opacity-75"
           />
@@ -321,7 +317,7 @@ export function LifetimeChainScaleStrip({
       </div>
 
       <div className="flex flex-wrap gap-x-3 gap-y-1.5 text-[11px] text-[#A6ADBC]">
-        {top.map((r, idx) => {
+        {top.map((r) => {
           const share = r.onChainSequenceNumber / totalOnChain;
           const active = selectedChainId === r.chainId;
           return (
@@ -331,11 +327,11 @@ export function LifetimeChainScaleStrip({
               aria-pressed={active}
               onClick={() => onSelectChain(active ? null : r.chainId)}
               title={`${fmtInt(r.onChainSequenceNumber)} on-chain requests${r.deprecated ? " (deprecated upstream)" : ""}`}
-              className={`font-data inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 tabular-nums transition-colors hover:text-[#F3F1EC] ${active ? "bg-[#E6B85C]/12 text-[#F5D58E]" : ""}`}
+              className={`font-data inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 tabular-nums transition-colors hover:text-[#F3F1EC] ${active ? "bg-[#E6B85C]/12 text-[#F5D58E]" : ""}`}
             >
               <span
                 className="h-2 w-2 shrink-0 rounded-full"
-                style={{ backgroundColor: SHARE_PALETTE[idx % 6] }}
+                style={{ backgroundColor: getChainColor(r.chainId, r.name) }}
               />
               <span>{r.name}</span>
               <span className={active ? "text-[#F5D58E]" : "text-[#F3F1EC]"}>
@@ -346,14 +342,14 @@ export function LifetimeChainScaleStrip({
         })}
         {otherTotal > 0 ? (
           <span
-            className="font-data inline-flex items-center gap-1.5 px-1 py-0.5 tabular-nums text-[#8891A3]"
+            className="font-data inline-flex items-center gap-1.5 px-1.5 py-1 tabular-nums text-[#8891A3]"
             title={otherRows
               .map((r) => `${r.name}: ${fmtInt(r.onChainSequenceNumber)}`)
               .join(" · ")}
           >
             <span
               className="h-2 w-2 shrink-0 rounded-full"
-              style={{ backgroundColor: SHARE_PALETTE[6] }}
+              style={{ backgroundColor: OTHER_SLICE_COLOR }}
             />
             Other {fmtSharePct(otherTotal / totalOnChain)}
           </span>
@@ -411,7 +407,7 @@ export function ChainShareAndVersionStrip({
           ) : null}
         </div>
         <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-[#1B202A]">
-          {top.map((r, idx) => {
+          {top.map((r) => {
             const share = totalReq > 0 ? r.metrics.requests / totalReq : 0;
             const isDimmed =
               selectedChainId !== null && selectedChainId !== r.chainId;
@@ -427,7 +423,7 @@ export function ChainShareAndVersionStrip({
                 aria-label={`Filter to ${r.name} (${fmtPct(share)})`}
                 style={{
                   width: `${Math.max(1.5, share * 100)}%`,
-                  backgroundColor: SHARE_PALETTE[idx % SHARE_PALETTE.length],
+                  backgroundColor: getChainColor(r.chainId, r.name),
                   opacity: isDimmed ? 0.25 : 0.9,
                 }}
                 className="h-full transition-opacity hover:opacity-100"
@@ -439,14 +435,14 @@ export function ChainShareAndVersionStrip({
               title={`Other chains: ${fmtInt(otherReqs)} reqs (${fmtPct(otherReqs / totalReq)})`}
               style={{
                 width: `${Math.max(1.5, (otherReqs / totalReq) * 100)}%`,
-                backgroundColor: SHARE_PALETTE[6],
+                backgroundColor: OTHER_SLICE_COLOR,
               }}
               className="h-full opacity-75"
             />
           ) : null}
         </div>
         <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[#A6ADBC]">
-          {top.map((r, idx) => {
+          {top.map((r) => {
             const share = totalReq > 0 ? r.metrics.requests / totalReq : 0;
             const active = selectedChainId === r.chainId;
             return (
@@ -455,12 +451,12 @@ export function ChainShareAndVersionStrip({
                 type="button"
                 aria-pressed={active}
                 onClick={() => onSelectChain(active ? null : r.chainId)}
-                className={`font-data inline-flex items-center gap-1.5 tabular-nums transition-colors hover:text-[#F3F1EC] ${active ? "text-[#F5D58E]" : ""}`}
+                className={`font-data inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 tabular-nums transition-colors hover:text-[#F3F1EC] ${active ? "text-[#F5D58E]" : ""}`}
               >
                 <span
                   className="h-2 w-2 rounded-full"
                   style={{
-                    backgroundColor: SHARE_PALETTE[idx % SHARE_PALETTE.length],
+                    backgroundColor: getChainColor(r.chainId, r.name),
                   }}
                 />
                 {r.name} {fmtPct(share)}
@@ -468,10 +464,10 @@ export function ChainShareAndVersionStrip({
             );
           })}
           {otherReqs > 0 ? (
-            <span className="font-data inline-flex items-center gap-1.5 tabular-nums text-[#8891A3]">
+            <span className="font-data inline-flex items-center gap-1.5 px-1.5 py-1 tabular-nums text-[#8891A3]">
               <span
                 className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: SHARE_PALETTE[6] }}
+                style={{ backgroundColor: OTHER_SLICE_COLOR }}
               />
               Other {fmtPct(otherReqs / totalReq)}
             </span>
@@ -535,6 +531,16 @@ export function EntropyTimeSeriesChart({
   window?: EntropyWindow;
 }) {
   const [metric, setMetric] = useState<ChartMetric>("requests");
+  const [isCompactViewport, setIsCompactViewport] = useState(false);
+
+  useEffect(() => {
+    const mql = globalThis.matchMedia("(max-width: 639px)");
+    const update = () => setIsCompactViewport(mql.matches);
+    update();
+    mql.addEventListener("change", update);
+    return () => mql.removeEventListener("change", update);
+  }, []);
+
   const points = useMemo(() => buildPoints(series, chainId), [series, chainId]);
   const daily = useMemo(() => isDailyBuckets(points, window), [points, window]);
   const hasData = points.some(
@@ -597,7 +603,7 @@ export function EntropyTimeSeriesChart({
               {leftAxisLabel}
             </span>
             {showRightAxis ? (
-              <span className="inline-flex items-center gap-1.5">
+              <span className="hidden items-center gap-1.5 sm:inline-flex">
                 <span
                   className="h-1.5 w-1.5 rounded-full"
                   style={{ backgroundColor: rightAxisColor }}
@@ -630,7 +636,7 @@ export function EntropyTimeSeriesChart({
                   tick={{ fill: leftAxisColor, fontSize: 11 }}
                   tickLine={false}
                   axisLine={false}
-                  width={52}
+                  width={isCompactViewport ? 40 : 52}
                   allowDecimals={metric !== "requests"}
                   tickFormatter={(v: number) =>
                     metric === "fees"
@@ -645,10 +651,11 @@ export function EntropyTimeSeriesChart({
                     yAxisId="right"
                     orientation="right"
                     domain={[0, "auto"]}
+                    hide={isCompactViewport}
                     tick={{ fill: rightAxisColor, fontSize: 11 }}
                     tickLine={false}
                     axisLine={false}
-                    width={52}
+                    width={isCompactViewport ? 0 : 52}
                     allowDecimals={metric === "fees"}
                     tickFormatter={(v: number) =>
                       metric === "fees" ? fmtUsdAxis(v) : fmtCompact(v)

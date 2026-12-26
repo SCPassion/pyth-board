@@ -5,6 +5,7 @@ export interface ChainBadgeProps {
   name: string;
   nativeSymbol?: string;
   compact?: boolean;
+  variant?: "pill" | "plain";
   className?: string;
 }
 
@@ -16,16 +17,16 @@ interface ChainVisual {
 const KNOWN_CHAINS: Readonly<Record<number, ChainVisual>> = {
   10: { initials: "OP", color: "#F87171" },
   143: { initials: "MON", color: "#A78BFA" },
-  146: { initials: "S", color: "#F59E0B" },
-  999: { initials: "HYP", color: "#4FD1C5" },
-  1868: { initials: "SON", color: "#818CF8" },
+  146: { initials: "S", color: "#FB923C" },
+  999: { initials: "HYP", color: "#34D399" },
+  1868: { initials: "SON", color: "#4FD1C5" },
   8217: { initials: "KAI", color: "#A3E635" },
   8453: { initials: "BAS", color: "#3B82F6" },
-  33139: { initials: "APE", color: "#60A5FA" },
+  33139: { initials: "APE", color: "#E6B85C" },
   42161: { initials: "ARB", color: "#38BDF8" },
   42793: { initials: "XTZ", color: "#2DD4BF" },
-  57073: { initials: "INK", color: "#C084FC" },
-  80094: { initials: "BER", color: "#E6B85C" },
+  57073: { initials: "INK", color: "#F472B6" },
+  80094: { initials: "BER", color: "#F59E0B" },
 };
 
 const FALLBACK_COLORS = [
@@ -72,11 +73,16 @@ function getFallbackVisual(
   };
 }
 
+export function getChainColor(chainId: number, name: string): string {
+  return (KNOWN_CHAINS[chainId] ?? getFallbackVisual(chainId, name)).color;
+}
+
 export function ChainBadge({
   chainId,
   name,
   nativeSymbol,
   compact = false,
+  variant = "pill",
   className,
 }: ChainBadgeProps) {
   const visual = KNOWN_CHAINS[chainId] ?? getFallbackVisual(chainId, name, nativeSymbol);
@@ -85,8 +91,15 @@ export function ChainBadge({
     <span
       title={nativeSymbol ? `${name} (${nativeSymbol} · ID ${chainId})` : `${name} (ID ${chainId})`}
       className={cn(
-        "inline-flex min-w-0 max-w-full items-center rounded-full border border-[rgba(232,236,244,0.1)] bg-[#1B202A]/85 text-[#F3F1EC]",
-        compact ? "gap-1.5 px-2 py-0.5 text-[11px]" : "gap-2 px-2.5 py-1 text-xs",
+        variant === "plain"
+          ? cn(
+              "inline-flex min-w-0 max-w-full items-center gap-1.5 text-[#F3F1EC]",
+              compact ? "text-[11px]" : "text-xs"
+            )
+          : cn(
+              "inline-flex min-w-0 max-w-full items-center rounded-full border border-[rgba(232,236,244,0.1)] bg-[#1B202A]/85 text-[#F3F1EC]",
+              compact ? "gap-1.5 px-2 py-0.5 text-[11px]" : "gap-2 px-2.5 py-1 text-xs"
+            ),
         className
       )}
     >

@@ -41,6 +41,12 @@ export const panelClass =
 const thClass =
   "font-data whitespace-nowrap px-2.5 py-2.5 text-left text-[10px] font-medium uppercase tracking-[0.16em] text-[#8891A3]";
 const tdClass = "px-2.5 py-3 align-middle";
+const stickyThClass =
+  "sticky left-0 z-20 bg-[#181D26] shadow-[inset_-1px_0_0_rgba(232,236,244,0.1)]";
+const stickyTdClass =
+  "sticky left-0 z-10 bg-[#151921] group-hover:bg-[#191E27] shadow-[inset_-1px_0_0_rgba(232,236,244,0.08)]";
+const stickyTdSelectedClass =
+  "sticky left-0 z-10 bg-[#22201C] group-hover:bg-[#27241E] shadow-[inset_2px_0_0_#E6B85C,inset_-1px_0_0_rgba(232,236,244,0.1)]";
 const externalLinkClass =
   "inline-flex shrink-0 items-center gap-1 rounded text-[#8CE6DD] underline decoration-[#4FD1C5]/35 underline-offset-2 transition-colors hover:text-[#4FD1C5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4FD1C5]";
 
@@ -232,7 +238,7 @@ export function LiveChainPricingTable({
     <TableShell minWidth="min-w-[680px]">
       <thead className="border-b border-[rgba(232,236,244,0.08)] bg-[#1B202A]/50">
         <tr>
-          <th className={thClass}>Chain</th>
+          <th className={cn(thClass, stickyThClass)}>Chain</th>
           <th className={cn(thClass, "text-right")} title="Current total request fee (Pyth DAO + provider)">Cost / req</th>
           <th className={cn(thClass, "text-right")} title="Current on-chain Pyth DAO fee per request">Pyth DAO fee</th>
           <th className={cn(thClass, "text-right")} title="Current default provider fee per request">Provider fee</th>
@@ -258,17 +264,18 @@ export function LiveChainPricingTable({
                 onClick={() => toggle(row.chainId)}
                 onKeyDown={(e) => onKey(e, row.chainId)}
                 className={cn(
-                  "cursor-pointer transition-colors hover:bg-[#1B202A]/70 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#E6B85C]",
-                  selected && "bg-[#E6B85C]/8 shadow-[inset_2px_0_0_#E6B85C]",
+                  "group cursor-pointer transition-colors hover:bg-[#191E27] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#E6B85C]",
+                  selected && "bg-[#22201C] hover:bg-[#27241E] shadow-[inset_2px_0_0_#E6B85C]",
                 )}
               >
-                <td className={tdClass}>
+                <td className={cn(tdClass, selected ? stickyTdSelectedClass : stickyTdClass)}>
                   <div className="flex flex-wrap items-center gap-2">
                     <ChainBadge
                       chainId={row.chainId}
                       name={row.name}
                       nativeSymbol={row.nativeSymbol}
                       compact
+                      variant="plain"
                     />
                     {isCheapest ? <Pill tone="teal">Lowest fee</Pill> : null}
                   </div>
@@ -360,49 +367,50 @@ export function ChainBreakdownTable({
       toggle(chainId);
     }
   };
-  const winSub = windowLabel ? (
-    <span className="mt-0.5 block text-[9px] font-normal normal-case tracking-[0.06em] text-[#8891A3]">
-      {windowLabel}
-    </span>
-  ) : null;
-
   return (
     <TableShell minWidth="min-w-[860px]">
       <thead className="border-b border-[rgba(232,236,244,0.08)] bg-[#1B202A]/50">
         <tr>
-          <th className={thClass}>Chain</th>
+          <th rowSpan={2} className={cn(thClass, stickyThClass, "align-bottom")}>
+            Chain
+          </th>
+          <th
+            colSpan={2}
+            className="font-data border-b border-[#4FD1C5]/25 px-2.5 py-1.5 text-left text-[9.5px] font-medium uppercase tracking-[0.16em] text-[#8CE6DD]"
+          >
+            Live / Lifetime
+          </th>
+          <th
+            colSpan={6}
+            className="font-data border-b border-[#E6B85C]/30 border-l-2 border-l-[rgba(232,236,244,0.16)] px-2.5 py-1.5 text-left text-[9.5px] font-medium uppercase tracking-[0.16em] text-[#F5D58E]"
+          >
+            {windowLabel ? `Window: ${windowLabel}` : "Selected window"}
+          </th>
+          <th
+            colSpan={2}
+            className="font-data border-b border-[rgba(232,236,244,0.08)] border-l border-l-[rgba(232,236,244,0.1)] px-2.5 py-1.5 text-left text-[9.5px] font-medium uppercase tracking-[0.16em] text-[#8891A3]"
+          >
+            Sync
+          </th>
+        </tr>
+        <tr>
           <th className={thClass}>Status</th>
           <th className={cn(thClass, "text-right")} title="Live cumulative on-chain provider sequence number">
             All-time
-            <span className="mt-0.5 block text-[9px] font-normal normal-case tracking-[0.06em] text-[#8891A3]">
-              lifetime
-            </span>
           </th>
-          <th className={cn(thClass, "border-l border-[rgba(232,236,244,0.08)] text-right")}>
+          <th className={cn(thClass, "border-l-2 border-[rgba(232,236,244,0.16)] text-right")}>
             Tracked
-            {winSub}
           </th>
-          <th className={thClass}>
-            Share
-            {winSub}
-          </th>
-          <th className={thClass}>
-            V1 / V2 / V3+
-            {winSub}
-          </th>
+          <th className={thClass}>Share</th>
+          <th className={thClass}>V1 / V2 / V3+</th>
           <th className={cn(thClass, "text-right")} title="Successful callbacks over revealed requests">
             Callback success
-            {winSub}
           </th>
           <th className={cn(thClass, "text-right")} title="Total fees paid / Pyth DAO revenue">
             Fees / DAO
-            {winSub}
           </th>
-          <th className={cn(thClass, "text-right")}>
-            Latency
-            {winSub}
-          </th>
-          <th className={thClass}>Synced</th>
+          <th className={cn(thClass, "text-right")}>Latency</th>
+          <th className={cn(thClass, "border-l border-[rgba(232,236,244,0.1)]")}>Synced</th>
           <th className={cn(thClass, "relative")}>
             <span className="sr-only">Explorer</span>
           </th>
@@ -443,12 +451,12 @@ export function ChainBreakdownTable({
                 onClick={() => toggle(row.chainId)}
                 onKeyDown={(e) => onKey(e, row.chainId)}
                 className={cn(
-                  "cursor-pointer transition-colors hover:bg-[#1B202A]/70 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#E6B85C]",
-                  selected && "bg-[#E6B85C]/8 shadow-[inset_2px_0_0_#E6B85C]",
+                  "group cursor-pointer transition-colors hover:bg-[#191E27] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#E6B85C]",
+                  selected && "bg-[#22201C] hover:bg-[#27241E] shadow-[inset_2px_0_0_#E6B85C]",
                 )}
               >
-                <td className={tdClass}>
-                  <ChainBadge chainId={row.chainId} name={row.name} nativeSymbol={row.nativeSymbol} compact />
+                <td className={cn(tdClass, selected ? stickyTdSelectedClass : stickyTdClass)}>
+                  <ChainBadge chainId={row.chainId} name={row.name} nativeSymbol={row.nativeSymbol} compact variant="plain" />
                 </td>
                 <td className={tdClass}>
                   <div className="flex flex-wrap items-center gap-1">
@@ -468,7 +476,7 @@ export function ChainBreakdownTable({
                 <td className={cn(tdClass, "font-data text-right tabular-nums text-[#F3F1EC]")}>
                   {fmtInt(row.onChainSequenceNumber)}
                 </td>
-                <td className={cn(tdClass, "border-l border-[rgba(232,236,244,0.08)] font-data text-right tabular-nums text-[#F3F1EC]")}>
+                <td className={cn(tdClass, "border-l-2 border-[rgba(232,236,244,0.16)] font-data text-right tabular-nums text-[#F3F1EC]")}>
                   {fmtInt(m.requests)}
                 </td>
                 <td className={tdClass}>
@@ -513,7 +521,7 @@ export function ChainBreakdownTable({
                   ) : null}
                 </td>
                 <td
-                  className={cn(tdClass, "font-data whitespace-nowrap text-[11px] text-[#A6ADBC]")}
+                  className={cn(tdClass, "border-l border-[rgba(232,236,244,0.1)] font-data whitespace-nowrap text-[11px] text-[#A6ADBC]")}
                   title={syncedTitle || undefined}
                 >
                   {row.lastError ? <span className="text-[#FDA4AF]">error · </span> : null}
@@ -757,7 +765,7 @@ export function TopConsumersTable({
                     {rank}
                   </td>
                   <td className={tdClass}>
-                    <ChainBadge chainId={c.chainId} name={c.chainName} nativeSymbol={c.nativeSymbol} compact />
+                    <ChainBadge chainId={c.chainId} name={c.chainName} nativeSymbol={c.nativeSymbol} compact variant="plain" />
                   </td>
                   <td className={tdClass}>
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -886,6 +894,8 @@ const TAPE_FILTERS = [
   { value: "unfulfilled", label: "Unfulfilled" },
 ] as const;
 
+const DEFAULT_TAPE_SHOWN = 12;
+
 export function LiveRequestTape({
   items,
   loading,
@@ -893,6 +903,8 @@ export function LiveRequestTape({
   onFilterChange,
   lean,
   nowMs,
+  selectedChainName = null,
+  onClearChain,
   selectedConsumer = null,
   selectedConsumerChainName = null,
   onClearConsumer,
@@ -903,10 +915,19 @@ export function LiveRequestTape({
   onFilterChange: (value: EntropyTapeStatusFilter) => void;
   lean: boolean;
   nowMs: number;
+  selectedChainName?: string | null;
+  onClearChain?: () => void;
   selectedConsumer?: { address: string; chainId: number } | null;
   selectedConsumerChainName?: string | null;
   onClearConsumer?: () => void;
 }) {
+  const [showAll, setShowAll] = useState(false);
+  const visibleItems =
+    items && items.length > DEFAULT_TAPE_SHOWN && !showAll
+      ? items.slice(0, DEFAULT_TAPE_SHOWN)
+      : items;
+  const canToggleAll = items !== undefined && items.length > DEFAULT_TAPE_SHOWN;
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -917,17 +938,47 @@ export function LiveRequestTape({
             options={TAPE_FILTERS}
             onChange={onFilterChange}
           />
+          {selectedChainName ? (
+            onClearChain ? (
+              <button
+                type="button"
+                onClick={onClearChain}
+                title={`Filtering live tape to ${selectedChainName} — click to clear`}
+                className="font-data inline-flex items-center gap-1.5 rounded-full border border-[#E6B85C]/40 bg-[#E6B85C]/12 px-2.5 py-1 text-[11px] text-[#F5D58E] transition-colors hover:bg-[#E6B85C]/20"
+              >
+                Chain: {selectedChainName}
+                <X className="h-3 w-3" aria-hidden />
+              </button>
+            ) : (
+              <span
+                title={`Filtering live tape to ${selectedChainName}`}
+                className="font-data inline-flex items-center gap-1.5 rounded-full border border-[#E6B85C]/40 bg-[#E6B85C]/12 px-2.5 py-1 text-[11px] text-[#F5D58E]"
+              >
+                Chain: {selectedChainName}
+              </span>
+            )
+          ) : null}
           {selectedConsumer ? (
-            <button
-              type="button"
-              onClick={onClearConsumer}
-              title={`Filtering live tape to ${selectedConsumerChainName ? `${selectedConsumerChainName} · ` : ""}${selectedConsumer.address} — click to clear`}
-              className="font-data inline-flex items-center gap-1.5 rounded-full border border-[#E6B85C]/40 bg-[#E6B85C]/12 px-2.5 py-1 text-[11px] text-[#F5D58E] transition-colors hover:bg-[#E6B85C]/20"
-            >
-              Consumer: {selectedConsumerChainName ? `${selectedConsumerChainName} · ` : ""}
-              {shortHex(selectedConsumer.address)}
-              <X className="h-3 w-3" aria-hidden />
-            </button>
+            onClearConsumer ? (
+              <button
+                type="button"
+                onClick={onClearConsumer}
+                title={`Filtering live tape to ${selectedConsumerChainName ? `${selectedConsumerChainName} · ` : ""}${selectedConsumer.address} — click to clear`}
+                className="font-data inline-flex items-center gap-1.5 rounded-full border border-[#E6B85C]/40 bg-[#E6B85C]/12 px-2.5 py-1 text-[11px] text-[#F5D58E] transition-colors hover:bg-[#E6B85C]/20"
+              >
+                Consumer: {selectedConsumerChainName ? `${selectedConsumerChainName} · ` : ""}
+                {shortHex(selectedConsumer.address)}
+                <X className="h-3 w-3" aria-hidden />
+              </button>
+            ) : (
+              <span
+                title={`Filtering live tape to ${selectedConsumerChainName ? `${selectedConsumerChainName} · ` : ""}${selectedConsumer.address}`}
+                className="font-data inline-flex items-center gap-1.5 rounded-full border border-[#E6B85C]/40 bg-[#E6B85C]/12 px-2.5 py-1 text-[11px] text-[#F5D58E]"
+              >
+                Consumer: {selectedConsumerChainName ? `${selectedConsumerChainName} · ` : ""}
+                {shortHex(selectedConsumer.address)}
+              </span>
+            )
           ) : null}
         </div>
         {lean ? (
@@ -944,8 +995,8 @@ export function LiveRequestTape({
       <TableShell minWidth="min-w-[860px]">
         <thead className="border-b border-[rgba(232,236,244,0.08)] bg-[#1B202A]/50">
           <tr>
+            <th className={cn(thClass, stickyThClass)}>Chain</th>
             <th className={thClass}>Time</th>
-            <th className={thClass}>Chain</th>
             <th className={thClass}>Status</th>
             <th className={thClass}>Ver</th>
             <th className={thClass}>Sequence</th>
@@ -964,12 +1015,12 @@ export function LiveRequestTape({
                 </td>
               </tr>
             ))
-          ) : !items || items.length === 0 ? (
+          ) : !visibleItems || visibleItems.length === 0 ? (
             <EmptyRow colSpan={9}>
               No requests match this filter yet. New requests appear here live as each sync tick lands.
             </EmptyRow>
           ) : (
-            items.map((req) => {
+            visibleItems.map((req) => {
               const status = REQUEST_STATUS[req.status];
               const version = parseVersion(req.protocolVersion);
               const hasGasLimit =
@@ -995,12 +1046,12 @@ export function LiveRequestTape({
               const entropyHref = safeHttpUrl(req.entropyExplorerUrl);
 
               return (
-                <tr key={req.dedupKey} className="transition-colors hover:bg-[#1B202A]/50">
+                <tr key={req.dedupKey} className="group transition-colors hover:bg-[#191E27]">
+                  <td className={cn(tdClass, stickyTdClass)}>
+                    <ChainBadge chainId={req.chainId} name={req.chainName} nativeSymbol={req.nativeSymbol} compact variant="plain" />
+                  </td>
                   <td className={cn(tdClass, "font-data whitespace-nowrap text-[11px] text-[#A6ADBC]")} title={`${fmtUtcDateTime(req.requestTime)} UTC`}>
                     {fmtRelative(req.requestTime, nowMs)}
-                  </td>
-                  <td className={tdClass}>
-                    <ChainBadge chainId={req.chainId} name={req.chainName} nativeSymbol={req.nativeSymbol} compact />
                   </td>
                   <td className={tdClass}><Pill tone={status.tone}>{status.label}</Pill></td>
                   <td className={tdClass}>
@@ -1088,6 +1139,27 @@ export function LiveRequestTape({
           )}
         </tbody>
       </TableShell>
+
+      {canToggleAll || (items && items.length >= 50) ? (
+        <div className="flex flex-col items-center gap-1.5">
+          {canToggleAll ? (
+            <button
+              type="button"
+              onClick={() => setShowAll((prev) => !prev)}
+              className="font-data inline-flex items-center gap-1.5 rounded-lg border border-[rgba(232,236,244,0.12)] bg-[#151921] px-3.5 py-1.5 text-xs text-[#A6ADBC] transition-colors hover:border-[#E6B85C]/40 hover:text-[#F5D58E]"
+            >
+              {showAll
+                ? `Show latest ${DEFAULT_TAPE_SHOWN}`
+                : `Show all ${items.length} requests`}
+            </button>
+          ) : null}
+          {items && visibleItems && items.length >= 50 ? (
+            <p className="font-data text-[11px] text-[#8891A3]">
+              Showing {visibleItems.length} of {items.length} recent requests (latest 50 cap)
+            </p>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

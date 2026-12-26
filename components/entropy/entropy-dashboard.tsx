@@ -677,45 +677,10 @@ function EntropyDashboardInner({
 
   return (
     <div className="min-w-0 max-w-full space-y-8 overflow-x-clip">
-      <div className="space-y-5">
+      {/* Top fixed / lifetime zone (above the sticky bar) */}
+      <div className="space-y-4">
         {masthead}
-        <LifetimeChainScaleStrip
-          rows={rows}
-          selectedChainId={activeChainId}
-          onSelectChain={handleSelectChain}
-        />
-      </div>
-
-      {/* Controls bar */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-3">
-        <GrowthSegmentedControl
-          label="Time window"
-          value={windowSel}
-          options={WINDOW_OPTIONS}
-          onChange={setWindowSel}
-        />
-        <label className="flex items-center gap-2 text-xs text-[#A6ADBC]">
-          <span className="font-data text-[10px] uppercase tracking-[0.16em] text-[#8891A3]">Chain</span>
-          <select
-            aria-label="Filter by chain"
-            value={activeChainId === null ? "" : String(activeChainId)}
-            onChange={(e) => handleSelectChain(e.target.value === "" ? null : Number(e.target.value))}
-            className={`${growthSelectClassName} max-w-[11rem] sm:max-w-none`}
-          >
-            <option value="">All Chains</option>
-            {sortedByName.map((r) => (
-              <option key={r.chainId} value={r.chainId}>
-                {r.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {selectedRow ? (
-          <button type="button" onClick={() => handleSelectChain(null)} className={growthActionClassName}>
-            <X className="h-3.5 w-3.5" aria-hidden /> Clear filter
-          </button>
-        ) : null}
-        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+        <div className="flex flex-wrap items-center gap-2">
           {trackedSince !== null ? (
             <Pill tone="slate" title="Indexing is live-forward only; earlier requests are not backfilled">
               <Clock className="h-2.5 w-2.5" aria-hidden /> Tracked since {fmtUtcDate(trackedSince)}
@@ -772,237 +737,333 @@ function EntropyDashboardInner({
             </a>
           ) : null}
         </div>
+        <LifetimeChainScaleStrip
+          rows={rows}
+          selectedChainId={activeChainId}
+          onSelectChain={handleSelectChain}
+        />
       </div>
 
-      {/* Compact single-line status strip when paused with cached snapshot */}
-      {initVariant === "paused" ? (
-        <div
-          role="status"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[rgba(232,236,244,0.1)] bg-[#151921]/80 px-4 py-2 text-xs text-[#A6ADBC]"
-        >
-          <span className="inline-flex items-center gap-2">
-            <PauseCircle className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]" aria-hidden />
-            Live indexing is paused — showing last indexed snapshot
-          </span>
-          <span className="font-data text-[11px] tabular-nums text-[#8891A3]">
-            {activeChainCount} active · {rows.length} configured chains
+      {/* Windowed analytics zone (sticky bar naturally unsticks past section 04) */}
+      <div className="space-y-8">
+        {/* Compact sticky controls bar */}
+        <div className="sticky top-2 z-20 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-[rgba(232,236,244,0.1)] bg-[#101318]/92 px-3.5 py-2.5 shadow-[0_12px_30px_rgba(4,6,10,0.45)] backdrop-blur-md">
+          <GrowthSegmentedControl
+            label="Time window"
+            value={windowSel}
+            options={WINDOW_OPTIONS}
+            onChange={setWindowSel}
+          />
+          <label className="flex items-center gap-2 text-xs text-[#A6ADBC]">
+            <span className="font-data text-[10px] uppercase tracking-[0.16em] text-[#8891A3]">Chain</span>
+            <select
+              aria-label="Filter by chain"
+              value={activeChainId === null ? "" : String(activeChainId)}
+              onChange={(e) => handleSelectChain(e.target.value === "" ? null : Number(e.target.value))}
+              className={`${growthSelectClassName} max-w-[11rem] sm:max-w-none`}
+            >
+              <option value="">All Chains</option>
+              {sortedByName.map((r) => (
+                <option key={r.chainId} value={r.chainId}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {selectedRow ? (
+            <button type="button" onClick={() => handleSelectChain(null)} className={growthActionClassName}>
+              <X className="h-3.5 w-3.5" aria-hidden /> Clear filter
+            </button>
+          ) : null}
+          <span className="font-data hidden text-[10px] uppercase tracking-[0.14em] text-[#8891A3] md:ml-auto md:inline-block">
+            Applies to sections 01–04
           </span>
         </div>
-      ) : initVariant === "no-chains" ? (
-        <InitializingCard variant="no-chains" rows={rows} />
-      ) : null}
 
-      {/* Slim conditional alert strip for proxy upgrades, sequence gaps, or sync errors */}
-      {incidentRows.length > 0 ? (
-        <a
-          href="#entropy-methodology"
-          onClick={openMethodology}
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E6B85C]/30 bg-[#E6B85C]/8 px-4 py-2 text-xs text-[#F5D58E] transition-colors hover:bg-[#E6B85C]/12 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E6B85C]"
-        >
-          <span className="inline-flex items-center gap-2">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#E6B85C]" aria-hidden />
-            {incidentRows
-              .map((r) => `${r.name}: ${describeRowNotice(r)}`)
-              .join(" · ")}
-          </span>
-          <span className="font-data text-[11px] underline decoration-[#E6B85C]/40 underline-offset-2">
-            Review details
-          </span>
-        </a>
-      ) : null}
+        {/* Compact single-line status strip when paused with cached snapshot */}
+        {initVariant === "paused" ? (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[rgba(232,236,244,0.1)] bg-[#151921]/80 px-4 py-2 text-xs text-[#A6ADBC]"
+          >
+            <span className="inline-flex items-center gap-2">
+              <PauseCircle className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]" aria-hidden />
+              Live indexing is paused — showing last indexed snapshot
+            </span>
+            <span className="font-data text-[11px] tabular-nums text-[#8891A3]">
+              {activeChainCount} active · {rows.length} configured chains
+            </span>
+          </div>
+        ) : null}
 
-      {/* Cross-Product DAO Value Strip */}
-      {showDaoValueStrip ? (
-        <section
-          aria-label="DAO value and live pricing summary"
-          className="rounded-2xl border border-[#E6B85C]/20 bg-gradient-to-r from-[#151921] via-[#171C26] to-[#151921] px-4 py-3 sm:px-5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 text-xs leading-relaxed text-[#A6ADBC]">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-              <span className="font-data inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.18em] text-[#F5D58E]">
-                <Sparkles className="h-3.5 w-3.5 text-[#E6B85C]" aria-hidden />
-                DAO Value
-              </span>
-              {totalAccruedDaoUsd !== null ? (
-                <span>
-                  Unwithdrawn DAO ({selectedRow ? selectedRow.name : "all chains"}, cumulative){" "}
-                  <span className="font-data tabular-nums text-[#F5D58E]">
-                    {fmtUsd(totalAccruedDaoUsd)}
-                  </span>
-                </span>
-              ) : null}
-              {equivalentPyth !== null ? (
-                <Link
-                  href="/reserve"
-                  className="inline-flex items-center gap-1 transition-colors hover:text-[#F3F1EC]"
-                  title={`Estimated from cumulative unwithdrawn on-chain DAO fees (${selectedRow ? selectedRow.name : "all chains"}) at current PYTH price`}
-                >
-                  Est.{" "}
-                  <span className="font-data tabular-nums text-[#8CE6DD]">
-                    ~{fmtCompact(equivalentPyth)} PYTH
-                  </span>{" "}
-                  buyback power
-                  <ArrowUpRight className="h-3 w-3 text-[#4FD1C5]" aria-hidden />
-                </Link>
-              ) : null}
-              {cheapestActiveChain ? (
-                <a
-                  href="#entropy-pricing"
-                  className="inline-flex items-center gap-1 transition-colors hover:text-[#F3F1EC]"
-                >
-                  Lowest fee{selectedRow ? " (all chains)" : ""}:{" "}
-                  <strong className="font-medium text-[#F3F1EC]">
-                    {cheapestActiveChain.name}
-                  </strong>{" "}
-                  <span className="font-data tabular-nums text-[#8CE6DD]">
-                    {fmtUsd(cheapestActiveChain.currentTotalFeeUsd!)}
-                  </span>
-                </a>
-              ) : null}
-            </div>
-            <div className="flex shrink-0 items-center gap-3 text-[11px]">
-              <Link
-                href="/revenue"
-                title={
-                  daoContext?.latestReportMonthlyDaoUsd != null
-                    ? `Latest report monthly DAO revenue (all chains): ${fmtUsd(daoContext.latestReportMonthlyDaoUsd)}`
-                    : "All-chains Pyth DAO revenue report"
-                }
-                className="inline-flex items-center gap-0.5 text-[#F5D58E] transition-colors hover:text-[#FFE099]"
-              >
-                Revenue
-                {daoContext?.latestReportPeriodLabel
-                  ? ` (${selectedRow ? `all chains · ${daoContext.latestReportPeriodLabel}` : daoContext.latestReportPeriodLabel})`
-                  : selectedRow
-                    ? " (all chains)"
-                    : ""}
-                <ArrowUpRight className="h-3 w-3" aria-hidden />
-              </Link>
-              <a
-                href="#entropy-pricing"
-                className="inline-flex items-center gap-0.5 text-[#8CE6DD] transition-colors hover:text-[#4FD1C5]"
-              >
-                Live pricing
-              </a>
-            </div>
+        {/* Slim conditional alert strip for proxy upgrades, sequence gaps, or sync errors */}
+        {incidentRows.length > 0 ? (
+          <a
+            href="#entropy-methodology"
+            onClick={openMethodology}
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E6B85C]/30 bg-[#E6B85C]/8 px-4 py-2 text-xs text-[#F5D58E] transition-colors hover:bg-[#E6B85C]/12 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E6B85C]"
+          >
+            <span className="inline-flex items-center gap-2">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#E6B85C]" aria-hidden />
+              {incidentRows
+                .map((r) => `${r.name}: ${describeRowNotice(r)}`)
+                .join(" · ")}
+            </span>
+            <span className="font-data text-[11px] underline decoration-[#E6B85C]/40 underline-offset-2">
+              Review details
+            </span>
+          </a>
+        ) : null}
+
+        {/* Section 01: 4-card hero (selected window) */}
+        <section className="space-y-4" aria-label="Key metrics">
+          <SectionRule
+            index="01"
+            title={selectedRow ? `${selectedRow.name} overview` : "Network overview"}
+            description="All four cards reflect live-forward indexed activity for the selected window. Lifetime on-chain totals are shown above."
+            right={<Pill tone="brass">Window: {windowSel}</Pill>}
+          />
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <KpiCard
+              label={`Tracked requests (${windowSel})`}
+              tone="brass"
+              value={fmtInt(view.requests)}
+              sub={
+                view.requests === 0 ? (
+                  <div className="space-y-1">
+                    <div>No requests observed in this window yet</div>
+                    <VersionChips byVersion={view.byVersion} />
+                  </div>
+                ) : (
+                  <VersionChips byVersion={view.byVersion} />
+                )
+              }
+              title={`Live-forward indexed requests observed during the selected ${windowSel} window`}
+            />
+            <KpiCard
+              label={`Callback success (${windowSel})`}
+              tone={
+                rates.callbackSuccessRate !== null && rates.callbackSuccessRate < 0.95
+                  ? "rose"
+                  : "teal"
+              }
+              value={fmtPct(rates.callbackSuccessRate)}
+              sub={
+                <>
+                  Fulfilled {fmtPct(settledFulfillmentRate)} ·{" "}
+                  {fmtLatency(view.avgLatencySeconds)}
+                  {gasLabel ? ` · ${gasLabel}` : ""}
+                </>
+              }
+              title={`Callback success rate across revealed requests in the selected ${windowSel} window`}
+            />
+            <KpiCard
+              label={`Fees & DAO revenue (${windowSel})`}
+              tone="brass"
+              value={fmtUsd(view.totalFeesUsd)}
+              sub={
+                <div className="space-y-0.5">
+                  <div className="text-[#F5D58E]">
+                    DAO {fmtUsd(view.daoRevenueUsd)}
+                  </div>
+                  <div>
+                    {daoShare !== null ? `${fmtPct(daoShare)} take-rate` : "— take-rate"}
+                    {" · "}
+                    {hasReliableRunRate
+                      ? `${fmtUsd(daoAnnualizedUsd)}/yr`
+                      : "Early sample"}
+                    {feePer1kReqs !== null ? ` · ${fmtUsd(feePer1kReqs)}/1k` : ""}
+                  </div>
+                </div>
+              }
+            />
+            <KpiCard
+              label={
+                selectedRow
+                  ? `Active dApps (${windowSel})`
+                  : `Active chains · dApps (${windowSel})`
+              }
+              tone="teal"
+              title={consumersTitle}
+              value={
+                selectedRow
+                  ? consumersLabel
+                  : `${fmtInt(summary.totals.activeChains)} · ${consumersLabel}`
+              }
+              sub={
+                showInTop50Qualifier
+                  ? "in top 50 consumers"
+                  : topConsumerShare !== null
+                    ? `Top consumer: ${fmtPct(topConsumerShare)} of ${windowSel} reqs`
+                    : "Collecting baseline"
+              }
+            />
           </div>
         </section>
-      ) : null}
 
-      {/* Section 01: 4-card hero (selected window) */}
-      <section className="space-y-4" aria-label="Key metrics">
-        <SectionRule
-          index="01"
-          title={selectedRow ? `${selectedRow.name} overview` : "Network overview"}
-          description="All four cards reflect live-forward indexed activity for the selected window. Lifetime on-chain totals are shown above."
-        />
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <KpiCard
-            label={`Tracked requests (${windowSel})`}
-            tone="brass"
-            value={fmtInt(view.requests)}
-            sub={
-              view.requests === 0 ? (
-                <div className="space-y-1">
-                  <div>No requests observed in this window yet</div>
-                  <VersionChips byVersion={view.byVersion} />
-                </div>
-              ) : (
-                <VersionChips byVersion={view.byVersion} />
-              )
-            }
-            title={`Live-forward indexed requests observed during the selected ${windowSel} window`}
+        {/* Time series */}
+        <section className="space-y-4" aria-label="Activity over time">
+          <SectionRule
+            index="02"
+            title="Activity over time"
+            description="Requests, fees, and reveal latency per time bucket (UTC)."
+            right={<Pill tone="brass">Window: {windowSel}</Pill>}
           />
-          <KpiCard
-            label={`Callback success (${windowSel})`}
-            tone={
-              rates.callbackSuccessRate !== null && rates.callbackSuccessRate < 0.95
-                ? "rose"
-                : "teal"
-            }
-            value={fmtPct(rates.callbackSuccessRate)}
-            sub={
-              <>
-                Fulfilled {fmtPct(settledFulfillmentRate)} ·{" "}
-                {fmtLatency(view.avgLatencySeconds)}
-                {gasLabel ? ` · ${gasLabel}` : ""}
-              </>
-            }
-            title={`Callback success rate across revealed requests in the selected ${windowSel} window`}
-          />
-          <KpiCard
-            label={`Fees & DAO revenue (${windowSel})`}
-            tone="brass"
-            value={fmtUsd(view.totalFeesUsd)}
-            sub={
-              <div className="space-y-0.5">
-                <div className="text-[#F5D58E]">
-                  DAO {fmtUsd(view.daoRevenueUsd)}
-                </div>
-                <div>
-                  {daoShare !== null ? `${fmtPct(daoShare)} take-rate` : "— take-rate"}
-                  {" · "}
-                  {hasReliableRunRate
-                    ? `${fmtUsd(daoAnnualizedUsd)}/yr`
-                    : "Early sample"}
-                  {feePer1kReqs !== null ? ` · ${fmtUsd(feePer1kReqs)}/1k` : ""}
-                </div>
-              </div>
-            }
-          />
-          <KpiCard
-            label={selectedRow ? "Active dApps" : "Active chains · dApps"}
-            tone="teal"
-            title={consumersTitle}
-            value={
-              selectedRow
-                ? consumersLabel
-                : `${fmtInt(summary.totals.activeChains)} · ${consumersLabel}`
-            }
-            sub={
-              showInTop50Qualifier
-                ? "in top 50 consumers"
-                : topConsumerShare !== null
-                  ? `Top consumer: ${fmtPct(topConsumerShare)} of ${windowSel} reqs`
-                  : "Collecting baseline"
-            }
-          />
-        </div>
-      </section>
+          <div className={`${panelClass} space-y-5 p-4 sm:p-6`}>
+            <ChainShareAndVersionStrip
+              rows={rows}
+              byVersion={view.byVersion}
+              selectedChainId={activeChainId}
+              onSelectChain={handleSelectChain}
+            />
+            <EntropyTimeSeriesChart
+              series={summary.series}
+              chainId={activeChainId}
+              window={windowSel}
+            />
+          </div>
+        </section>
 
-      {/* Time series */}
-      <section className="space-y-4" aria-label="Activity over time">
-        <SectionRule
-          index="02"
-          title="Activity over time"
-          description="Requests, fees, and reveal latency per time bucket (UTC)."
-        />
-        <div className={`${panelClass} space-y-5 p-4 sm:p-6`}>
-          <ChainShareAndVersionStrip
+        {/* Per-chain breakdown */}
+        <section className="space-y-4" aria-label="Per-chain breakdown">
+          <SectionRule
+            index="03"
+            title="Chain breakdown"
+            description="Select a row to filter the whole dashboard to that chain; select it again to clear."
+            right={<Pill tone="slate">Fixed + Window: {windowSel}</Pill>}
+          />
+          <ChainBreakdownTable
             rows={rows}
-            byVersion={view.byVersion}
             selectedChainId={activeChainId}
-            onSelectChain={handleSelectChain}
+            onSelect={handleSelectChain}
+            nowMs={nowMs}
+            windowLabel={windowSel}
           />
-          <EntropyTimeSeriesChart
-            series={summary.series}
-            chainId={activeChainId}
-            window={windowSel}
-          />
-        </div>
-      </section>
+        </section>
 
-      {/* Live chain pricing & unwithdrawn fees */}
+        {/* Top consumers */}
+        <section className="space-y-4" aria-label="Top consumer dApps">
+          <SectionRule
+            index="04"
+            title="Top consumer dApps"
+            description={
+              noChainConsumersInGlobalTop50
+                ? "No consumers on this chain rank in the global top 50 for the selected window."
+                : filteredConsumerCount > 0
+                  ? `${fmtInt(filteredConsumerCount)} consumer dApps ranked by request count in the selected window.`
+                  : "Contracts requesting the most randomness in the selected window."
+            }
+            right={<Pill tone="brass">Window: {windowSel}</Pill>}
+          />
+          <TopConsumersTable
+            key={`${activeChainId ?? "all"}:${windowSel}`}
+            consumers={consumers}
+            nowMs={nowMs}
+            selectedConsumer={selectedConsumer}
+            onSelectConsumer={handleSelectConsumer}
+            totalWindowRequests={view.requests}
+            emptyMessage={
+              noChainConsumersInGlobalTop50
+                ? "No consumers on this chain rank in the global top 50 for this window."
+                : undefined
+            }
+          />
+        </section>
+      </div>
+
+      {/* Explicit visual zone divider band */}
+      <div
+        className="relative flex items-center gap-3 pt-2 sm:gap-4"
+        role="separator"
+        aria-label="Window-independent live on-chain sections below"
+      >
+        <div className="h-px min-w-3 flex-1 bg-gradient-to-r from-transparent via-[#4FD1C5]/35 to-[rgba(232,236,244,0.16)]" />
+        <span className="font-data inline-flex max-w-[calc(100%-2.5rem)] items-center justify-center gap-2 rounded-full border border-[#4FD1C5]/30 bg-[#151921] px-3.5 py-1 text-center text-[10px] uppercase leading-snug tracking-[0.16em] text-[#8CE6DD]">
+          <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#4FD1C5]" />
+          Live on-chain state &amp; rolling feed · ignores time window above
+        </span>
+        <div className="h-px min-w-3 flex-1 bg-gradient-to-l from-transparent via-[#4FD1C5]/35 to-[rgba(232,236,244,0.16)]" />
+      </div>
+
+      {/* Live on-chain reference zone (05–06): ignores time window */}
       <section
         id="entropy-pricing"
-        className="scroll-mt-20 space-y-4"
+        className="scroll-mt-24 space-y-4"
         aria-label="Live chain pricing and unwithdrawn fees"
       >
         <SectionRule
-          index="03"
+          index="05"
           title="Live chain pricing & unwithdrawn fees"
           description="Current on-chain request fees and unwithdrawn Pyth DAO balances across active chains, sorted lowest cost first."
+          right={<Pill tone="teal">Live snapshot · ignores window</Pill>}
         />
+        {showDaoValueStrip ? (
+          <section
+            aria-label="DAO value and live pricing summary"
+            className="rounded-2xl border border-[#E6B85C]/20 bg-gradient-to-r from-[#151921] via-[#171C26] to-[#151921] px-4 py-3 sm:px-5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 text-xs leading-relaxed text-[#A6ADBC]">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                <span className="font-data inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.18em] text-[#F5D58E]">
+                  <Sparkles className="h-3.5 w-3.5 text-[#E6B85C]" aria-hidden />
+                  DAO Value
+                </span>
+                {totalAccruedDaoUsd !== null ? (
+                  <span>
+                    Unwithdrawn DAO ({selectedRow ? selectedRow.name : "all chains"}, cumulative){" "}
+                    <span className="font-data tabular-nums text-[#F5D58E]">
+                      {fmtUsd(totalAccruedDaoUsd)}
+                    </span>
+                  </span>
+                ) : null}
+                {equivalentPyth !== null ? (
+                  <Link
+                    href="/reserve"
+                    className="inline-flex items-center gap-1 transition-colors hover:text-[#F3F1EC]"
+                    title={`Estimated from cumulative unwithdrawn on-chain DAO fees (${selectedRow ? selectedRow.name : "all chains"}) at current PYTH price`}
+                  >
+                    Est.{" "}
+                    <span className="font-data tabular-nums text-[#8CE6DD]">
+                      ~{fmtCompact(equivalentPyth)} PYTH
+                    </span>{" "}
+                    buyback power
+                    <ArrowUpRight className="h-3 w-3 text-[#4FD1C5]" aria-hidden />
+                  </Link>
+                ) : null}
+                {cheapestActiveChain ? (
+                  <span className="inline-flex items-center gap-1">
+                    Lowest fee{selectedRow ? " (all chains)" : ""}:{" "}
+                    <strong className="font-medium text-[#F3F1EC]">
+                      {cheapestActiveChain.name}
+                    </strong>{" "}
+                    <span className="font-data tabular-nums text-[#8CE6DD]">
+                      {fmtUsd(cheapestActiveChain.currentTotalFeeUsd!)}
+                    </span>
+                  </span>
+                ) : null}
+              </div>
+              <div className="flex shrink-0 items-center gap-3 text-[11px]">
+                <Link
+                  href="/revenue"
+                  title={
+                    daoContext?.latestReportMonthlyDaoUsd != null
+                      ? `Latest report monthly DAO revenue (all chains): ${fmtUsd(daoContext.latestReportMonthlyDaoUsd)}`
+                      : "All-chains Pyth DAO revenue report"
+                  }
+                  className="inline-flex items-center gap-0.5 text-[#F5D58E] transition-colors hover:text-[#FFE099]"
+                >
+                  Revenue
+                  {daoContext?.latestReportPeriodLabel
+                    ? ` (${selectedRow ? `all chains · ${daoContext.latestReportPeriodLabel}` : daoContext.latestReportPeriodLabel})`
+                    : selectedRow
+                      ? " (all chains)"
+                      : ""}
+                  <ArrowUpRight className="h-3 w-3" aria-hidden />
+                </Link>
+              </div>
+            </div>
+          </section>
+        ) : null}
         <LiveChainPricingTable
           rows={rows}
           selectedChainId={activeChainId}
@@ -1010,62 +1071,20 @@ function EntropyDashboardInner({
         />
       </section>
 
-      {/* Per-chain breakdown */}
-      <section className="space-y-4" aria-label="Per-chain breakdown">
-        <SectionRule
-          index="04"
-          title="Chain breakdown"
-          description="Select a row to filter the whole dashboard to that chain; select it again to clear."
-        />
-        <ChainBreakdownTable
-          rows={rows}
-          selectedChainId={activeChainId}
-          onSelect={handleSelectChain}
-          nowMs={nowMs}
-          windowLabel={windowSel}
-        />
-      </section>
-
-      {/* Top consumers */}
-      <section className="space-y-4" aria-label="Top consumer dApps">
-        <SectionRule
-          index="05"
-          title="Top consumer dApps"
-          description={
-            noChainConsumersInGlobalTop50
-              ? "No consumers on this chain rank in the global top 50 for the selected window."
-              : filteredConsumerCount > 0
-                ? `${fmtInt(filteredConsumerCount)} consumer dApps ranked by request count in the selected window.`
-                : "Contracts requesting the most randomness in the selected window."
-          }
-        />
-        <TopConsumersTable
-          key={`${activeChainId ?? "all"}:${windowSel}`}
-          consumers={consumers}
-          nowMs={nowMs}
-          selectedConsumer={selectedConsumer}
-          onSelectConsumer={handleSelectConsumer}
-          totalWindowRequests={view.requests}
-          emptyMessage={
-            noChainConsumersInGlobalTop50
-              ? "No consumers on this chain rank in the global top 50 for this window."
-              : undefined
-          }
-        />
-      </section>
-
       {/* Live request tape */}
       <section
         id="entropy-live-tape"
-        className="scroll-mt-20 space-y-4"
+        className="scroll-mt-24 space-y-4"
         aria-label="Live request tape"
       >
         <SectionRule
           index="06"
           title="Live request tape"
-          description="Most recent indexed requests, newest first. Updates live."
+          description="Independent of the time window above · rolling 3-day feed (latest 50 indexed requests, newest first)."
+          right={<Pill tone="teal">Rolling 3d TTL · ignores window</Pill>}
         />
         <LiveRequestTape
+          key={`${activeChainId ?? "all"}:${tapeFilter}:${selectedConsumer ? `${selectedConsumer.chainId}:${selectedConsumer.address}` : "none"}`}
           items={tape}
           loading={isTabVisible}
           filter={tapeFilter}
@@ -1075,6 +1094,8 @@ function EntropyDashboardInner({
           selectedConsumer={selectedConsumer}
           selectedConsumerChainName={selectedConsumerChainName}
           onClearConsumer={() => handleSelectConsumer(null)}
+          selectedChainName={selectedRow?.name ?? null}
+          onClearChain={() => handleSelectChain(null)}
         />
       </section>
 
