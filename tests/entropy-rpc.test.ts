@@ -646,6 +646,338 @@ describe("fetchLogsAdaptive", () => {
       expect(revertFetcher).toHaveBeenCalledTimes(1);
     }
   });
+
+  describe("cramped-chunk failover", () => {
+    const drpcUrl = "https://lb.drpc.org/ogrpc?network=arbitrum&dkey=test";
+    const pub1Url = "https://arb1.arbitrum.io/rpc";
+    const pub2Url = "https://arbitrum-one-rpc.publicnode.com";
+    const contract = "0x7698E925FfC29655576D0b361D75Af579e20AdAc";
+
+    const parseRange = (init?: RequestInit): [number, number] => {
+      const body = JSON.parse(String(init?.body)) as {
+        params: [{ fromBlock: string; toBlock: string }];
+      };
+      return [
+        parseInt(body.params[0].fromBlock, 16),
+        parseInt(body.params[0].toBlock, 16),
+      ];
+    };
+
+    const freePlanError = () =>
+      jsonResponse(
+        {
+          id: 1,
+          jsonrpc: "2.0",
+          error: {
+            code: 35,
+            message: "ranges over 100 blocks are not supported on free plan",
+          },
+        },
+        400,
+      );
+
+    it("(a) probes fallback at defaultChunkSize when dRPC halves down to minChunkSize", async () => {
+      const calls: Array<{ url: string; span: number }> = [];
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+        const [from, to] = parseRange(init);
+        const span = to - from + 1;
+        calls.push({ url: String(url), span });
+        if (String(url) === drpcUrl) {
+          return span > 100
+            ? freePlanError()
+            : jsonResponse({ jsonrpc: "2.0", id: 1, result: [sampleLog(from)] });
+        }
+        return jsonResponse({ jsonrpc: "2.0", id: 1, result: [sampleLog(from)] });
+      });
+
+      const res = await fetchLogsAdaptive({
+        address: [contract],
+        fromBlock: 1000,
+        toBlock: 4999, // 4000 blocks > 2000 default
+        endpoints: [drpcUrl, pub1Url],
+        defaultChunkSize: 2000,
+        minChunkSize: 100,
+        maxChunksPerTick: 10,
+        fetcher,
+        rpcOptions: { maxRetries: 3, baseDelayMs: 1 },
+      });
+
+      expect(res.reachedTarget).toBe(true);
+      expect(res.rpcUsed).toBe(pub1Url);
+      expect(res.chunksUsed).toBe(2);
+      expect(res.logs).toHaveLength(2);
+      // dRPC halves 2000->1000->500->250->125, then probes pub1 at 2000 (skipping 100 on dRPC)
+      expect(calls).toEqual([
+        { url: drpcUrl, span: 2000 },
+        { url: drpcUrl, span: 1000 },
+        { url: drpcUrl, span: 500 },
+        { url: drpcUrl, span: 250 },
+        { url: drpcUrl, span: 125 },
+        { url: pub1Url, span: 2000 },
+        { url: pub1Url, span: 2000 },
+      ]);
+    });
+
+    it("(b) probes fallback with maxRetries=0 and timeoutMs<=10_000 on 429/500/timeout, then reverts to cramped dRPC without re-probing", async () => {
+      const failureModes: Array<() => Promise<Response>> = [
+        async () => jsonResponse({ error: "rate limited" }, 429),
+        async () => jsonResponse({ error: "internal error" }, 500),
+        async () => {
+          throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+        },
+      ];
+
+      for (const failFallback of failureModes) {
+        const calls: Array<{ url: string; span: number }> = [];
+        const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+        try {
+          const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+            const [from, to] = parseRange(init);
+            const span = to - from + 1;
+            calls.push({ url: String(url), span });
+            if (String(url) === pub1Url) {
+              return failFallback();
+            }
+            return span > 100
+              ? freePlanError()
+              : jsonResponse({ jsonrpc: "2.0", id: 1, result: [sampleLog(from)] });
+          });
+
+          const res = await fetchLogsAdaptive({
+            address: [contract],
+            fromBlock: 1000,
+            toBlock: 3199, // 2200 blocks > 2000 default
+            endpoints: [drpcUrl, pub1Url],
+            defaultChunkSize: 2000,
+            minChunkSize: 100,
+            maxChunksPerTick: 5,
+            fetcher,
+            rpcOptions: { maxRetries: 3, baseDelayMs: 1, timeoutMs: 20_000 },
+          });
+
+          expect(res.rpcUsed).toBe(drpcUrl);
+          expect(res.chunksUsed).toBe(5);
+          expect(res.reachedTarget).toBe(false);
+          expect(res.lastScannedBlock).toBe(1499);
+
+          const pub1Calls = calls.filter((c) => c.url === pub1Url);
+          // Exactly one probe attempt (maxRetries: 0) and never re-probed after reverting.
+          expect(pub1Calls).toEqual([{ url: pub1Url, span: 2000 }]);
+
+          // Probe timeout capped at 10_000ms (index 5 = first call to pub1 after 5 dRPC halving calls).
+          expect(timeoutSpy.mock.calls[5][0]).toBe(10_000);
+          // Normal timeout restored after reverting to dRPC.
+          expect(timeoutSpy.mock.calls[6][0]).toBe(20_000);
+        } finally {
+          timeoutSpy.mockRestore();
+        }
+      }
+    });
+
+    it("(c) continues to fallback 2 at defaultChunkSize when fallback 1 hard-fails", async () => {
+      const calls: Array<{ url: string; span: number }> = [];
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+        const [from, to] = parseRange(init);
+        const span = to - from + 1;
+        calls.push({ url: String(url), span });
+        if (String(url) === drpcUrl) {
+          return span > 100
+            ? freePlanError()
+            : jsonResponse({ jsonrpc: "2.0", id: 1, result: [] });
+        }
+        if (String(url) === pub1Url) {
+          return jsonResponse({ error: "server error" }, 500);
+        }
+        return jsonResponse({ jsonrpc: "2.0", id: 1, result: [sampleLog(from)] });
+      });
+
+      const res = await fetchLogsAdaptive({
+        address: [contract],
+        fromBlock: 1000,
+        toBlock: 4999,
+        endpoints: [drpcUrl, pub1Url, pub2Url],
+        defaultChunkSize: 2000,
+        minChunkSize: 100,
+        maxChunksPerTick: 10,
+        fetcher,
+        rpcOptions: { maxRetries: 3, baseDelayMs: 1 },
+      });
+
+      expect(res.reachedTarget).toBe(true);
+      expect(res.rpcUsed).toBe(pub2Url);
+      expect(res.chunksUsed).toBe(2);
+      // pub1 probed once (maxRetries: 0), then pub2 succeeds for both 2000-block chunks.
+      expect(calls.filter((c) => c.url === pub1Url)).toEqual([
+        { url: pub1Url, span: 2000 },
+      ]);
+      expect(calls.filter((c) => c.url === pub2Url)).toEqual([
+        { url: pub2Url, span: 2000 },
+        { url: pub2Url, span: 2000 },
+      ]);
+    });
+
+    it("(d) reverts to primary dRPC when all endpoints are cramped down to minChunkSize", async () => {
+      const calls: Array<{ url: string; span: number }> = [];
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+        const [from, to] = parseRange(init);
+        const span = to - from + 1;
+        calls.push({ url: String(url), span });
+        return span > 100
+          ? freePlanError()
+          : jsonResponse({ jsonrpc: "2.0", id: 1, result: [sampleLog(from)] });
+      });
+
+      const res = await fetchLogsAdaptive({
+        address: [contract],
+        fromBlock: 1000,
+        toBlock: 3199, // 2200 blocks > 2000
+        endpoints: [drpcUrl, pub1Url],
+        defaultChunkSize: 2000,
+        minChunkSize: 100,
+        maxChunksPerTick: 3,
+        fetcher,
+        rpcOptions: { maxRetries: 0, baseDelayMs: 1 },
+      });
+
+      expect(res.rpcUsed).toBe(drpcUrl);
+      expect(res.chunksUsed).toBe(3);
+      expect(res.lastScannedBlock).toBe(1299);
+      // Neither endpoint wastes a 100-block call on pub1; reverts directly to dRPC at 100.
+      expect(calls).toEqual([
+        { url: drpcUrl, span: 2000 },
+        { url: drpcUrl, span: 1000 },
+        { url: drpcUrl, span: 500 },
+        { url: drpcUrl, span: 250 },
+        { url: drpcUrl, span: 125 },
+        { url: pub1Url, span: 2000 },
+        { url: pub1Url, span: 1000 },
+        { url: pub1Url, span: 500 },
+        { url: pub1Url, span: 250 },
+        { url: pub1Url, span: 125 },
+        { url: drpcUrl, span: 100 },
+        { url: drpcUrl, span: 100 },
+        { url: drpcUrl, span: 100 },
+      ]);
+    });
+
+    it("(e) throws cleanly without looping when fallback fails and reverted primary rejects minChunkSize", async () => {
+      for (const primaryMinFailure of [
+        () => jsonResponse({ error: "primary died" }, 502),
+        () => freePlanError(),
+      ]) {
+        const calls: Array<{ url: string; span: number }> = [];
+        const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+          const [from, to] = parseRange(init);
+          const span = to - from + 1;
+          calls.push({ url: String(url), span });
+          if (String(url) === pub1Url) {
+            return jsonResponse({ error: "fallback failed" }, 500);
+          }
+          return span > 100 ? freePlanError() : primaryMinFailure();
+        });
+
+        await expect(
+          fetchLogsAdaptive({
+            address: [contract],
+            fromBlock: 1000,
+            toBlock: 4999,
+            endpoints: [drpcUrl, pub1Url],
+            defaultChunkSize: 2000,
+            minChunkSize: 100,
+            maxChunksPerTick: 10,
+            fetcher,
+            rpcOptions: { maxRetries: 0, baseDelayMs: 1 },
+          }),
+        ).rejects.toBeInstanceOf(EvmRpcError);
+
+        // Must never loop back to pub1 after reverting to dRPC.
+        expect(calls).toEqual([
+          { url: drpcUrl, span: 2000 },
+          { url: drpcUrl, span: 1000 },
+          { url: drpcUrl, span: 500 },
+          { url: drpcUrl, span: 250 },
+          { url: drpcUrl, span: 125 },
+          { url: pub1Url, span: 2000 },
+          { url: drpcUrl, span: 100 },
+        ]);
+      }
+    });
+
+    it("(f) does not probe fallbacks when remaining blocks <= defaultChunkSize", async () => {
+      const calledUrls: string[] = [];
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+        calledUrls.push(String(url));
+        const [from, to] = parseRange(init);
+        const span = to - from + 1;
+        return span > 100
+          ? freePlanError()
+          : jsonResponse({ jsonrpc: "2.0", id: 1, result: [sampleLog(from)] });
+      });
+
+      const res = await fetchLogsAdaptive({
+        address: [contract],
+        fromBlock: 1000,
+        toBlock: 2999, // exactly 2000 blocks == defaultChunkSize
+        endpoints: [drpcUrl, pub1Url],
+        defaultChunkSize: 2000,
+        minChunkSize: 100,
+        maxChunksPerTick: 30,
+        fetcher,
+        rpcOptions: { maxRetries: 0, baseDelayMs: 1 },
+      });
+
+      expect(res.reachedTarget).toBe(true);
+      expect(res.rpcUsed).toBe(drpcUrl);
+      expect(res.chunksUsed).toBe(20);
+      expect(calledUrls).not.toContain(pub1Url);
+    });
+
+    it("(g) reverts to cramped dRPC at minChunkSize if fallback wins chunk 1 at defaultChunkSize then fails chunk 2", async () => {
+      const calls: Array<{ url: string; from: number; span: number }> = [];
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+        const [from, to] = parseRange(init);
+        const span = to - from + 1;
+        calls.push({ url: String(url), from, span });
+        if (String(url) === pub1Url) {
+          if (from === 1000) {
+            return jsonResponse({ jsonrpc: "2.0", id: 1, result: [sampleLog(1000)] });
+          }
+          return jsonResponse({ error: "fallback died on chunk 2" }, 500);
+        }
+        return span > 100
+          ? freePlanError()
+          : jsonResponse({ jsonrpc: "2.0", id: 1, result: [sampleLog(from)] });
+      });
+
+      const res = await fetchLogsAdaptive({
+        address: [contract],
+        fromBlock: 1000,
+        toBlock: 4999, // 2 chunks of 2000
+        endpoints: [drpcUrl, pub1Url],
+        defaultChunkSize: 2000,
+        minChunkSize: 100,
+        maxChunksPerTick: 30,
+        fetcher,
+        rpcOptions: { maxRetries: 1, baseDelayMs: 1 },
+      });
+
+      expect(res.reachedTarget).toBe(true);
+      expect(res.rpcUsed).toBe(drpcUrl);
+      expect(res.chunksUsed).toBe(21); // 1 chunk on pub1 (2000) + 20 chunks on dRPC (100 each)
+      expect(res.logs).toHaveLength(21);
+      // Chunk 2 on pub1 ran with normal rpcOptions (maxRetries: 1 => 2 attempts), confirming probeActive was cleared.
+      const pub1Chunk2Calls = calls.filter(
+        (c) => c.url === pub1Url && c.from === 3000,
+      );
+      expect(pub1Chunk2Calls).toHaveLength(2);
+      // Then reverted to dRPC at 100 for 3000..4999.
+      const drpcRecoveryCalls = calls.filter(
+        (c) => c.url === drpcUrl && c.from >= 3000,
+      );
+      expect(drpcRecoveryCalls).toHaveLength(20);
+      expect(drpcRecoveryCalls.every((c) => c.span === 100)).toBe(true);
+    });
+  });
 });
 
 describe("fetchEntropyPrices", () => {

@@ -97,6 +97,24 @@ export const CHAINS = [
     explorerName: "base",
   },
   {
+    chainId: 57073,
+    slug: "ink",
+    name: "Ink",
+    tier: 1,
+    contractAddresses: ["0xD458261E832415CFd3BAE5E416FdF3230ce6F134"],
+    finalityLagBlocks: 20,
+    defaultChunkSize: 2000,
+    publicRpcUrls: [
+      "https://rpc-qnd.inkonchain.com",
+      "https://rpc-gel.inkonchain.com",
+    ],
+    nativeSymbol: "ETH",
+    hermesPriceId:
+      "0xff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace",
+    llamaCoinId: "coingecko:ethereum",
+    explorerName: "kraken-ink",
+  },
+  {
     chainId: 42161,
     slug: "arbitrum",
     name: "Arbitrum One",
@@ -182,24 +200,6 @@ export const CHAINS = [
       "0xff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace",
     llamaCoinId: "coingecko:ethereum",
     explorerName: "op-mainnet",
-  },
-  {
-    chainId: 57073,
-    slug: "ink",
-    name: "Ink",
-    tier: 3,
-    contractAddresses: ["0xD458261E832415CFd3BAE5E416FdF3230ce6F134"],
-    finalityLagBlocks: 20,
-    defaultChunkSize: 2000,
-    publicRpcUrls: [
-      "https://rpc-qnd.inkonchain.com",
-      "https://rpc-gel.inkonchain.com",
-    ],
-    nativeSymbol: "ETH",
-    hermesPriceId:
-      "0xff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace",
-    llamaCoinId: "coingecko:ethereum",
-    explorerName: "kraken-ink",
   },
 ];
 

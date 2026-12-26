@@ -57,9 +57,9 @@ All three Entropy background crons (`syncEntropyChains` every 30 min, `pruneEntr
 Unlike `/activity` (webhook-driven for near-real-time swaps), `/entropy` uses scheduled batched polling to keep dRPC and Convex usage minimal.
 
 - **Chain polling tiers** (`syncEntropyChains` runs every 30 minutes and polls each chain when due):
-  - **Tier 1 (~30 min)**: ApeChain, Base, HyperEVM, Monad
+  - **Tier 1 (~30 min)**: ApeChain, Base, HyperEVM, Ink, Monad
   - **Tier 2 (~60 min)**: Arbitrum One, Berachain, Soneium, Sonic
-  - **Tier 3 (~120 min)**: Ink, Optimism
+  - **Tier 3 (~120 min)**: Optimism
 - **Summary cache refresh windows**:
   - **`24h`**: refreshes on every 30-minute tick that observes new activity (top consumers refresh roughly every **2 hours**, or alongside `7d`/`30d` rebuilds).
   - **`7d`**: refreshes every **~6 hours**.

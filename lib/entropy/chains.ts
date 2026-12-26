@@ -52,9 +52,10 @@ export const DEFAULT_ENTROPY_CHAINS: EntropyChainConfig[] = [
     defaultProvider: DEFAULT_ENTROPY_PROVIDER,
     finalityLagBlocks: 10,
     // Note: Monad public RPCs cap eth_getLogs at 100 blocks; dRPC key handles full 1,000-block chunks.
+    // 30 chunks/tick provides extra catch-up headroom if forced down to 100-block chunks.
     defaultChunkSize: 1000,
     minChunkSize: 100,
-    maxChunksPerTick: DEFAULT_MAX_CHUNKS_PER_TICK,
+    maxChunksPerTick: BASE_MAX_CHUNKS_PER_TICK,
     drpcSlug: "monad-mainnet",
     publicRpcUrls: [
       "https://rpc.monad.xyz",
@@ -121,6 +122,31 @@ export const DEFAULT_ENTROPY_CHAINS: EntropyChainConfig[] = [
     revealDelayBlocks: 1,
     entropyExplorerChainName: "base",
   },
+  {
+    chainId: 57073,
+    slug: "ink",
+    name: "Ink",
+    tier: 1,
+    contractAddresses: ["0xD458261E832415CFd3BAE5E416FdF3230ce6F134"],
+    defaultProvider: DEFAULT_ENTROPY_PROVIDER,
+    finalityLagBlocks: 20,
+    defaultChunkSize: 2000,
+    minChunkSize: 100,
+    maxChunksPerTick: DEFAULT_MAX_CHUNKS_PER_TICK,
+    drpcSlug: "ink",
+    publicRpcUrls: [
+      "https://rpc-qnd.inkonchain.com",
+      "https://rpc-gel.inkonchain.com",
+    ],
+    explorerBaseUrl: "https://explorer.inkonchain.com",
+    nativeSymbol: "ETH",
+    nativeDecimals: 18,
+    hermesPriceId:
+      "0xff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace",
+    llamaCoinId: "coingecko:ethereum",
+    revealDelayBlocks: 1,
+    entropyExplorerChainName: "kraken-ink",
+  },
 
   // Tier 2 (60m cadence)
   {
@@ -133,7 +159,7 @@ export const DEFAULT_ENTROPY_CHAINS: EntropyChainConfig[] = [
     finalityLagBlocks: 40,
     defaultChunkSize: 2000,
     minChunkSize: 100,
-    maxChunksPerTick: DEFAULT_MAX_CHUNKS_PER_TICK,
+    maxChunksPerTick: BASE_MAX_CHUNKS_PER_TICK,
     drpcSlug: "arbitrum",
     publicRpcUrls: [
       "https://arb1.arbitrum.io/rpc",
@@ -250,31 +276,6 @@ export const DEFAULT_ENTROPY_CHAINS: EntropyChainConfig[] = [
     llamaCoinId: "coingecko:ethereum",
     revealDelayBlocks: 2,
     entropyExplorerChainName: "op-mainnet",
-  },
-  {
-    chainId: 57073,
-    slug: "ink",
-    name: "Ink",
-    tier: 3,
-    contractAddresses: ["0xD458261E832415CFd3BAE5E416FdF3230ce6F134"],
-    defaultProvider: DEFAULT_ENTROPY_PROVIDER,
-    finalityLagBlocks: 20,
-    defaultChunkSize: 2000,
-    minChunkSize: 100,
-    maxChunksPerTick: DEFAULT_MAX_CHUNKS_PER_TICK,
-    drpcSlug: "ink",
-    publicRpcUrls: [
-      "https://rpc-qnd.inkonchain.com",
-      "https://rpc-gel.inkonchain.com",
-    ],
-    explorerBaseUrl: "https://explorer.inkonchain.com",
-    nativeSymbol: "ETH",
-    nativeDecimals: 18,
-    hermesPriceId:
-      "0xff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace",
-    llamaCoinId: "coingecko:ethereum",
-    revealDelayBlocks: 1,
-    entropyExplorerChainName: "kraken-ink",
   },
 ];
 

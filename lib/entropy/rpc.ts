@@ -137,6 +137,16 @@ function isRetryableJsonRpcError(error: unknown): boolean {
   );
 }
 
+function isTimeoutError(error: unknown): boolean {
+  if (error instanceof Error) {
+    if (error.name === "TimeoutError" || error.name === "AbortError") {
+      return true;
+    }
+    return /timed out|timeout|aborted/i.test(error.message);
+  }
+  return /timed out|timeout|aborted/i.test(String(error));
+}
+
 function isChunkLimitError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof EvmRpcError) {
@@ -421,6 +431,10 @@ export interface FetchLogsAdaptiveParams {
  * Adaptive eth_getLogs scanner:
  * - Tries endpoints in order (dRPC primary when configured, then public fallbacks).
  * - Halves chunk size down to `minChunkSize` on range/size/timeout/`-32602`/413 errors.
+ * - When an endpoint is cramped down to `minChunkSize` with more than `defaultChunkSize`
+ *   blocks remaining, probes later endpoints at `defaultChunkSize` (fast-fail with
+ *   `maxRetries: 0` and capped timeout) and reverts to the cramped endpoint at
+ *   `minChunkSize` (locked, no re-probing) if fallbacks fail or are also cramped.
  * - Honors `maxChunksPerTick` so Convex actions stay safely within runtime budgets.
  */
 export async function fetchLogsAdaptive(
@@ -452,13 +466,34 @@ export async function fetchLogsAdaptive(
     };
   }
 
+  const effectiveDefault = Math.max(minChunkSize, defaultChunkSize);
   const normalizedAddresses = address.map((a) => a.toLowerCase());
   const logs: EntropyRawLog[] = [];
   let cursor = fromBlock;
-  let chunkSize = Math.max(minChunkSize, defaultChunkSize);
+  let chunkSize = effectiveDefault;
   let chunksUsed = 0;
   let endpointIndex = 0;
+  let crampedFallbackIndex: number | null = null;
+  let probeActive = false;
+  let lockedToCramped = false;
   let rpcUsed = endpoints[0];
+
+  const advanceOrRevert = (): boolean => {
+    if (!lockedToCramped && endpointIndex + 1 < endpoints.length) {
+      endpointIndex += 1;
+      chunkSize = effectiveDefault;
+      probeActive = crampedFallbackIndex !== null;
+      return true;
+    }
+    if (crampedFallbackIndex !== null && !lockedToCramped) {
+      endpointIndex = crampedFallbackIndex;
+      chunkSize = minChunkSize;
+      probeActive = false;
+      lockedToCramped = true;
+      return true;
+    }
+    return false;
+  };
 
   while (cursor <= toBlock && chunksUsed < maxChunksPerTick) {
     const chunkEnd = Math.min(toBlock, cursor + chunkSize - 1);
@@ -475,6 +510,16 @@ export async function fetchLogsAdaptive(
     }
 
     const endpoint = endpoints[endpointIndex];
+    const callOptions = probeActive
+      ? {
+          ...rpcOptions,
+          maxRetries: 0,
+          timeoutMs: Math.min(
+            rpcOptions?.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+            10_000,
+          ),
+        }
+      : rpcOptions;
     let chunkSucceeded = false;
     let lastError: unknown;
 
@@ -488,7 +533,7 @@ export async function fetchLogsAdaptive(
           params: [filter],
         },
         fetcher,
-        rpcOptions,
+        callOptions,
       );
       if (!Array.isArray(result)) {
         throw new Error(
@@ -499,23 +544,44 @@ export async function fetchLogsAdaptive(
       rpcUsed = endpoint;
       logs.push(...result);
       cursor = chunkEnd + 1;
+      if (probeActive && chunkSize > minChunkSize) {
+        // Restore normal rpcOptions while keeping crampedFallbackIndex intact
+        // so a later hard failure on the fallback can still revert safely.
+        probeActive = false;
+      }
       chunkSucceeded = true;
     } catch (err) {
       lastError = err;
-      if (isChunkLimitError(err)) {
+      if (!(probeActive && isTimeoutError(err)) && isChunkLimitError(err)) {
         const actualSpan = chunkEnd - cursor + 1;
         const effectiveSize = Math.min(chunkSize, actualSpan);
         if (effectiveSize > minChunkSize) {
-          chunkSize = Math.max(minChunkSize, Math.floor(effectiveSize / 2));
+          const nextChunkSize = Math.max(
+            minChunkSize,
+            Math.floor(effectiveSize / 2),
+          );
+          if (
+            nextChunkSize <= minChunkSize &&
+            !lockedToCramped &&
+            effectiveDefault > minChunkSize &&
+            toBlock - cursor + 1 > effectiveDefault &&
+            endpoints.length > 1
+          ) {
+            if (crampedFallbackIndex === null) {
+              crampedFallbackIndex = endpointIndex;
+            }
+            if (advanceOrRevert()) {
+              continue;
+            }
+          }
+          chunkSize = nextChunkSize;
           continue;
         }
       }
     }
 
     if (!chunkSucceeded) {
-      if (endpointIndex + 1 < endpoints.length) {
-        endpointIndex += 1;
-        chunkSize = Math.max(minChunkSize, defaultChunkSize);
+      if (advanceOrRevert()) {
         continue;
       }
       throw lastError instanceof Error

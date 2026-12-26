@@ -175,16 +175,20 @@ describe("DEFAULT_ENTROPY_CHAINS registry", () => {
     ]);
   });
 
-  it("sets HyperEVM minChunkSize=50, maxChunksPerTick=40, Monad chunk=1000, and Base post-Denim 200ms settings", () => {
+  it("sets HyperEVM minChunkSize=50, maxChunksPerTick=40, Monad/Arbitrum maxChunksPerTick=30, Ink tier=1, and Base post-Denim 200ms settings", () => {
     const hyper = DEFAULT_ENTROPY_CHAINS.find((c) => c.slug === "hyperevm");
     const monad = DEFAULT_ENTROPY_CHAINS.find((c) => c.slug === "monad");
+    const arbitrum = DEFAULT_ENTROPY_CHAINS.find((c) => c.slug === "arbitrum");
+    const ink = DEFAULT_ENTROPY_CHAINS.find((c) => c.slug === "ink");
     const base = DEFAULT_ENTROPY_CHAINS.find((c) => c.slug === "base");
     expect(hyper?.defaultChunkSize).toBe(1000);
     expect(hyper?.minChunkSize).toBe(50);
     expect(hyper?.maxChunksPerTick).toBe(40);
     expect(monad?.defaultChunkSize).toBe(1000);
     expect(monad?.minChunkSize).toBe(100);
-    expect(monad?.maxChunksPerTick).toBe(15);
+    expect(monad?.maxChunksPerTick).toBe(30);
+    expect(arbitrum?.maxChunksPerTick).toBe(30);
+    expect(ink?.tier).toBe(1);
     expect(base?.finalityLagBlocks).toBe(50);
     expect(base?.defaultChunkSize).toBe(2000);
     expect(base?.minChunkSize).toBe(100);
