@@ -115,7 +115,7 @@ export function TopHeader({
             {pageTitle}
           </p>
           <span className="font-data hidden rounded-lg border border-[rgba(232,236,244,0.08)] bg-[#151921] px-2 py-0.5 text-[11px] tracking-[0.1em] text-[#A6ADBC] sm:inline-flex">
-            v{process.env.NEXT_PUBLIC_APP_VERSION ?? "0.8.0"}
+            v{process.env.NEXT_PUBLIC_APP_VERSION ?? "0.8.1"}
           </span>
           {walletRefreshStatus ? (
             <div

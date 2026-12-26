@@ -2,7 +2,7 @@
 
 **Sightline by SCPTech** (`https://sightline.scptech.xyz`, formerly **Pyth Board** / `pyth.scptech.xyz`) is an independent, read-only community analytics dashboard for Pyth Network (`$PYTH`) governance staking, DAO reserves, protocol revenue, network growth, and live Solana DEX trading activity. It is a personal, unofficial project and is not affiliated with or endorsed by the Pyth Data Association, Douro Labs, the Pythian Council, or Pyth Network data publishers. Figures can be incomplete, delayed, or incorrect and are not financial advice. Verify important information with official sources.
 
-Current app version: **0.8.0**.
+Current app version: **0.8.1**.
 
 ## Site pages
 
