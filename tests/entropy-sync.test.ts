@@ -2653,8 +2653,8 @@ describe("pythEntropy backend", () => {
           params: unknown[];
         };
         if (body.method === "eth_blockNumber") {
-          // Base finalityLagBlocks = 20 -> 0x82 (130) gives safeHead = 110 > 100.
-          return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x82" }), {
+          // Base finalityLagBlocks = 50 -> 0xa0 (160) gives safeHead = 110 > 100.
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0xa0" }), {
             status: 200,
             headers: { "Content-Type": "application/json" },
           });
@@ -2836,8 +2836,8 @@ describe("pythEntropy backend", () => {
         params: unknown[];
       };
       if (body.method === "eth_blockNumber") {
-        // Base finalityLagBlocks = 20 -> tick 1 safeHead = 110, tick 2 safeHead = 115.
-        const latestHex = mode === "fail" ? "0x82" : "0x87";
+        // Base finalityLagBlocks = 50 -> tick 1 safeHead = 110, tick 2 safeHead = 115.
+        const latestHex = mode === "fail" ? "0xa0" : "0xa5";
         return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: latestHex }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
@@ -3517,8 +3517,8 @@ describe("pythEntropy backend", () => {
         params: unknown[];
       };
       if (body.method === "eth_blockNumber") {
-        // safeHead = 105
-        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x7d" }), {
+        // safeHead = 105 (Base finalityLagBlocks = 50 -> 155 = 0x9b)
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x9b" }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
@@ -3718,7 +3718,7 @@ describe("pythEntropy backend", () => {
         params: unknown[];
       };
       if (body.method === "eth_blockNumber") {
-        const head = tick === 1 ? 125 : 130;
+        const head = tick === 1 ? 155 : 160;
         return new Response(
           JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x" + head.toString(16) }),
           { status: 200, headers: { "Content-Type": "application/json" } },
@@ -4005,7 +4005,7 @@ describe("pythEntropy backend", () => {
         params: unknown[];
       };
       if (body.method === "eth_blockNumber") {
-        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x7d" }), {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x9b" }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
@@ -4360,7 +4360,7 @@ describe("pythEntropy backend", () => {
           params: unknown[];
         };
         if (body.method === "eth_blockNumber") {
-          const head = tick === 1 ? 125 : 130;
+          const head = tick === 1 ? 155 : 160;
           return new Response(
             JSON.stringify({
               jsonrpc: "2.0",
@@ -4653,7 +4653,7 @@ describe("pythEntropy backend", () => {
         };
         if (body.method === "eth_blockNumber") {
           return new Response(
-            JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x7d" }),
+            JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x9b" }),
             { status: 200, headers: { "Content-Type": "application/json" } },
           );
         }
@@ -4951,12 +4951,12 @@ describe("pythEntropy backend", () => {
         if (body.method === "eth_blockNumber") {
           const head =
             phase === "reorg-anchor"
-              ? 125
+              ? 155
               : phase === "quiet-after-anchor"
-                ? 126
+                ? 156
                 : phase === "catchup-with-provB"
-                  ? 127
-                  : 128;
+                  ? 157
+                  : 158;
           return new Response(
             JSON.stringify({
               jsonrpc: "2.0",
@@ -5459,7 +5459,7 @@ describe("pythEntropy backend", () => {
     const getProvASel = encodeGetProviderInfoV2Call(provA).slice(2).toLowerCase();
     const getAccruedSel = encodeGetAccruedPythFeesCall().slice(0, 10);
     const getPythFeeSel = encodeGetPythFeeCall().slice(0, 10);
-    let head = 125;
+    let head = 155;
 
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
@@ -5566,7 +5566,7 @@ describe("pythEntropy backend", () => {
       expect(JSON.parse(c1!.pendingReconcileProviderWithdrawalsJson ?? "{}")).toEqual({});
 
       // Tick 2: quiet caught-up tick with unchanged accruedFeesInWei emits $0 phantom provider fees.
-      head = 126;
+      head = 156;
       await t.run(async (ctx) => {
         const chain = await ctx.db
           .query("pythEntropyChains")
@@ -5721,7 +5721,7 @@ describe("pythEntropy backend", () => {
     const getAccruedSel = encodeGetAccruedPythFeesCall().slice(0, 10);
     const getPythFeeSel = encodeGetPythFeeCall().slice(0, 10);
     let returnMalformedAccrued = false;
-    let head = 125;
+    let head = 155;
     let accruedCalls = 0;
     let providerCalls = 0;
 
@@ -5828,7 +5828,7 @@ describe("pythEntropy backend", () => {
 
       // Clean quiet tick forces getAccruedPythFees again, updates baseline to 0, and clears pending DAO withdrawal.
       returnMalformedAccrued = false;
-      head = 126;
+      head = 156;
       const rClean = await t.action(internal.pythEntropySync.syncSingleChain, {
         chainId: BASE_CHAIN_ID,
         force: true,

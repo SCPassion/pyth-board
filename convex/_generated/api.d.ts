@@ -12,7 +12,6 @@ import type * as buybackMetrics from "../buybackMetrics.js";
 import type * as crons from "../crons.js";
 import type * as holderRankingModel from "../holderRankingModel.js";
 import type * as http from "../http.js";
-import type * as news from "../news.js";
 import type * as pythBuybackSnapshots from "../pythBuybackSnapshots.js";
 import type * as pythEntropy from "../pythEntropy.js";
 import type * as pythEntropyAdmin from "../pythEntropyAdmin.js";
@@ -41,7 +40,6 @@ declare const fullApi: ApiFromModules<{
   crons: typeof crons;
   holderRankingModel: typeof holderRankingModel;
   http: typeof http;
-  news: typeof news;
   pythBuybackSnapshots: typeof pythBuybackSnapshots;
   pythEntropy: typeof pythEntropy;
   pythEntropyAdmin: typeof pythEntropyAdmin;

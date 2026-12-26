@@ -6,6 +6,7 @@ export const DEFAULT_ENTROPY_PROVIDER =
 export const ENTROPY_EXPLORER_BASE_URL = "https://entropy-explorer.pyth.network";
 
 export const DEFAULT_MAX_CHUNKS_PER_TICK = 15;
+export const BASE_MAX_CHUNKS_PER_TICK = 30;
 export const HYPEREVM_FALLBACK_MAX_CHUNKS_PER_TICK = 40;
 
 /**
@@ -100,11 +101,12 @@ export const DEFAULT_ENTROPY_CHAINS: EntropyChainConfig[] = [
     tier: 1,
     contractAddresses: ["0x6E7D74FA7d5c90FEF9F0512987605a6d546181Bb"],
     defaultProvider: DEFAULT_ENTROPY_PROVIDER,
-    finalityLagBlocks: 20,
-    // Keep Base at 1,000 blocks/chunk (covers ~30m of 2s blocks in 1 call while easing dRPC Free load).
-    defaultChunkSize: 1000,
+    finalityLagBlocks: 50,
+    // Post-Denim (Nov 2026), Base runs native 200ms blocks (~9,000 blocks/30m tick).
+    // 2,000 blocks/chunk covers a normal 30m tick in 5 calls; 30 chunks/tick gives ~3.3h catch-up headroom.
+    defaultChunkSize: 2000,
     minChunkSize: 100,
-    maxChunksPerTick: DEFAULT_MAX_CHUNKS_PER_TICK,
+    maxChunksPerTick: BASE_MAX_CHUNKS_PER_TICK,
     drpcSlug: "base",
     publicRpcUrls: [
       "https://base-rpc.publicnode.com",
